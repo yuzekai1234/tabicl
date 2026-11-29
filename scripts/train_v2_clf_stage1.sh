@@ -23,18 +23,21 @@
 #
 # Adjust the placeholder paths and --nproc_per_node / --n_jobs for your hardware.
 
-NUM_GPUS=4                                   # the paper used 4 GPUs for pre-training
-CKPT_DIR=/path/to/checkpoints/tabiclv2-clf/stage1
+NUM_GPUS=${NUM_GPUS:-4}                                   # the paper used 4 GPUs for pre-training
+CKPT_DIR=/data/yzk/tableicl/checkpoints/tabiclv2-clf/stage1
 
 torchrun --standalone --nproc_per_node=$NUM_GPUS -m tabicl.train \
-            --wandb_log False \
+            --wandb_log True \
+            --wandb_mode online \
+            --wandb_dir /home/yzk/tabicl/logs/swanlab \
             --wandb_project TabICLv2 \
             --wandb_name tabiclv2_clf_stage1 \
             --device cuda \
-            --dtype float32 \
+            --dtype bfloat16 \
+            --amp True \
             --np_seed 42 \
             --torch_seed 42 \
-            --max_steps 500000 \
+            --max_steps 10000 \
             --batch_size 64 \
             --micro_batch_size 4 \
             --lr 8e-4 \
@@ -50,6 +53,7 @@ torchrun --standalone --nproc_per_node=$NUM_GPUS -m tabicl.train \
             --gradient_clipping 10.0 \
             --prior_type graph_scm \
             --prior_device cpu \
+            --prior_dir /data/yzk/tableicl/prior/clf_stage1_10k \
             --n_jobs 16 \
             --batch_size_per_gp 4 \
             --min_features 1 \

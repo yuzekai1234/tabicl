@@ -20,7 +20,7 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.distributed import init_process_group, destroy_process_group
 
 from tqdm import tqdm
-import wandb
+import swanlab
 
 from tabicl._model.tabicl import TabICL
 from tabicl._model.attention import HAS_FLASH_ATTN3, set_flash_attn3_enabled
@@ -146,7 +146,7 @@ class Trainer:
         torch.backends.cudnn.allow_tf32 = True
 
     def configure_wandb(self):
-        """Set up Weights & Biases logging."""
+        """Set up SwanLab logging (configured via the --wandb_* arguments)."""
 
         if self.config.wandb_log and self.master_process:
             id_path = os.path.join(self.config.checkpoint_dir, "wand_id.txt")
@@ -155,16 +155,17 @@ class Trainer:
                     with open(id_path, "r") as f:
                         self.config.wandb_id = f.read().strip()
 
-            self.wandb_run = wandb.init(
-                dir=self.config.wandb_dir,
+            self.wandb_run = swanlab.init(
+                log_dir=self.config.wandb_dir,
                 project=self.config.wandb_project,
                 name=self.config.wandb_name,
                 id=self.config.wandb_id,
-                config=self.config,
+                config=vars(self.config),
                 resume="allow",
                 mode=self.config.wandb_mode,
             )
 
+            os.makedirs(self.config.checkpoint_dir, exist_ok=True)
             with open(id_path, "w") as f:
                 f.write(self.wandb_run.id)
         else:
@@ -580,11 +581,11 @@ class Trainer:
                     if is_temp_save and not is_perm_save and self.config.max_checkpoints > 0:
                         self.manage_checkpoint()
 
-            # Logging to Weights & Biases
+            # Logging to SwanLab
             if self.wandb_run is not None:
                 # Add learning rate to results
                 results["lr"] = self.scheduler.get_last_lr()[0]
-                wandb.log(results, step=self.curr_step)
+                swanlab.log(results, step=self.curr_step)
 
     def validate_micro_batch(self, micro_seq_len, micro_train_size):
         """Validate consistent sequence length and train size within a micro batch.
