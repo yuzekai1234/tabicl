@@ -63,5 +63,7 @@ class RandomDataset(PriorComponent):
         if self.config.ensure_iid:
             graph_func(n_samples)  # fit the graph function on separate data
         tensors = graph_func(n_samples)
+        # node_feature_specs and the fitted graph_func are passed along so that callers can record the graph
+        # structure (see _record.py); they are only referenced, not copied
         return Dataset(tensors=tensors, feature_specs=data_prop.feature_specs, graph=graph,
-                       n_train=data_prop.n_train)
+                       n_train=data_prop.n_train, node_feature_specs=node_feature_specs, graph_func=graph_func)

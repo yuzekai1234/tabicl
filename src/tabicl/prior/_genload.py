@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import time
 import json
+import dataclasses
 import warnings
 import argparse
 
@@ -505,6 +506,7 @@ class SavePriorDataset:
             n_jobs=1,  # parallelize across batches instead of within batches
             num_threads_per_generate=self.args.num_threads_per_generate,
             device=self.args.device,
+            record_graphs=self.args.save_graphs,
         )
         self.dataloader = DataLoader(
             self.prior,
@@ -536,6 +538,8 @@ class SavePriorDataset:
             "max_train_size": self.args.max_train_size,
             "replay_small": self.args.replay_small,
             "graph_noise": self.args.graph_noise,
+            "save_graphs": self.args.save_graphs,
+            "prior_config": dataclasses.asdict(PriorConfig.from_args(self.args)),
         }
         with open(self.save_dir / "metadata.json", "w") as f:
             json.dump(metadata, f, indent=2)
@@ -587,6 +591,18 @@ class SavePriorDataset:
         # Atomic rename to ensure file integrity
         temp_file.replace(batch_file)
 
+    def save_batch_graphs(self, batch_idx: int, graph_records: bytes):
+        """Save the pickled list of graph records of a batch next to its batch file.
+
+        The list is aligned with the datasets of ``batch_{batch_idx:06d}.pt``. It is written before the batch
+        file, so that a loader that waits for the batch file always finds the graphs too.
+        """
+        graph_file = self.save_dir / f"batch_{batch_idx:06d}_graphs.pkl"
+        temp_file = self.save_dir / f"batch_{batch_idx:06d}_graphs.pkl.tmp"
+        with open(temp_file, "wb") as f:
+            f.write(graph_records)
+        temp_file.replace(graph_file)
+
     def run(self):
         """Generate and save batches of prior datasets."""
         print(f"Save directory: {self.save_dir}")
@@ -597,7 +613,10 @@ class SavePriorDataset:
             desc="Generating batches",
             disable=True,
         ):
-            X, y, d, seq_lens, train_sizes = next(self.dl_iter)
+            batch = next(self.dl_iter)
+            X, y, d, seq_lens, train_sizes = batch[:5]
+            if self.args.save_graphs:
+                self.save_batch_graphs(batch_idx, batch[5])
             # Move tensors to CPU before saving
             X = X.cpu()
             y = y.cpu()
@@ -677,6 +696,13 @@ if __name__ == "__main__":
         help="Type of prior to use",
     )
     PriorConfig.add_args_to_parser(parser)
+    parser.add_argument(
+        "--save_graphs",
+        default=False,
+        type=str2bool,
+        help="If True (graph_scm only), also save the generating graph of every dataset to "
+        "batch_XXXXXX_graphs.pkl (pickled list aligned with the batch, see prior/graph_lib/_record.py)",
+    )
     parser.add_argument("--n_jobs", type=int, default=-1, help="Number of jobs for parallel processing")
     parser.add_argument("--num_threads_per_generate", type=int, default=1, help="Threads per generation")
     parser.add_argument(

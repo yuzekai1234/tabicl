@@ -20,6 +20,7 @@ import os
 
 import sys
 import math
+import pickle
 import warnings
 from typing import Dict, Tuple, Union, Optional, Any, List, Callable
 
@@ -878,6 +879,11 @@ class GraphPrior(Prior):
 
     device : str, default="cpu"
         Computation device ('cpu' or 'cuda')
+
+    record_graphs : bool, default=False
+        If True, ``get_batch`` returns a sixth element: the pickled list of per-dataset graph records
+        (see ``graph_lib/_record.py``). It is pickled bytes so that the DataLoader does not convert the
+        numpy arrays inside it to tensors.
     """
 
     def __init__(
@@ -901,6 +907,7 @@ class GraphPrior(Prior):
             n_jobs: int = -1,
             num_threads_per_generate: int = 1,
             device: str = "cpu",
+            record_graphs: bool = False,
     ):
         super().__init__(
             regression=regression,
@@ -924,6 +931,7 @@ class GraphPrior(Prior):
         self.n_jobs = n_jobs
         self.num_threads_per_generate = num_threads_per_generate
         self.device = device
+        self.record_graphs = record_graphs
 
     @torch.no_grad()
     def generate_dataset(self, params: Dict[str, Any]) -> Tuple[Tensor, Tensor, Tensor]:
@@ -958,11 +966,19 @@ class GraphPrior(Prior):
         """
 
         while True:
-            X, y = GraphSCM(**params)()
+            record = None
+            if self.record_graphs:
+                X, y, record = GraphSCM(**params, return_graph_record=True)()
+            else:
+                X, y = GraphSCM(**params)()
 
             # Add batch dim for single dataset to be compatible with delete_unique_features and sanity_check
             X, y = X.unsqueeze(0), y.unsqueeze(0)
             d = torch.tensor([params["num_features"]], device=self.device, dtype=torch.long)
+
+            if record is not None:
+                # Same criterion as delete_unique_features, evaluated before it compacts the kept columns
+                keep = [len(torch.unique(X[0, :, j])) > 1 for j in range(params["num_features"])]
 
             # Only keep valid datasets with sufficient features and balanced classes
             X, d = self.delete_unique_features(X, d)
@@ -974,6 +990,17 @@ class GraphPrior(Prior):
 
             if should_filter(X[0], y[0], self.config, is_classif=not self.regression):
                 continue
+
+            if record is not None:
+                # final_idx: column index in the saved X (-1 if deleted as constant)
+                final_idx = np.cumsum(keep) - 1
+                for feat in record["features"].values():
+                    if "column_idx" in feat:
+                        feat["kept"] = bool(keep[feat["column_idx"]])
+                        feat["final_idx"] = int(final_idx[feat["column_idx"]]) if feat["kept"] else -1
+                record["dataset"]["train_size"] = int(params["train_size"])
+                record["dataset"]["d"] = int(d.item())
+                return X.squeeze(0), y.squeeze(0), d.squeeze(0), record
 
             return X.squeeze(0), y.squeeze(0), d.squeeze(0)
 
@@ -1108,7 +1135,10 @@ class GraphPrior(Prior):
             else:
                 results = run_parallel(self.generate_dataset, args=param_list, n_jobs=self.n_jobs)
 
-        X_list, y_list, d_list = zip(*results)
+        if self.record_graphs:
+            X_list, y_list, d_list, record_list = zip(*results)
+        else:
+            X_list, y_list, d_list = zip(*results)
 
         # Combine Results
         if self.seq_len_per_gp:
@@ -1127,6 +1157,9 @@ class GraphPrior(Prior):
             [params["train_size"] for params in param_list], device=self.device, dtype=torch.long
         )
 
+        if self.record_graphs:
+            # pickled so that the DataLoader passes it through unchanged (it would convert numpy arrays to tensors)
+            return X, y, d, seq_lens, train_sizes, pickle.dumps(list(record_list))
         return X, y, d, seq_lens, train_sizes
 
 
@@ -1331,6 +1364,9 @@ class PriorDataset(IterableDataset):
 
     device : str, default="cpu"
         Computation device ('cpu' or 'cuda')
+
+    record_graphs : bool, default=False
+        Only for 'graph_scm': additionally return the pickled per-dataset graph records as a sixth batch element.
     """
 
     def __init__(
@@ -1357,8 +1393,11 @@ class PriorDataset(IterableDataset):
             n_jobs: int = -1,
             num_threads_per_generate: int = 1,
             device: str = "cpu",
+            record_graphs: bool = False,
     ):
         super().__init__()
+        if record_graphs and prior_type != "graph_scm":
+            raise ValueError(f"record_graphs is only supported for prior_type='graph_scm', got '{prior_type}'")
         if prior_type == "dummy":
             self.prior = DummyPrior(
                 regression=regression,
@@ -1419,6 +1458,7 @@ class PriorDataset(IterableDataset):
                 n_jobs=n_jobs,
                 num_threads_per_generate=num_threads_per_generate,
                 device=device,
+                record_graphs=record_graphs,
             )
         else:
             raise ValueError(

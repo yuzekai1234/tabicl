@@ -8,6 +8,7 @@ from .graph_lib._base import Context, DatasetProperties
 from .graph_lib._config import PriorConfig
 from .graph_lib._properties import sample_categorical_sizes
 from .graph_lib._dataset import RandomDataset
+from .graph_lib._record import build_graph_record
 
 from ._reg2cls import standard_scaling, outlier_removing
 
@@ -70,6 +71,11 @@ class GraphSCM:
     permute_labels : bool, default=True
         Whether to randomly permute class labels
 
+    return_graph_record : bool, default=False
+        If True, ``__call__`` additionally returns a structural record of the generating graph
+        (see ``graph_lib/_record.py``), including where each column ended up after permutation.
+        Recording only reads fitted objects and does not change the generated data.
+
     device : str, default="cpu"
         The computing device ('cpu' or 'cuda') where tensors will be allocated.
 
@@ -87,6 +93,7 @@ class GraphSCM:
         permute_features: bool = True,
         permute_labels: bool = True,
         config: Optional[PriorConfig] = None,
+        return_graph_record: bool = False,
         device: str = "cpu",
         **kwargs,
     ):
@@ -99,6 +106,7 @@ class GraphSCM:
         self.permute_features = permute_features
         self.permute_labels = permute_labels
         self.config = config
+        self.return_graph_record = return_graph_record
         self.device = device
 
     def __call__(self) -> None:
@@ -131,9 +139,12 @@ class GraphSCM:
         X = outlier_removing(X.float(), threshold=4)
         X = standard_scaling(X)
 
+        feat_perm = None
         if self.permute_features:
             feat_perm = torch.randperm(self.num_features, device=self.device)
             X = X[..., feat_perm]
+
+        record = self._build_graph_record(ds, context, feat_perm) if self.return_graph_record else None
 
         if self.num_features < self.max_features:
             X = F.pad(
@@ -155,4 +166,34 @@ class GraphSCM:
             X = torch.zeros_like(X)
             y = torch.full_like(y, -100.0)
 
+        if self.return_graph_record:
+            return X, y, record
         return X, y
+
+    def _build_graph_record(self, ds, context: Context, feat_perm: Optional[torch.Tensor]) -> dict:
+        """Builds the graph record and adds the position of each x column before deletion of constant columns.
+
+        Columns are concatenated as [categorical x, numerical x] in feature spec order (``get_concat_tensors``)
+        and then permuted, so ``column_idx`` is the index of the column in the returned ``X``.
+        """
+        record = build_graph_record(
+            dag=ds.kwargs["graph"],
+            node_feature_specs=ds.kwargs["node_feature_specs"],
+            graph_func=ds.kwargs["graph_func"],
+            sampler=context.sampler,
+            config=self.config if self.config is not None else context.config,
+        )
+        x_names = [name for name, spec in ds.feature_specs.items() if spec.group == "x"]
+        concat_order = [n for n in x_names if ds.feature_specs[n].cat_size > 1]
+        concat_order += [n for n in x_names if ds.feature_specs[n].cat_size <= 1]
+        inv_perm = torch.argsort(feat_perm).tolist() if feat_perm is not None else list(range(len(concat_order)))
+        for concat_idx, name in enumerate(concat_order):
+            record["features"][name]["concat_idx"] = concat_idx
+            record["features"][name]["column_idx"] = inv_perm[concat_idx]
+        record["dataset"] = {
+            "seq_len": int(self.seq_len),
+            "num_features": int(self.num_features),
+            "num_classes": int(self.num_classes) if not self.regression else 0,
+            "regression": bool(self.regression),
+        }
+        return record
