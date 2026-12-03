@@ -24,22 +24,39 @@
 # Adjust the placeholder paths and --nproc_per_node / --n_jobs for your hardware.
 
 NUM_GPUS=${NUM_GPUS:-4}                                   # the paper used 4 GPUs for pre-training
-CKPT_DIR=/data/yzk/tableicl/checkpoints/tabiclv2-clf/stage1
+DATA_ROOT=/shared/users/yzk/tableicl
+CODE_ROOT=/shared/users/yzk/tabicl
+PRIOR_DIR=$DATA_ROOT/prior/clf_stage1_10k_gp16            # 10000 x 64 datasets, batch_size_per_gp=16
+# New dir: the trainer resumes from the latest step-*.ckpt in checkpoint_dir, so do not
+# reuse stage1/ (holds the gp=4 baseline_10k_bf16 run, already at step 10000).
+CKPT_DIR=$DATA_ROOT/checkpoints/tabiclv2-clf/stage1_gp16
+
+BATCH_SIZE=64
+GP_SIZE=16                                                 # must match batch_size_per_gp of PRIOR_DIR
+# A micro batch must lie inside one group (shared seq_len / train_size), so it has to divide
+# GP_SIZE and cannot exceed the per-GPU batch: 4 GPUs -> 16, 8 GPUs -> 8.
+PER_GPU_BATCH=$(( BATCH_SIZE / NUM_GPUS ))
+MICRO_BATCH=${MICRO_BATCH:-$(( PER_GPU_BATCH < GP_SIZE ? PER_GPU_BATCH : GP_SIZE ))}
+if (( BATCH_SIZE % NUM_GPUS != 0 || GP_SIZE % MICRO_BATCH != 0 || PER_GPU_BATCH % MICRO_BATCH != 0 )); then
+    echo "Invalid config: BATCH_SIZE=$BATCH_SIZE NUM_GPUS=$NUM_GPUS GP_SIZE=$GP_SIZE MICRO_BATCH=$MICRO_BATCH" >&2
+    exit 1
+fi
+echo "NUM_GPUS=$NUM_GPUS per-GPU batch=$PER_GPU_BATCH micro batch=$MICRO_BATCH"
 
 torchrun --standalone --nproc_per_node=$NUM_GPUS -m tabicl.train \
             --wandb_log True \
             --wandb_mode online \
-            --wandb_dir /home/yzk/tabicl/logs/swanlab \
+            --wandb_dir $CODE_ROOT/logs/swanlab \
             --wandb_project TabICLv2 \
-            --wandb_name tabiclv2_clf_stage1 \
+            --wandb_name tabiclv2_clf_stage1_gp16 \
             --device cuda \
             --dtype bfloat16 \
             --amp True \
             --np_seed 42 \
             --torch_seed 42 \
             --max_steps 10000 \
-            --batch_size 64 \
-            --micro_batch_size 4 \
+            --batch_size $BATCH_SIZE \
+            --micro_batch_size $MICRO_BATCH \
             --lr 8e-4 \
             --muon True \
             --beta1 0.9 \
@@ -53,9 +70,9 @@ torchrun --standalone --nproc_per_node=$NUM_GPUS -m tabicl.train \
             --gradient_clipping 10.0 \
             --prior_type graph_scm \
             --prior_device cpu \
-            --prior_dir /data/yzk/tableicl/prior/clf_stage1_10k \
+            --prior_dir $PRIOR_DIR \
             --n_jobs 16 \
-            --batch_size_per_gp 4 \
+            --batch_size_per_gp $GP_SIZE \
             --min_features 1 \
             --max_features 100 \
             --max_classes 10 \

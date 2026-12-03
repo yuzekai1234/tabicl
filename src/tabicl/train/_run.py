@@ -31,6 +31,10 @@ from tabicl.train._optim import get_scheduler
 from tabicl.train._muon import Muon
 from tabicl.train._train_config import build_parser
 
+# Metrics additionally logged against log10(step) (see Trainer.__init__ / train()).
+LOG_STEP_METRICS = ("ce", "accuracy", "pinball")
+LOG_STEP_X_KEY = "log_step/log10_step"
+
 warnings.filterwarnings(
     "ignore", message=".*The PyTorch API of nested tensors is in prototype stage.*", category=UserWarning
 )
@@ -164,6 +168,13 @@ class Trainer:
                 resume="allow",
                 mode=self.config.wandb_mode,
             )
+
+            # Duplicate charts of the loss metrics against log10(step), which makes the slow
+            # late-stage decrease visible. New keys are used because a chart's x-axis is fixed
+            # project-wide by the first run that created it (the plain "ce"/"accuracy" charts
+            # already exist with the step x-axis).
+            for key in LOG_STEP_METRICS:
+                swanlab.define_metric(f"log_step/{key}", x_axis=LOG_STEP_X_KEY, section_name="log_step")
 
             os.makedirs(self.config.checkpoint_dir, exist_ok=True)
             with open(id_path, "w") as f:
@@ -585,7 +596,12 @@ class Trainer:
             if self.wandb_run is not None:
                 # Add learning rate to results
                 results["lr"] = self.scheduler.get_last_lr()[0]
-                swanlab.log(results, step=self.curr_step)
+                log_dict = dict(results)
+                log_dict[LOG_STEP_X_KEY] = math.log10(self.curr_step)  # curr_step >= 1 here
+                for key in LOG_STEP_METRICS:
+                    if key in results:
+                        log_dict[f"log_step/{key}"] = results[key]
+                swanlab.log(log_dict, step=self.curr_step)
 
     def validate_micro_batch(self, micro_seq_len, micro_train_size):
         """Validate consistent sequence length and train size within a micro batch.
