@@ -338,6 +338,8 @@ class GraphSSL(nn.Module):
         # existence only (any edge vs none) and the pairs that keep an edge of the other type after dropping
         exist_right = (link_logits > 0).any(-1) == (link_target > 0.5).any(-1)
         kept = a[cand]
+        gone_causal = pos & ~kept & (link_target[:, 0] > 0.5)
+        gone_conf = pos & ~kept & (link_target[:, 1] > 0.5)
         metrics = {
             "link/exist_acc": _rate(torch.ones_like(pos), exist_right),
             "link/dropped_exist_acc": _rate(pos, exist_right),
@@ -345,6 +347,10 @@ class GraphSSL(nn.Module):
             "link/dropped_kept_share": (pos & kept).sum().item() / max(pos.sum().item(), 1),
             "link/dropped_kept_acc": _rate(pos & kept),
             "link/dropped_gone_acc": _rate(pos & ~kept),
+            # which relation the pairs that lose all edges had (a pair can have both)
+            "link/gone_causal_share": gone_causal.sum().item() / max((pos & ~kept).sum().item(), 1),
+            "link/gone_causal_acc": _rate(gone_causal),
+            "link/gone_conf_acc": _rate(gone_conf),
             "pair/link_acc": right.float().mean().item(),
             "link/dropped_acc": _rate(pos),
             "link/no_edge_acc": _rate(~pos),

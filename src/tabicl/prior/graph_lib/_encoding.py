@@ -40,7 +40,10 @@ import numpy as np
 #     of averaged, then averaged over paths; a mean along the path dilutes the types of long paths.
 # v4: SCM node vector gains the number of parents and children in the full DAG (node attributes like "is root"),
 #     so a node can tell how many inputs its function takes even when an edge is missing.
-ENCODING_VERSION = 4
+# v5: also how many of those parents / children are observed nodes. On the full graph these equal the number of
+#     direct (1-hop) projected edges, so they add no information there; they let the dropped-edge task tell a missing
+#     direct edge from a latent parent that expands into several projected edges.
+ENCODING_VERSION = 5
 
 NUM_CONV_MODES = ["id", "kumar", "act"]
 CAT_CONV_MODES = [
@@ -59,7 +62,7 @@ N_MERGE, N_FUNC = len(MERGE_TYPES), len(FUNCTION_TYPES)
 N_MECH = N_MERGE + N_FUNC  # 13 merge + function dims
 STEP_DIM = N_MECH + 1  # 14
 EDGE_DIM = N_MECH + 3  # 16
-NODE_DIM = 4 + N_MECH + 2  # 19
+NODE_DIM = 4 + N_MECH + 4  # 21
 COL_DIM = 2 + len(NUM_CONV_MODES) + len(CAT_CONV_MODES)  # 12
 
 # slices of the SCM node vector, also used as reconstruction targets
@@ -67,6 +70,7 @@ NODE_IS_Y, NODE_N_COLS, NODE_CAT_SHARE, NODE_IS_ROOT = 0, 1, 2, 3
 NODE_MERGE = slice(4, 4 + N_MERGE)
 NODE_FUNC = slice(4 + N_MERGE, 4 + N_MECH)
 NODE_N_PARENTS, NODE_N_CHILDREN = 4 + N_MECH, 5 + N_MECH
+NODE_N_OBS_PARENTS, NODE_N_OBS_CHILDREN = 6 + N_MECH, 7 + N_MECH
 
 EDGE_TYPES = ["->", "<-", "<->"]
 ET_PARENT, ET_CHILD, ET_CONF = range(3)
@@ -369,6 +373,8 @@ def encode_graph_record(record: Dict[str, Any], confounder_agg: str = "max") -> 
     # degrees in the full DAG (pruned children never computed are not counted)
     node_s[:, NODE_N_PARENTS] = [np.log1p(len(nodes[a]["parents"])) / _LOG_MAX_NODES for a in host_node]
     node_s[:, NODE_N_CHILDREN] = [np.log1p(len(children_arr[a])) / _LOG_MAX_NODES for a in host_node]
+    node_s[:, NODE_N_OBS_PARENTS] = [np.log1p(observed[nodes[a]["parents"]].sum()) / _LOG_MAX_NODES for a in host_node]
+    node_s[:, NODE_N_OBS_CHILDREN] = [np.log1p(observed[children_arr[a]].sum()) / _LOG_MAX_NODES for a in host_node]
 
     edges, types, attrs = _projected_edges(children_arr, step, observed, fitted, host_of_node, confounder_agg)
 

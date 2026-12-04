@@ -25,6 +25,8 @@ from tabicl.prior.graph_lib._encoding import (
     NODE_IS_Y,
     NODE_MERGE,
     NODE_N_CHILDREN,
+    NODE_N_OBS_CHILDREN,
+    NODE_N_OBS_PARENTS,
     NODE_N_PARENTS,
     REL_A_ANC,
     REL_B_ANC,
@@ -113,7 +115,7 @@ def test_columns_and_nodes():
     assert np.argmax(x[2, 2:]) == 1  # x_c: kumar
 
     s = enc["node_s"]
-    assert s.shape == (5, 19)
+    assert s.shape == (5, 21)
     assert s[:, NODE_IS_Y].tolist() == [0, 0, 1, 0, 0]
     assert s[:, NODE_IS_ROOT].tolist() == [0, 0, 0, 0, 1]
     np.testing.assert_allclose(s[:, NODE_CAT_SHARE], [0, 0.5, 1, 0, 0])
@@ -126,6 +128,9 @@ def test_columns_and_nodes():
     # DAG degrees: node 3 has parents 1 and 2 and child 4; the isolated root 6 has none
     np.testing.assert_allclose(s[1, NODE_N_PARENTS], np.log(3) / np.log(32), rtol=1e-6)
     np.testing.assert_allclose(s[1, NODE_N_CHILDREN], np.log(2) / np.log(32), rtol=1e-6)
+    # of those, parent 1 and child 4 are observed (parent 2 is latent); node 1 has only the latent parent 0
+    np.testing.assert_allclose(s[1, [NODE_N_OBS_PARENTS, NODE_N_OBS_CHILDREN]], np.log(2) / np.log(32), rtol=1e-6)
+    assert s[0, NODE_N_OBS_PARENTS] == 0 and s[0, NODE_N_OBS_CHILDREN] > 0
 
 
 def test_projected_edges():
