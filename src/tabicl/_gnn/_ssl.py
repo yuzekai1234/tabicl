@@ -1,11 +1,13 @@
 """Self-supervised pretraining of the SCM-level GNN (docs/delevopment/GNN.md, section 2).
 
-Each step corrupts the input graph twice (masked nodes, dropped edges) and optimizes
+Each step drops a share of the projected edges and optimizes
 
-- a node task (GraphMAE): reconstruct the vector of masked SCM nodes with a re-mask decoder, and find the node that
-  hosts Y among the masked ones;
+- a node task (plain autoencoder): reconstruct every SCM node's own vector from its representation. Node mechanisms
+  are sampled independently of the neighbors in the generator, so a masked (GraphMAE) variant cannot predict them from
+  the context; this task only keeps the node's own information in its representation;
 - a pair task (MaskGAE): from the encoder output of two nodes, recover their causal relation in the full DAG, the
-  directed / common-ancestor distance, the function types on the connecting paths, and the dropped edges.
+  directed / common-ancestor distance, the function types on the connecting paths, and the dropped edges. This task
+  carries the structural signal, it cannot be solved by copying a node's own input.
 """
 
 from __future__ import annotations
@@ -20,31 +22,28 @@ from tabicl.prior.graph_lib._encoding import (
     ET_CHILD,
     ET_CONF,
     ET_PARENT,
-    N_FUNC,
     N_MECH,
     N_MERGE,
     NODE_CAT_SHARE,
     NODE_FUNC,
     NODE_IS_ROOT,
-    NODE_IS_Y,
     NODE_MERGE,
     NODE_N_COLS,
     REL_TYPES,
 )
 
-from ._model import DirGINE, DirGINELayer, _mlp
+from ._model import DirGINE, _mlp
 
 # hop counts are classified into buckets; longer distances share the last bucket
 N_DIR_BUCKETS = 6  # directed distance 1, 2, ..., 5, >= 6
 N_ANC_BUCKETS = 7  # common-ancestor distance 2, 3, ..., 7, >= 8 (each side is at least one hop)
 
-# node head output layout: root (1), [#columns, categorical share] (2), merge (5), function (8), Y score (1)
+# node head output layout: root (1), [#columns, categorical share] (2), merge (5), function (8)
 _HEAD_ROOT = 0
 _HEAD_COLS = slice(1, 3)
 _HEAD_MERGE = slice(3, 3 + N_MERGE)
 _HEAD_FUNC = slice(3 + N_MERGE, 3 + N_MECH)
-_HEAD_Y = 3 + N_MECH
-_NODE_HEAD_DIM = _HEAD_Y + 1
+_NODE_HEAD_DIM = 3 + N_MECH
 
 
 def _mean_or_zero(x: torch.Tensor) -> torch.Tensor:
@@ -56,7 +55,7 @@ def _acc(logits: torch.Tensor, target: torch.Tensor) -> float:
 
 
 class GraphSSL(nn.Module):
-    """Dir-GINE encoder together with the masks, decoder and heads of the self-supervised tasks.
+    """Dir-GINE encoder together with the edge dropping and the heads of the self-supervised tasks.
 
     Parameters
     ----------
@@ -66,19 +65,14 @@ class GraphSSL(nn.Module):
     n_layers : int, default=4
         Number of Dir-GINE layers of the encoder.
 
-    p_node : float, default=0.5
-        Share of SCM nodes masked per graph (at least 2 nodes stay visible).
-
     p_edge : float, default=0.25
         Share of projected edges dropped from message passing (a ``->`` edge is dropped together with its ``<-``).
     """
 
-    def __init__(self, d: int = 64, n_layers: int = 4, p_node: float = 0.5, p_edge: float = 0.25):
+    def __init__(self, d: int = 64, n_layers: int = 4, p_edge: float = 0.25):
         super().__init__()
-        self.p_node, self.p_edge = p_node, p_edge
+        self.p_edge = p_edge
         self.encoder = DirGINE(d, n_layers)
-        self.dmask_token = nn.Parameter(torch.zeros(d))  # [DMASK] of the re-mask decoder
-        self.decoder = DirGINELayer(d)
         self.node_head = _mlp(d, _NODE_HEAD_DIM)
         self.pair_mlp = _mlp(4 * d, d, 2 * d)
         self.rel_head = nn.Linear(d, len(REL_TYPES))
@@ -88,27 +82,6 @@ class GraphSSL(nn.Module):
         self.link_head = nn.Linear(d, 3)  # a -> b, b -> a, a <-> b
 
     # ---- corruption
-
-    def _mask_nodes(self, node_mask: torch.Tensor) -> torch.Tensor:
-        n_valid = node_mask.sum(1)
-        n_masked = torch.minimum((n_valid * self.p_node).round(), n_valid - 2).clamp(min=0)
-        score = torch.rand(node_mask.shape, device=node_mask.device).masked_fill(~node_mask, 2.0)
-        rank = score.argsort(1).argsort(1)
-        return rank < n_masked[:, None]
-
-    def _hide_masked_mechanisms(self, edge_attr: torch.Tensor, masked: torch.Tensor) -> torch.Tensor:
-        """Zeroes the 13 merge/function dims of the edges that carry a masked node's own mechanism.
-
-        The last step of a path into node a is one of a's incoming edges, so ``->`` edges into a (and their ``<-``
-        copies) and ``<->`` edges touching a would leak the target of the node task.
-        """
-        into = masked[:, :, None]  # target dim
-        out_of = masked[:, None, :]  # source dim
-        hide = torch.stack([into.expand_as(edge_attr[:, 0, ..., 0]), out_of.expand_as(edge_attr[:, 0, ..., 0]),
-                            into | out_of], dim=1)
-        keep = torch.ones_like(edge_attr)
-        keep[..., :N_MECH] = (~hide)[..., None].to(edge_attr.dtype)
-        return edge_attr * keep
 
     def _drop_edges(self, adj: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         B, _, H, _ = adj.shape
@@ -125,10 +98,11 @@ class GraphSSL(nn.Module):
     # ---- losses
 
     def _node_loss(
-        self, out: torch.Tensor, node_s: torch.Tensor, masked: torch.Tensor
+        self, out: torch.Tensor, node_s: torch.Tensor, node_mask: torch.Tensor
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
-        o, s = out[masked], node_s[masked]
-        loss = F.binary_cross_entropy_with_logits(o[:, _HEAD_ROOT], s[:, NODE_IS_ROOT]) if len(o) else o.sum()
+        """Reconstruction of every valid node's own vector (whether Y is hosted is an input, so it is not a target)."""
+        o, s = out[node_mask], node_s[node_mask]
+        loss = F.binary_cross_entropy_with_logits(o[:, _HEAD_ROOT], s[:, NODE_IS_ROOT])
         loss = loss + _mean_or_zero((o[:, _HEAD_COLS] - s[:, [NODE_N_COLS, NODE_CAT_SHARE]]).pow(2))
         non_root = s[:, NODE_IS_ROOT] < 0.5
         merge_target = s[non_root, NODE_MERGE].argmax(-1)
@@ -136,21 +110,12 @@ class GraphSSL(nn.Module):
         if non_root.any():
             loss = loss + F.cross_entropy(o[non_root, _HEAD_MERGE], merge_target)
             loss = loss + F.binary_cross_entropy_with_logits(o[non_root, _HEAD_FUNC], func_target)
-
-        # find the Y node among the masked nodes of the graphs where it is masked
-        y_node = node_s[..., NODE_IS_Y] > 0.5
-        y_masked = (y_node & masked).any(1)
-        y_logits = out[..., _HEAD_Y].masked_fill(~masked, float("-inf"))[y_masked]
-        y_target = y_node[y_masked].float().argmax(-1)
-        if y_masked.any():
-            loss = loss + F.cross_entropy(y_logits, y_target)
         metrics = {
             "node/root_acc": ((o[:, _HEAD_ROOT] > 0) == (s[:, NODE_IS_ROOT] > 0.5)).float().mean().item(),
             "node/merge_acc": _acc(o[non_root, _HEAD_MERGE], merge_target),
             "node/func_bit_acc": ((o[non_root, _HEAD_FUNC] > 0) == (func_target > 0.5)).float().mean().item()
             if non_root.any()
             else float("nan"),
-            "node/y_acc": _acc(y_logits, y_target),
         }
         return loss, metrics
 
@@ -220,16 +185,10 @@ class GraphSSL(nn.Module):
     # ---- forward
 
     def forward(self, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, Dict[str, float]]:
-        """Corrupts the batch, runs encoder and decoder, and returns the total SSL loss and metrics."""
-        masked = self._mask_nodes(batch["node_mask"])
-        edge_attr = self._hide_masked_mechanisms(batch["edge_attr"], masked)
+        """Drops edges, runs the encoder, and returns the total SSL loss and metrics."""
         adj_in, drop_par, drop_conf = self._drop_edges(batch["adj"])
-        h, e = self.encoder(batch["node_s"], adj_in, edge_attr, masked)
-
-        # re-mask: the decoder must rebuild masked nodes from their visible neighbors only
-        hd = torch.where(masked[..., None], self.dmask_token.to(h.dtype), h)
-        out = self.node_head(self.decoder(hd, e, adj_in))
-        node_loss, node_metrics = self._node_loss(out, batch["node_s"], masked)
+        h = self.encoder(batch["node_s"], adj_in, batch["edge_attr"])
+        node_loss, node_metrics = self._node_loss(self.node_head(h), batch["node_s"], batch["node_mask"])
         pair_loss, pair_metrics = self._pair_loss(h, batch, drop_par, drop_conf)
         loss = node_loss + pair_loss
         metrics = {"loss": loss.item(), "loss_node": node_loss.item(), "loss_pair": pair_loss.item()}
@@ -238,5 +197,4 @@ class GraphSSL(nn.Module):
     @torch.no_grad()
     def embed(self, batch: Dict[str, torch.Tensor]) -> torch.Tensor:
         """SCM node representations of the uncorrupted graphs, shape (B, H, d)."""
-        h, _ = self.encoder(batch["node_s"], batch["adj"], batch["edge_attr"])
-        return h
+        return self.encoder(batch["node_s"], batch["adj"], batch["edge_attr"])

@@ -108,18 +108,11 @@ class DirGINE(nn.Module):
         self.node_mlp = _mlp(NODE_DIM, d)
         self.edge_mlp = _mlp(2 * EDGE_DIM, d)
         self.layers = nn.ModuleList(DirGINELayer(d) for _ in range(n_layers))
-        self.mask_token = nn.Parameter(torch.zeros(d))  # [MASK] for the masked node SSL task
 
     def embed_edges(self, edge_attr: torch.Tensor) -> torch.Tensor:
         return self.edge_mlp(expand_edge_direction(edge_attr))
 
-    def forward(
-        self,
-        node_s: torch.Tensor,
-        adj: torch.Tensor,
-        edge_attr: torch.Tensor,
-        masked: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
+    def forward(self, node_s: torch.Tensor, adj: torch.Tensor, edge_attr: torch.Tensor) -> torch.Tensor:
         """
         Parameters
         ----------
@@ -132,21 +125,13 @@ class DirGINE(nn.Module):
         edge_attr : Tensor of shape (B, 3, H, H, 16)
             Projected edge vectors.
 
-        masked : Tensor of shape (B, H), bool, optional
-            Nodes whose input is replaced by the ``[MASK]`` token.
-
         Returns
         -------
-        h : Tensor of shape (B, H, d)
+        Tensor of shape (B, H, d)
             SCM node representations.
-
-        e : Tensor of shape (B, 3, H, H, d)
-            Edge embeddings (reused by the SSL decoder).
         """
         h = self.node_mlp(node_s)
-        if masked is not None:
-            h = torch.where(masked[..., None], self.mask_token.to(h.dtype), h)
         e = self.embed_edges(edge_attr)
         for layer in self.layers:
             h = layer(h, e, adj)
-        return h, e
+        return h

@@ -82,7 +82,7 @@ def train(args: argparse.Namespace) -> None:
     )
     val_loader = DataLoader(val_set, batch_size=args.files_per_batch, **loader_kw)
 
-    model = GraphSSL(d=args.d, n_layers=args.n_layers, p_node=args.p_node, p_edge=args.p_edge).to(device)
+    model = GraphSSL(d=args.d, n_layers=args.n_layers, p_edge=args.p_edge).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     total = args.epochs * len(train_loader)
     print(f"{len(train_set)} train files ({len(train_set) * 64} graphs), {total} steps, "
@@ -178,7 +178,6 @@ if __name__ == "__main__":
     p.add_argument("--warmup", type=int, default=200)
     p.add_argument("--d", type=int, default=64)
     p.add_argument("--n_layers", type=int, default=4)
-    p.add_argument("--p_node", type=float, default=0.5)
     p.add_argument("--p_edge", type=float, default=0.25)
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--num_workers", type=int, default=8)
