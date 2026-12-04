@@ -37,7 +37,7 @@ from tabicl.prior.graph_lib._encoding import (
     REL_B_ANC,
 )
 
-from ._model import DirGINE, _mlp
+from ._model import DirGINE, DirGINELayer, _mlp
 
 # undirected relation of a node pair, merged from the directed REL_TYPES of the encoding
 PAIR_REL_TYPES = ["causal_path", "confounded_only", "independent"]
@@ -102,12 +102,38 @@ class GraphSSL(nn.Module):
     edge_mode : {"symmetric", "typed"}, default="symmetric"
         Edge representation of the encoder, see ``DirGINE``. ``symmetric`` (default) does not treat the causal
         direction specially: every connected pair is one pair of edges, the two directions only differ in features.
+
+    path_layers : int, default=0
+        Layers of the source-conditioned path decoder (0 disables it). The path functions of a pair are a pairwise
+        quantity: from two node vectors alone the decoder cannot tell which of the functions summed into ``h_b``
+        came from ``a``, nor compose paths through observed nodes. The path decoder marks a source node ``a`` with a
+        learned query and passes messages again (NBFNet style), so the state of ``b`` describes the paths between
+        ``a`` and ``b`` and predicts their functions.
+
+    n_path_sources : int, default=4
+        Source nodes per graph for the path decoder during training (all nodes in eval mode).
     """
 
-    def __init__(self, d: int = 64, n_layers: int = 4, p_edge: float = 0.25, edge_mode: str = "symmetric"):
+    def __init__(
+        self,
+        d: int = 64,
+        n_layers: int = 4,
+        p_edge: float = 0.25,
+        edge_mode: str = "symmetric",
+        path_layers: int = 0,
+        n_path_sources: int = 4,
+    ):
         super().__init__()
         self.p_edge = p_edge
+        self.n_path_sources = n_path_sources
         self.encoder = DirGINE(d, n_layers, edge_mode=edge_mode)
+        if path_layers > 0:
+            n_rel = 1 if edge_mode == "symmetric" else 3
+            self.path_query = nn.Parameter(torch.randn(d) * 0.1)  # marks the source node
+            self.path_layers = nn.ModuleList(DirGINELayer(d, n_rel=n_rel) for _ in range(path_layers))
+            self.path_head = nn.Linear(d, N_MECH)  # functions on the causal paths between source and node
+        else:
+            self.path_layers = None
         self.node_head = _mlp(d, _NODE_HEAD_DIM)
         self.pair_mlp = _mlp(3 * d, d, 2 * d)
         self.rel_head = nn.Linear(d, len(PAIR_REL_TYPES))
@@ -223,17 +249,71 @@ class GraphSSL(nn.Module):
         }
         return loss, metrics
 
+    # ---- source-conditioned path decoder
+
+    def _sources(self, node_mask: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        """(graph, node) indices of the source nodes: a random subset per graph in training, all nodes in eval."""
+        keep = node_mask
+        if self.training:
+            score = torch.rand(node_mask.shape, device=node_mask.device).masked_fill(~node_mask, -1.0)
+            keep = node_mask & (score.argsort(1, descending=True).argsort(1) < self.n_path_sources)
+        return keep.nonzero(as_tuple=True)
+
+    def path_states(
+        self,
+        h: torch.Tensor,
+        e: torch.Tensor,
+        adj: torch.Tensor,
+        src_b: torch.Tensor,
+        src_a: torch.Tensor,
+    ) -> torch.Tensor:
+        """Node states conditioned on a source node, shape (S, H, d) for S sources.
+
+        The node representations ``h`` are the starting point, the source gets the query vector added, and a few
+        more message passing layers propagate "where the source is" along the edges, so the state of node ``v``
+        describes the paths between the source and ``v``. ``e`` and ``adj`` are the ones the encoder used.
+        """
+        s = h[src_b].clone()
+        s[torch.arange(len(src_b), device=h.device), src_a] += self.path_query
+        e, adj = e[src_b], adj[src_b]
+        for layer in self.path_layers:
+            s = layer(s, e, adj)
+        return s
+
+    def _path_loss(
+        self, h: torch.Tensor, e: torch.Tensor, adj: torch.Tensor, batch: Dict[str, torch.Tensor]
+    ) -> Tuple[torch.Tensor, Dict[str, float]]:
+        src_b, src_a = self._sources(batch["node_mask"])
+        s = self.path_states(h, e, adj, src_b, src_a)
+        _, dist, fn = symmetric_pair_targets(batch)
+        path = dist[src_b, src_a] > 0  # (S, H): nodes joined to the source by a causal path
+        target = fn[src_b, src_a][path]
+        logits = self.path_head(s)[path]
+        if len(target) == 0:
+            return s.sum() * 0, {"path/fn_bit_acc": float("nan"), "path/fn_exact": float("nan")}
+        loss = F.binary_cross_entropy_with_logits(logits, target)
+        correct = (logits > 0) == (target > 0.5)
+        metrics = {
+            "path/fn_bit_acc": correct.float().mean().item(),
+            "path/fn_exact": correct.all(-1).float().mean().item(),
+        }
+        return loss, metrics
+
     # ---- forward
 
     def forward(self, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, Dict[str, float]]:
         """Drops edges, runs the encoder, and returns the total SSL loss and metrics."""
         adj_in, drop_par, drop_conf = self._drop_edges(batch["adj"])
-        h = self.encoder(batch["node_s"], adj_in, batch["edge_attr"])
+        h, e, adj_used = self.encoder(batch["node_s"], adj_in, batch["edge_attr"], return_edges=True)
         node_loss, node_metrics = self._node_loss(self.node_head(h), batch["node_s"], batch["node_mask"])
         pair_loss, pair_metrics = self._pair_loss(h, batch, drop_par, drop_conf)
         loss = node_loss + pair_loss
-        metrics = {"loss": loss.item(), "loss_node": node_loss.item(), "loss_pair": pair_loss.item()}
-        return loss, {**metrics, **node_metrics, **pair_metrics}
+        metrics = {"loss_node": node_loss.item(), "loss_pair": pair_loss.item()}
+        if self.path_layers is not None:
+            path_loss, path_metrics = self._path_loss(h, e, adj_used, batch)
+            loss = loss + path_loss
+            metrics = {**metrics, "loss_path": path_loss.item(), **path_metrics}
+        return loss, {"loss": loss.item(), **metrics, **node_metrics, **pair_metrics}
 
     @torch.no_grad()
     def embed(self, batch: Dict[str, torch.Tensor]) -> torch.Tensor:

@@ -155,7 +155,9 @@ class DirGINE(nn.Module):
             return self.edge_mlp(edge_attr)
         return self.edge_mlp(expand_edge_direction(edge_attr))
 
-    def forward(self, node_s: torch.Tensor, adj: torch.Tensor, edge_attr: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, node_s: torch.Tensor, adj: torch.Tensor, edge_attr: torch.Tensor, return_edges: bool = False
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Parameters
         ----------
@@ -168,10 +170,20 @@ class DirGINE(nn.Module):
         edge_attr : Tensor of shape (B, 3, H, H, 16)
             Projected edge vectors.
 
+        return_edges : bool, default=False
+            Also return the edge embeddings and the adjacency the layers used (reused by the path decoder of the
+            SSL).
+
         Returns
         -------
-        Tensor of shape (B, H, d)
+        h : Tensor of shape (B, H, d)
             SCM node representations.
+
+        e : Tensor of shape (B, R, H, H, d)
+            Edge embeddings, only if ``return_edges`` (R = 1 for symmetric edges, 3 for typed edges).
+
+        adj : Tensor of shape (B, R, H, H), bool
+            Adjacency used by the layers, only if ``return_edges``.
         """
         if self.edge_mode == "symmetric":
             adj, edge_attr = symmetrize_edges(adj, edge_attr)
@@ -179,4 +191,4 @@ class DirGINE(nn.Module):
         e = self.embed_edges(edge_attr)
         for layer in self.layers:
             h = layer(h, e, adj)
-        return h
+        return (h, e, adj) if return_edges else h

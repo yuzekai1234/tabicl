@@ -82,7 +82,14 @@ def train(args: argparse.Namespace) -> None:
     )
     val_loader = DataLoader(val_set, batch_size=args.files_per_batch, **loader_kw)
 
-    model = GraphSSL(d=args.d, n_layers=args.n_layers, p_edge=args.p_edge, edge_mode=args.edge_mode).to(device)
+    model = GraphSSL(
+        d=args.d,
+        n_layers=args.n_layers,
+        p_edge=args.p_edge,
+        edge_mode=args.edge_mode,
+        path_layers=args.path_layers,
+        n_path_sources=args.n_path_sources,
+    ).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     total = args.epochs * len(train_loader)
     print(f"{len(train_set)} train files ({len(train_set) * 64} graphs), {total} steps, "
@@ -134,7 +141,12 @@ def export(args: argparse.Namespace) -> None:
     device = torch.device(args.device)
     ckpt = torch.load(args.ckpt, map_location="cpu", weights_only=False)
     targs = ckpt["args"]
-    model = GraphSSL(d=targs["d"], n_layers=targs["n_layers"], edge_mode=targs.get("edge_mode", "typed")).to(device)
+    model = GraphSSL(
+        d=targs["d"],
+        n_layers=targs["n_layers"],
+        edge_mode=targs.get("edge_mode", "typed"),
+        path_layers=targs.get("path_layers", 0),
+    ).to(device)
     model.load_state_dict(ckpt["model"])
     model.eval()
 
@@ -179,6 +191,8 @@ if __name__ == "__main__":
     p.add_argument("--d", type=int, default=64)
     p.add_argument("--n_layers", type=int, default=4)
     p.add_argument("--p_edge", type=float, default=0.25)
+    p.add_argument("--path_layers", type=int, default=0, help="layers of the source-conditioned path decoder, 0 = off")
+    p.add_argument("--n_path_sources", type=int, default=4, help="source nodes per graph for the path decoder")
     p.add_argument("--edge_mode", choices=["typed", "symmetric"], default="symmetric",
                    help="symmetric: one edge pair per connected node pair, direction only in the features; "
                    "typed: ->, <-, <-> edge types")

@@ -213,3 +213,24 @@ def test_path_sum():
     mech = dict(zip(MERGE_TYPES + FUNCTION_TYPES, edges[(1, 3, ET_CONF)][:13]))
     assert mech["concat"] == 2 and mech["sum"] == 1 and mech["tree"] == 2 and mech["lin"] == 1
     assert sum(mech.values()) == 6  # 3 steps, one merge and one function each
+
+
+def test_path_decoder():
+    enc = encode_graph_record(_record())
+    batch = collate_graphs([[enc, enc]])
+    torch.manual_seed(0)
+    model = GraphSSL(d=16, n_layers=2, path_layers=2, n_path_sources=2)
+    loss, metrics = model(batch)
+    assert torch.isfinite(loss) and "path/fn_exact" in metrics
+    loss.backward()
+    assert model.path_query.grad is not None and all(p.grad is not None for p in model.path_layers.parameters())
+
+    model.eval()
+    src_b, src_a = model._sources(batch["node_mask"])
+    assert len(src_b) == 10  # all 5 SCM nodes of both graphs in eval mode
+    # source SCM 0 (DAG node 1) reaches DAG nodes 3 and 4 (SCM 1, 2); SCM 1 reaches SCM 2 only
+    assert (batch["pair_dir"][src_b, src_a] > 0)[0].tolist() == [False, True, True, False, False]
+    assert (batch["pair_dir"][src_b, :, src_a] > 0)[2].tolist() == [True, True, False, False, False]
+    h, e, adj = model.encoder(batch["node_s"], batch["adj"], batch["edge_attr"], return_edges=True)
+    assert adj.shape == (2, 1, 5, 5)  # symmetric edges by default
+    assert model.path_states(h, e, adj, src_b, src_a).shape == (10, 5, 16)
