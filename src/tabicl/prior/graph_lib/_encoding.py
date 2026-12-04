@@ -22,8 +22,8 @@ Feature layout:
 - SCM node vector (17): ``[hosts Y, log(1 + #columns) / log(101), share of categorical columns, is root,
   mean of the 13 merge/function dims of the incoming step edges]``;
 - step edge vector of a DAG edge a -> b (14): ``[merge one-hot (5), function multi-hot (8), usage]``;
-- projected edge vector (16): ``[mean of the 13 step dims over paths, bottleneck usage, shortest hop count,
-  log(1 + number of paths / common latent ancestors)]``;
+- projected edge vector (16): ``[13 step dims summed along a path and averaged over paths, bottleneck usage,
+  shortest hop count, log(1 + number of paths / common latent ancestors)]``;
 - column vector (12): ``[is Y, log(cat_size) / log(200), one-hot converter mode (3 numerical + 7 categorical)]``.
 """
 
@@ -35,7 +35,9 @@ import numpy as np
 
 # Bump whenever the meaning or layout of an encoded field changes; encodings of different versions must not be mixed.
 # v1: column-level projected graph with == edges. v2: two-level (SCM nodes + columns) with SSL pair targets.
-ENCODING_VERSION = 2
+# v3: the 13 merge/function dims of projected edges are summed along each path (how often each type occurs) instead
+#     of averaged, then averaged over paths; a mean along the path dilutes the types of long paths.
+ENCODING_VERSION = 3
 
 NUM_CONV_MODES = ["id", "kumar", "act"]
 CAT_CONV_MODES = [
@@ -148,15 +150,16 @@ def _latent_paths(
     """Statistics of all directed paths from ``start`` whose intermediate nodes are pure latent.
 
     Paths stop at the first observed node they reach. Nodes are in topological order (parents have smaller
-    indices), so one forward sweep is exact. Path counts are tracked per path length so that the per-path mean of
-    the 13 step dims can be averaged over paths without enumerating them (their number can be exponential).
+    indices), so one forward sweep is exact. Path counts and summed step vectors are propagated together, so the
+    13 step dims can be summed per path and averaged over paths without enumerating them (their number can be
+    exponential).
 
     Returns
     -------
     n_paths : (n,) float64
         Number of such paths ending at each node.
-    mean_sum : (n, 13) float64
-        Sum over these paths of the mean step vector along the path.
+    path_sum : (n, 13) float64
+        Sum over these paths of the step vectors summed along each path.
     widest : (n,) float64
         Max over paths of the min step usage along the path (bottleneck usage), -1 if unreachable.
     shortest : (n,) float64
@@ -181,12 +184,11 @@ def _latent_paths(
         vec[ws, 1:] += vec[v, :-1][None] + cnt[v, :-1][None, :, None] * t[:, None, :N_MECH]
         widest[ws] = np.maximum(widest[ws], np.minimum(widest[v], t[:, -1]))
         shortest[ws] = np.minimum(shortest[ws], shortest[v] + 1)
-    lengths = np.arange(1, n + 1)
     n_paths = cnt[:, 1:].sum(axis=1)
-    mean_sum = (vec[:, 1:] / lengths[None, :, None]).sum(axis=1)
-    n_paths[start], mean_sum[start] = 0.0, 0.0
+    path_sum = vec[:, 1:].sum(axis=1)
+    n_paths[start], path_sum[start] = 0.0, 0.0
     widest[start], shortest[start] = -1.0, np.inf
-    return n_paths, mean_sum, widest, shortest
+    return n_paths, path_sum, widest, shortest
 
 
 def _projected_edges(
@@ -201,9 +203,9 @@ def _projected_edges(
 
     # -> edges: pure latent paths between observed nodes
     for s in np.flatnonzero(observed):
-        n_paths, mean_sum, widest, shortest = _latent_paths(s, children, step, observed)
+        n_paths, path_sum, widest, shortest = _latent_paths(s, children, step, observed)
         for t in np.flatnonzero(observed & (n_paths > 0)):
-            attr = np.concatenate([mean_sum[t] / n_paths[t], [widest[t], shortest[t], np.log1p(n_paths[t])]])
+            attr = np.concatenate([path_sum[t] / n_paths[t], [widest[t], shortest[t], np.log1p(n_paths[t])]])
             edges.append((host_of_node[s], host_of_node[t]))
             types.append(ET_PARENT)
             attrs.append(attr)
@@ -211,13 +213,14 @@ def _projected_edges(
     # <-> edges: every pure latent node c contributes to all pairs of observed nodes it reaches
     conf: Dict[Tuple[int, int], List[np.ndarray]] = {}
     for c in np.flatnonzero(~observed & fitted):
-        n_paths, mean_sum, widest, shortest = _latent_paths(c, children, step, observed)
+        n_paths, path_sum, widest, shortest = _latent_paths(c, children, step, observed)
         reached = np.flatnonzero(observed & (n_paths > 0))
         for k, a in enumerate(reached):
             for b in reached[k + 1 :]:
-                # pool the paths of both segments for the step dims; the channel is as strong as its weaker segment
-                mean = (mean_sum[a] + mean_sum[b]) / (n_paths[a] + n_paths[b])
-                stats = np.concatenate([mean, [min(widest[a], widest[b]), shortest[a] + shortest[b]]])
+                # a confounding path is c ~> a plus c ~> b, so the per-path sums of the two segments add up; the
+                # channel is as strong as its weaker segment
+                mech = path_sum[a] / n_paths[a] + path_sum[b] / n_paths[b]
+                stats = np.concatenate([mech, [min(widest[a], widest[b]), shortest[a] + shortest[b]]])
                 conf.setdefault((host_of_node[a], host_of_node[b]), []).append(stats)
     for (ha, hb), per_c in conf.items():
         per_c = np.stack(per_c)

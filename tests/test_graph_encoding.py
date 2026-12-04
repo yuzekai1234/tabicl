@@ -205,3 +205,11 @@ def test_symmetric_pair_targets():
     assert rel[0, 0, 3] == 1  # DAG 1 and 5 only share the latent cause 0
     assert (rel[0, 4, :4] == 2).all()  # isolated root
     assert (rel[0].diagonal() == -1).all()
+
+
+def test_path_sum():
+    edges = _edges(encode_graph_record(_record()))
+    # <-> (1, 3) through c = 0: segment 0 -> 1 (concat, lin) plus segment 0 -> 2 -> 3 (sum, tree; concat, tree)
+    mech = dict(zip(MERGE_TYPES + FUNCTION_TYPES, edges[(1, 3, ET_CONF)][:13]))
+    assert mech["concat"] == 2 and mech["sum"] == 1 and mech["tree"] == 2 and mech["lin"] == 1
+    assert sum(mech.values()) == 6  # 3 steps, one merge and one function each
