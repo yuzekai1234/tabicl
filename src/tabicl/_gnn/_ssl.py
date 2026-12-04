@@ -125,6 +125,9 @@ class GraphSSL(nn.Module):
 
     link_mlp : bool, default=False
         Use a 2-layer MLP instead of a linear layer as the dropped-edge head.
+
+    p_edge_jitter : float, default=0.0
+        In training, draw the share of dropped edges per graph uniformly from ``p_edge +- p_edge_jitter``.
     """
 
     def __init__(
@@ -138,12 +141,14 @@ class GraphSSL(nn.Module):
         loss_weights: Tuple[float, float, float] = (1.0, 1.0, 1.0),
         hard_negatives: bool = False,
         link_mlp: bool = False,
+        p_edge_jitter: float = 0.0,
     ):
         super().__init__()
         self.p_edge = p_edge
         self.clean_view = clean_view
         self.loss_weights = loss_weights
         self.hard_negatives = hard_negatives
+        self.p_edge_jitter = p_edge_jitter
         self.encoder = DirGINE(d, n_layers, edge_mode=edge_mode)
         if nbf_layers > 0:
             n_rel = 1 if edge_mode == "symmetric" else 3
@@ -166,10 +171,14 @@ class GraphSSL(nn.Module):
 
     def _drop_edges(self, adj: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         B, _, H, _ = adj.shape
-        drop_par = (torch.rand(B, H, H, device=adj.device) < self.p_edge) & adj[:, ET_PARENT]
+        p = torch.full((B, 1, 1), self.p_edge, device=adj.device)
+        if self.training and self.p_edge_jitter > 0:
+            # a different share of missing edges per graph, so the dropped-edge task sees varied corruption
+            p = p + (torch.rand_like(p) * 2 - 1) * self.p_edge_jitter
+        drop_par = (torch.rand(B, H, H, device=adj.device) < p) & adj[:, ET_PARENT]
         r = torch.triu(torch.rand(B, H, H, device=adj.device), diagonal=1)
         r = r + r.transpose(1, 2)
-        drop_conf = (r < self.p_edge) & adj[:, ET_CONF]
+        drop_conf = (r < p) & adj[:, ET_CONF]
         adj_in = adj.clone()
         adj_in[:, ET_PARENT] &= ~drop_par
         adj_in[:, ET_CHILD] &= ~drop_par.transpose(1, 2)

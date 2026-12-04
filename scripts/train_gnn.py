@@ -93,6 +93,7 @@ def train(args: argparse.Namespace) -> None:
         loss_weights=tuple(args.loss_weights),
         hard_negatives=args.hard_negatives,
         link_mlp=args.link_mlp,
+        p_edge_jitter=args.p_edge_jitter,
     ).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     total = args.epochs * len(train_loader)
@@ -213,6 +214,7 @@ if __name__ == "__main__":
                    help="weights of the node, pair and dropped-edge losses")
     p.add_argument("--hard_negatives", action="store_true", help="negatives of the dropped-edge task matched near / far")
     p.add_argument("--link_mlp", action="store_true", help="MLP head for the dropped-edge task")
+    p.add_argument("--p_edge_jitter", type=float, default=0.0, help="per-graph p_edge drawn from p_edge +- jitter")
     p.add_argument("--amp", action="store_true", help="bf16 autocast (the NBF decoder holds one graph copy per source)")
     p = sub.add_parser("export")
     p.add_argument("--ckpt", type=Path, required=True)
