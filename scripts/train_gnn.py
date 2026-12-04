@@ -87,8 +87,7 @@ def train(args: argparse.Namespace) -> None:
         n_layers=args.n_layers,
         p_edge=args.p_edge,
         edge_mode=args.edge_mode,
-        path_layers=args.path_layers,
-        n_path_sources=args.n_path_sources,
+        nbf_layers=args.nbf_layers,
     ).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     total = args.epochs * len(train_loader)
@@ -145,7 +144,7 @@ def export(args: argparse.Namespace) -> None:
         d=targs["d"],
         n_layers=targs["n_layers"],
         edge_mode=targs.get("edge_mode", "typed"),
-        path_layers=targs.get("path_layers", 0),
+        nbf_layers=targs.get("nbf_layers", 0),
     ).to(device)
     model.load_state_dict(ckpt["model"])
     model.eval()
@@ -191,8 +190,7 @@ if __name__ == "__main__":
     p.add_argument("--d", type=int, default=64)
     p.add_argument("--n_layers", type=int, default=4)
     p.add_argument("--p_edge", type=float, default=0.25)
-    p.add_argument("--path_layers", type=int, default=0, help="layers of the source-conditioned path decoder, 0 = off")
-    p.add_argument("--n_path_sources", type=int, default=4, help="source nodes per graph for the path decoder")
+    p.add_argument("--nbf_layers", type=int, default=0, help="layers of the source-conditioned pair decoder, 0 = off")
     p.add_argument("--edge_mode", choices=["typed", "symmetric"], default="symmetric",
                    help="symmetric: one edge pair per connected node pair, direction only in the features; "
                    "typed: ->, <-, <-> edge types")
