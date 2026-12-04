@@ -115,6 +115,9 @@ class GraphSSL(nn.Module):
         Learn the node and pair targets (defined on the full graph) on the uncorrupted graph and only the
         dropped-edge prediction on the graph with dropped edges, at the cost of a second encoder pass. Without it
         every target sees the corrupted graph, whose missing edges make the full-graph targets partly unknowable.
+
+    loss_weights : tuple of float, default=(1.0, 1.0, 1.0)
+        Weights of the node, pair and dropped-edge losses (e.g. (0, 0, 1) trains only the dropped-edge prediction).
     """
 
     def __init__(
@@ -125,10 +128,12 @@ class GraphSSL(nn.Module):
         edge_mode: str = "symmetric",
         nbf_layers: int = 0,
         clean_view: bool = False,
+        loss_weights: Tuple[float, float, float] = (1.0, 1.0, 1.0),
     ):
         super().__init__()
         self.p_edge = p_edge
         self.clean_view = clean_view
+        self.loss_weights = loss_weights
         self.encoder = DirGINE(d, n_layers, edge_mode=edge_mode)
         if nbf_layers > 0:
             n_rel = 1 if edge_mode == "symmetric" else 3
@@ -332,7 +337,8 @@ class GraphSSL(nn.Module):
         node_loss, node_metrics = self._node_loss(self.node_head(h), batch["node_s"], batch["node_mask"])
         pair_loss, pair_metrics = self._pair_loss(z, batch)
         link_loss, link_metrics = self._link_loss(z_drop, batch, drop_par, drop_conf, adj_in)
-        loss = node_loss + pair_loss + link_loss
+        w_node, w_pair, w_link = self.loss_weights
+        loss = w_node * node_loss + w_pair * pair_loss + w_link * link_loss
         metrics = {
             "loss": loss.item(),
             "loss_node": node_loss.item(),

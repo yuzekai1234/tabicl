@@ -90,6 +90,7 @@ def train(args: argparse.Namespace) -> None:
         edge_mode=args.edge_mode,
         nbf_layers=args.nbf_layers,
         clean_view=args.clean_view,
+        loss_weights=tuple(args.loss_weights),
     ).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     total = args.epochs * len(train_loader)
@@ -205,6 +206,8 @@ if __name__ == "__main__":
     p.add_argument("--swanlab_project", default=None, help="log to this swanlab project (off by default)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--clean_view", action="store_true", help="learn full-graph targets on the uncorrupted graph")
+    p.add_argument("--loss_weights", type=float, nargs=3, default=[1.0, 1.0, 1.0],
+                   help="weights of the node, pair and dropped-edge losses")
     p.add_argument("--amp", action="store_true", help="bf16 autocast (the NBF decoder holds one graph copy per source)")
     p = sub.add_parser("export")
     p.add_argument("--ckpt", type=Path, required=True)
