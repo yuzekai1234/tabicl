@@ -270,7 +270,12 @@ class GraphSSL(nn.Module):
         return loss, metrics
 
     def _link_loss(
-        self, z: torch.Tensor, batch: Dict[str, torch.Tensor], drop_par: torch.Tensor, drop_conf: torch.Tensor
+        self,
+        z: torch.Tensor,
+        batch: Dict[str, torch.Tensor],
+        drop_par: torch.Tensor,
+        drop_conf: torch.Tensor,
+        adj_in: torch.Tensor,
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
         """Dropped edges vs. as many node pairs without any edge; ``z`` must come from the graph with dropped edges."""
         valid = self._valid_pairs(batch)
@@ -288,10 +293,23 @@ class GraphSSL(nn.Module):
         loss = F.binary_cross_entropy_with_logits(link_logits, link_target)
         right = ((link_logits > 0) == (link_target > 0.5)).all(-1)
         pos = dropped[cand]
+        # how much evidence is left: pairs still within 2 hops of each other in the graph with dropped edges
+        a = adj_in.any(1)
+        a = a | a.transpose(1, 2)
+        near = (a | (a.float() @ a.float() > 0))[cand]
+
+        def _rate(m: torch.Tensor) -> float:
+            return right[m].float().mean().item() if m.any() else float("nan")
+
         metrics = {
             "pair/link_acc": right.float().mean().item(),
-            "link/dropped_acc": right[pos].float().mean().item() if pos.any() else float("nan"),
-            "link/no_edge_acc": right[~pos].float().mean().item() if (~pos).any() else float("nan"),
+            "link/dropped_acc": _rate(pos),
+            "link/no_edge_acc": _rate(~pos),
+            "link/dropped_near_acc": _rate(pos & near),
+            "link/dropped_far_acc": _rate(pos & ~near),
+            "link/dropped_far_share": (pos & ~near).sum().item() / max(pos.sum().item(), 1),
+            "link/no_edge_near_acc": _rate(~pos & near),
+            "link/no_edge_far_acc": _rate(~pos & ~near),
         }
         return loss, metrics
 
@@ -313,7 +331,7 @@ class GraphSSL(nn.Module):
             z = z_drop
         node_loss, node_metrics = self._node_loss(self.node_head(h), batch["node_s"], batch["node_mask"])
         pair_loss, pair_metrics = self._pair_loss(z, batch)
-        link_loss, link_metrics = self._link_loss(z_drop, batch, drop_par, drop_conf)
+        link_loss, link_metrics = self._link_loss(z_drop, batch, drop_par, drop_conf, adj_in)
         loss = node_loss + pair_loss + link_loss
         metrics = {
             "loss": loss.item(),
