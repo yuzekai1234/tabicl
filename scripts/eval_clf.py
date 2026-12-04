@@ -1,6 +1,6 @@
 """Evaluate TabICL classifier checkpoints on real-world benchmarks.
 
-Suites (data under /shared/users/yzk/tableicl/benchmark):
+Suites (data under /data/yzk/tableicl/benchmark):
   val       55 TabPFNv2 dev datasets (overlaps removed). Protocol follows the TabICLv2 ablations:
             train = min(2048, 2/3 n) rows, the rest is test; 2 random stratified splits.
   tabarena  38 TabArena-v0.1 classification datasets with official splits (repeat 0, folds 0-2 by default).
@@ -12,7 +12,7 @@ see exactly the same train/test rows. Results are appended per split to a CSV, s
 Usage:
   # evaluate one checkpoint (one GPU per process; run several models in parallel on different GPUs)
   python scripts/eval_clf.py run --suite val --name ours_10k \
-      --ckpt /shared/users/yzk/tableicl/checkpoints/tabiclv2-clf/stage1/step-10000.ckpt --device cuda:0
+      --ckpt /data/yzk/tableicl/checkpoints/tabiclv2-clf/stage1/step-10000.ckpt --device cuda:0
   # compare all models evaluated on a suite
   python scripts/eval_clf.py summary --suite val
 """
@@ -33,8 +33,8 @@ from scipy.stats import rankdata
 from sklearn.metrics import accuracy_score, log_loss, roc_auc_score
 from sklearn.model_selection import train_test_split
 
-BENCH = "/shared/users/yzk/tableicl/benchmark"
-RESULTS = "/shared/users/yzk/tabicl/results/eval"
+BENCH = "/data/yzk/tableicl/benchmark"
+RESULTS = "/data/yzk/tabicl/results/eval"
 TARGET = "__target__"
 
 

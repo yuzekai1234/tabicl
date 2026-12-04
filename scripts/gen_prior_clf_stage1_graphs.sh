@@ -3,7 +3,7 @@
 #
 # Same prior settings as the ones train_v2_clf_stage1.sh passes to the graph_scm prior
 # (10000 batches x 64 datasets, batch_size_per_gp=16, seq_len_per_gp, both filters on, act warping off).
-# Differs from prior/clf_stage1_10k_gp16 only by --save_graphs True, which writes
+# Differs from the old (deleted) prior/clf_stage1_10k_gp16 only by --save_graphs True, which writes
 # batch_XXXXXX_graphs.pkl next to each batch (see src/tabicl/prior/graph_lib/_record.py).
 # Recording only reads fitted objects, so the data distribution is unchanged.
 #
@@ -15,8 +15,8 @@
 
 set -e
 
-DATA_ROOT=/shared/users/yzk/tableicl
-CODE_ROOT=/shared/users/yzk/tabicl
+DATA_ROOT=/data/yzk/tableicl
+CODE_ROOT=/data/yzk/tabicl
 SAVE_DIR=${SAVE_DIR:-$DATA_ROOT/prior/clf_stage1_10k_gp16_graphs}
 NUM_BATCHES=${NUM_BATCHES:-10000}
 RESUME_FROM=${RESUME_FROM:-0}

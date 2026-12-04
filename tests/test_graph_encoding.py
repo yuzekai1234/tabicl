@@ -1,20 +1,34 @@
-"""Checks the offline graph encoding (tabicl.prior.graph_lib._encoding) on a small hand-built record.
+"""Checks the two-level graph encoding (tabicl.prior.graph_lib._encoding) and the SCM-level GNN on a hand-built record.
 
-DAG (L = pure latent, O = observed):
+DAG (L = pure latent, O = observed, in brackets the columns read from the node):
 
-    0 (L) -> 1 (O: x_a)      0 -> 2 (L)      1 -> 3, 2 -> 3 (O: x_b, x_c)      2 -> 4, 3 -> 4 (O: y)
+    0 (L) -> 1 (O: x_a)        0 -> 2 (L: x_d, deleted as constant)
+    1 -> 3, 2 -> 3 (O: x_b, x_c)        2 -> 4, 3 -> 4 (O: y)        2 -> 5 (O: x_e)        6 (O: x_f, isolated root)
+
+Observed nodes 1, 3, 4, 5, 6 become SCM nodes 0..4 (ordered by DAG index).
 """
 
 import numpy as np
+import torch
 
+from tabicl._gnn import GraphSSL, collate_graphs
 from tabicl.prior.graph_lib._encoding import (
     ET_CHILD,
     ET_CONF,
     ET_PARENT,
-    ET_SAME,
+    FUNCTION_TYPES,
+    MERGE_TYPES,
+    N_MERGE,
+    NODE_CAT_SHARE,
+    NODE_FUNC,
+    NODE_IS_ROOT,
+    NODE_IS_Y,
+    NODE_MERGE,
+    REL_A_ANC,
+    REL_B_ANC,
+    REL_CONF,
+    REL_INDEP,
     encode_graph_record,
-    expand_edge_direction,
-    to_column_graph,
 )
 
 
@@ -31,19 +45,18 @@ def _conv(feature, kind, mode):
     return {"feature": feature, "kind": kind, "mode": mode}
 
 
+def _concat(parent_slices, fn):
+    return {"type": "concat", "op": None, "parent_slices": parent_slices, "functions": [fn]}
+
+
 def _record():
     nodes = [
         {"parents": [], "fitted": True, "converters": [], "merge": None},
+        {"parents": [0], "fitted": True, "converters": [_conv("x_a", "num", "id")], "merge": _concat([[0, 2]], _fn("lin", 2))},
         {
             "parents": [0],
             "fitted": True,
-            "converters": [_conv("x_a", "num", "id")],
-            "merge": {"type": "concat", "op": None, "parent_slices": [[0, 2]], "functions": [_fn("lin", 2)]},
-        },
-        {
-            "parents": [0],
-            "fitted": True,
-            "converters": [],
+            "converters": [_conv("x_d", "num", "id")],
             "merge": {"type": "agg", "op": "sum", "parent_slices": [[0, 2]], "functions": [_fn("tree", 2, [1, 1])]},
         },
         {
@@ -51,12 +64,7 @@ def _record():
             "fitted": True,
             "converters": [_conv("x_b", "cat", "neighbor_id"), _conv("x_c", "num", "kumar")],
             # 4 of the 8 splits are made on parent 1's dims -> usage 0.5 for both incoming edges
-            "merge": {
-                "type": "concat",
-                "op": None,
-                "parent_slices": [[0, 2], [2, 4]],
-                "functions": [_fn("tree", 4, [3, 1, 0, 4])],
-            },
+            "merge": _concat([[0, 2], [2, 4]], _fn("tree", 4, [3, 1, 0, 4])),
         },
         {
             "parents": [2, 3],
@@ -69,78 +77,97 @@ def _record():
                 "functions": [_fn("lin", 2), _fn("prod", 3, children=[_fn("mlp", 3), _fn("quad", 3, [1, 0, 0])])],
             },
         },
+        {"parents": [2], "fitted": True, "converters": [_conv("x_e", "num", "id")], "merge": _concat([[0, 2]], _fn("lin", 2))},
+        {"parents": [], "fitted": True, "converters": [_conv("x_f", "num", "id")], "merge": None},
     ]
     features = {
         "x_a": {"group": "x", "cat_size": 0, "node": 1, "kept": True, "final_idx": 1},
         "x_b": {"group": "x", "cat_size": 3, "node": 3, "kept": True, "final_idx": 0},
         "x_c": {"group": "x", "cat_size": 0, "node": 3, "kept": True, "final_idx": 2},
-        "x_d": {"group": "x", "cat_size": 0, "node": 2, "kept": False, "final_idx": -1},  # deleted: node 2 stays latent
+        "x_d": {"group": "x", "cat_size": 0, "node": 2, "kept": False, "final_idx": -1},
+        "x_e": {"group": "x", "cat_size": 0, "node": 5, "kept": True, "final_idx": 3},
+        "x_f": {"group": "x", "cat_size": 0, "node": 6, "kept": True, "final_idx": 4},
         "y_0": {"group": "y", "cat_size": 2, "node": 4},
     }
-    return {"n_nodes": 5, "nodes": nodes, "features": features, "dataset": {"d": 3, "num_classes": 2}}
+    return {"n_nodes": 7, "nodes": nodes, "features": features, "dataset": {"d": 5, "num_classes": 2}}
 
 
-def _host_edges(enc):
-    host_node = enc["host_node"]
+def _edges(enc):
+    """Projected edges keyed by (DAG node, DAG node, type)."""
+    host = enc["host_node"]
     return {
-        (int(host_node[a]), int(host_node[b]), int(r)): attr
-        for (a, b), r, attr in zip(enc["host_edge_index"].T, enc["host_edge_type"], enc["host_edge_attr"])
+        (int(host[a]), int(host[b]), int(r)): attr
+        for (a, b), r, attr in zip(enc["edge_index"].T, enc["edge_type"], enc["edge_attr"])
     }
 
 
-def test_nodes():
+def test_columns_and_nodes():
     enc = encode_graph_record(_record())
-    x = enc["node_x"]
-    assert x.shape == (4, 12)
-    assert x[:, 0].tolist() == [0, 0, 0, 1]  # only the last node is Y
-    np.testing.assert_allclose(x[0, 1], np.log(3) / np.log(200), rtol=1e-6)
+    assert enc["host_node"].tolist() == [1, 3, 4, 5, 6]
+    assert enc["col_host"].tolist() == [1, 0, 1, 3, 4, 2]
+    x = enc["col_x"]
+    assert x.shape == (6, 12) and x[:, 0].tolist() == [0, 0, 0, 0, 0, 1]
     assert np.argmax(x[0, 2:]) == 3 + 0  # x_b: neighbor_id
-    assert np.argmax(x[1, 2:]) == 0  # x_a: id
     assert np.argmax(x[2, 2:]) == 1  # x_c: kumar
-    assert np.argmax(x[3, 2:]) == 3 + 5  # y: softmax_disc
-    assert enc["host_node"][enc["col_host"]].tolist() == [3, 1, 3, 4]
+
+    s = enc["node_s"]
+    assert s.shape == (5, 17)
+    assert s[:, NODE_IS_Y].tolist() == [0, 0, 1, 0, 0]
+    assert s[:, NODE_IS_ROOT].tolist() == [0, 0, 0, 0, 1]
+    np.testing.assert_allclose(s[:, NODE_CAT_SHARE], [0, 0.5, 1, 0, 0])
+    np.testing.assert_allclose(s[1, 1], np.log(3) / np.log(101), rtol=1e-6)  # 2 columns on node 3
+    # node 4: max merge, functions lin (edge from 2) and prod(mlp, quad) (edge from 3), averaged over the two edges
+    assert s[2, NODE_MERGE].tolist() == [0, 0, 0, 1, 0]
+    func = dict(zip(FUNCTION_TYPES, s[2, NODE_FUNC]))
+    assert func["lin"] == func["prod"] == func["mlp"] == func["quad"] == 0.5 and func["tree"] == 0
+    assert not s[4, 4:].any()  # root: no incoming edges
 
 
-def test_directed_edges():
-    edges = _host_edges(encode_graph_record(_record()))
-    directed = {k: v for k, v in edges.items() if k[2] == ET_PARENT}
-    # 1 -> 4 only goes through the observed node 3, so it is not an edge
-    assert set(directed) == {(1, 3, ET_PARENT), (3, 4, ET_PARENT)}
-    a = directed[(1, 3, ET_PARENT)]
-    assert a[0] == 1 and a[5 + 1] == 1  # concat, tree
+def test_projected_edges():
+    edges = _edges(encode_graph_record(_record()))
+    directed = {k[:2]: v for k, v in edges.items() if k[2] == ET_PARENT}
+    # 1 -> 4 only goes through the observed node 3, so it is not a projected edge
+    assert set(directed) == {(1, 3), (3, 4)}
+    a = directed[(1, 3)]
+    assert a[MERGE_TYPES.index("concat")] == 1 and a[N_MERGE + FUNCTION_TYPES.index("tree")] == 1
     np.testing.assert_allclose(a[13:], [0.5, 1, np.log(2)], rtol=1e-6)
-    b = directed[(3, 4, ET_PARENT)]
-    assert b[3] == 1  # max
-    assert b[5:13].tolist() == [1, 0, 0, 0, 1, 0, 0, 1]  # prod with its mlp and quad children
-    np.testing.assert_allclose(b[13:], [1, 1, np.log(2)], rtol=1e-6)
 
-
-def test_confounder_edges():
-    edges = _host_edges(encode_graph_record(_record()))
     conf = {k[:2]: v for k, v in edges.items() if k[2] == ET_CONF}
-    assert set(conf) == {(1, 3), (1, 4), (3, 4)}
+    assert set(conf) == {(1, 3), (1, 4), (3, 4), (1, 5), (3, 5), (4, 5)}
     # c = 0 only: segments 0->1 (usage 1) and 0->2->3 (usage min(1, 0.5)), 1 + 2 hops
     np.testing.assert_allclose(conf[(1, 3)][13:], [0.5, 3, np.log(2)], rtol=1e-6)
     # c = 0 (0->2->3, 0->2->4: 4 hops) and c = 2 (2->3, 2->4: 2 hops)
     np.testing.assert_allclose(conf[(3, 4)][13:], [0.5, 2, np.log(3)], rtol=1e-6)
-    np.testing.assert_allclose(conf[(1, 4)][13:], [1, 3, np.log(2)], rtol=1e-6)
 
 
-def test_column_graph():
+def test_pair_targets():
     enc = encode_graph_record(_record())
-    edge_index, edge_type, edge_attr = to_column_graph(enc)
-    counts = np.bincount(edge_type, minlength=4)
-    assert counts.tolist() == [4, 4, 10, 2]
-    pairs = {(int(i), int(j), int(r)) for (i, j), r in zip(edge_index.T, edge_type)}
-    assert (1, 0, ET_PARENT) in pairs and (0, 1, ET_CHILD) in pairs  # x_a -> x_b and its reverse
-    assert (0, 2, ET_SAME) in pairs and (2, 0, ET_SAME) in pairs
-    same = edge_attr[edge_type == ET_SAME][0]
-    # host 3 has two concat/tree incoming edges
-    assert same[0] == 1 and same[6] == 1 and same[13] == 1 and same[14] == 0
+    rel, dist, anc, fn = enc["pair_rel"], enc["pair_dir"], enc["pair_anc"], enc["pair_fn"]
+    # SCM nodes 0..4 = DAG nodes 1, 3, 4, 5, 6
+    assert rel[0, 2] == REL_A_ANC and rel[2, 0] == REL_B_ANC
+    assert dist[0, 2] == 2  # 1 -> 3 -> 4: the full DAG may pass observed nodes
+    assert dist[2, 0] == 0
+    assert rel[0, 3] == REL_CONF and anc[0, 3] == 3  # common ancestor 0: 0->1 and 0->2->5
+    assert anc[1, 2] == 2  # 2 -> 3 and 2 -> 4
+    assert (rel[4, :4] == REL_INDEP).all() and (anc[4] == 0).all()
+    assert (np.diag(rel) == -1).all()
+    # paths 1 -> 3 -> 4: concat + tree, then max + prod(mlp, quad)
+    seen = {name for name, bit in zip(MERGE_TYPES + FUNCTION_TYPES, fn[0, 2]) if bit}
+    assert seen == {"concat", "tree", "max", "prod", "mlp", "quad"}
 
-    x32 = expand_edge_direction(edge_attr, edge_type)
-    assert x32.shape == (len(edge_type), 32)
-    assert np.all(x32[edge_type == ET_PARENT, 16:] == 0)
-    assert np.all(x32[edge_type == ET_CHILD, :16] == 0)
-    conf = x32[edge_type == ET_CONF]
-    assert np.array_equal(conf[:, :16], conf[:, 16:])
+
+def test_gnn_batch_and_ssl():
+    enc = encode_graph_record(_record())
+    batch = collate_graphs([[enc, enc]])
+    # adj is [target, source]: edge 1 -> 3 is SCM 0 -> 1, its reverse copy 1 -> 0
+    assert batch["adj"][0, ET_PARENT, 1, 0] and batch["adj"][0, ET_CHILD, 0, 1]
+    assert batch["adj"][0, ET_CONF, 1, 0] and batch["adj"][0, ET_CONF, 0, 1]
+    assert batch["adj"].sum() == 2 * (2 * 2 + 2 * 6)
+
+    torch.manual_seed(0)
+    model = GraphSSL(d=16, n_layers=2)
+    loss, metrics = model(batch)
+    assert torch.isfinite(loss)
+    loss.backward()
+    assert all(p.grad is not None for p in model.encoder.parameters())
+    assert model.embed(batch).shape == (2, 5, 16)

@@ -24,9 +24,11 @@
 # Adjust the placeholder paths and --nproc_per_node / --n_jobs for your hardware.
 
 NUM_GPUS=${NUM_GPUS:-4}                                   # the paper used 4 GPUs for pre-training
-DATA_ROOT=/shared/users/yzk/tableicl
-CODE_ROOT=/shared/users/yzk/tabicl
-PRIOR_DIR=$DATA_ROOT/prior/clf_stage1_10k_gp16            # 10000 x 64 datasets, batch_size_per_gp=16
+DATA_ROOT=/data/yzk/tableicl
+CODE_ROOT=/data/yzk/tabicl
+# 10000 x 64 datasets, batch_size_per_gp=16. Same recipe as the deleted clf_stage1_10k_gp16 plus
+# _graphs.pkl causal-graph records (ignored by the loader); val/test splits live in sibling dirs.
+PRIOR_DIR=$DATA_ROOT/prior/clf_stage1_10k_gp16_graphs
 # New dir: the trainer resumes from the latest step-*.ckpt in checkpoint_dir, so do not
 # reuse stage1/ (holds the gp=4 baseline_10k_bf16 run, already at step 10000).
 CKPT_DIR=$DATA_ROOT/checkpoints/tabiclv2-clf/stage1_gp16

@@ -1,0 +1,196 @@
+"""Self-supervised pretraining of the SCM-level GNN and export of its node representations.
+
+The GNN is trained on encoded graphs (``scripts/encode_graphs.py``, encoding v2). Generalization is not a goal of the
+pilot, so any split may be used for training; the val split is only used to watch the SSL metrics.
+
+Usage (on the server):
+    # train on the first 1000 batch files (64k graphs) of the train split
+    python scripts/train_gnn.py train --name gnn_v1 --max_train_files 1000 --epochs 5 --device cuda:0
+
+    # write the SCM node representations of every graph next to the encodings
+    python scripts/train_gnn.py export --ckpt $DATA_ROOT/checkpoints/gnn/gnn_v1/last.ckpt \
+        --src $DATA_ROOT/graph_enc/v2/clf_stage1_val_gp16_graphs
+
+Exported files ``gnn_emb/<run>/<prior dir>/batch_XXXXXX.pt`` hold, per dataset, ``node_h`` (H, d) fp16 together
+with ``col_host`` and ``col_x``, so that a column representation is ``z_i = node_h[col_host[i]] + MLP_col(col_x[i])``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.utils.data import DataLoader
+
+from tabicl._gnn import EncodedGraphFiles, GraphSSL, collate_graphs
+from tabicl.prior.graph_lib._encoding import ENCODING_VERSION
+
+DATA_ROOT = Path("/data/yzk/tableicl")
+ENC_ROOT = DATA_ROOT / "graph_enc" / f"v{ENCODING_VERSION}"
+DEFAULT_TRAIN = ENC_ROOT / "clf_stage1_10k_gp16_graphs"
+DEFAULT_VAL = ENC_ROOT / "clf_stage1_val_gp16_graphs"
+
+
+# ---- helpers
+
+
+def _to_device(batch: dict, device: torch.device) -> dict:
+    return {k: v.to(device, non_blocking=True) for k, v in batch.items()}
+
+
+def _mean_metrics(rows: list[dict]) -> dict:
+    keys = rows[0].keys()
+    return {k: float(np.nanmean([r[k] for r in rows])) for k in keys}
+
+
+@torch.no_grad()
+def _evaluate(model: GraphSSL, loader: DataLoader, device: torch.device) -> dict:
+    model.eval()
+    # fixed corruption so that evaluations at different steps are comparable
+    with torch.random.fork_rng(devices=[device] if device.type == "cuda" else []):
+        torch.manual_seed(0)
+        rows = [model(_to_device(b, device))[1] for b in loader]
+    model.train()
+    return _mean_metrics(rows)
+
+
+def _lr_at(step: int, total: int, warmup: int, lr: float) -> float:
+    if step < warmup:
+        return lr * (step + 1) / warmup
+    return lr * 0.5 * (1 + math.cos(math.pi * (step - warmup) / max(total - warmup, 1)))
+
+
+# ---- train
+
+
+def train(args: argparse.Namespace) -> None:
+    torch.manual_seed(args.seed)
+    device = torch.device(args.device)
+    torch.backends.cuda.matmul.allow_tf32 = True
+    ckpt_dir = args.ckpt_dir or DATA_ROOT / "checkpoints" / "gnn" / args.name
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+
+    train_set = EncodedGraphFiles(args.train_dirs, max_files=args.max_train_files)
+    val_set = EncodedGraphFiles([args.val_dir])
+    loader_kw = dict(collate_fn=collate_graphs, num_workers=args.num_workers, pin_memory=device.type == "cuda")
+    train_loader = DataLoader(
+        train_set, batch_size=args.files_per_batch, shuffle=True, drop_last=True, persistent_workers=True, **loader_kw
+    )
+    val_loader = DataLoader(val_set, batch_size=args.files_per_batch, **loader_kw)
+
+    model = GraphSSL(d=args.d, n_layers=args.n_layers, p_node=args.p_node, p_edge=args.p_edge).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    total = args.epochs * len(train_loader)
+    print(f"{len(train_set)} train files ({len(train_set) * 64} graphs), {total} steps, "
+          f"{sum(p.numel() for p in model.parameters()) / 1e3:.0f}k parameters", flush=True)
+
+    run = None
+    if args.swanlab_project:
+        import swanlab
+
+        run = swanlab.init(project=args.swanlab_project, experiment_name=args.name, config=vars(args))
+
+    step, rows, t0 = 0, [], time.time()
+    for epoch in range(args.epochs):
+        for batch in train_loader:
+            for g in opt.param_groups:
+                g["lr"] = _lr_at(step, total, args.warmup, args.lr)
+            loss, metrics = model(_to_device(batch, device))
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+            rows.append(metrics)
+            step += 1
+
+            if step % args.log_every == 0:
+                m = _mean_metrics(rows)
+                rows = []
+                print(f"step {step}/{total} ep {epoch} loss {m['loss']:.3f} (node {m['loss_node']:.3f}, "
+                      f"pair {m['loss_pair']:.3f}) rel_bacc {m['pair/rel_balanced_acc']:.3f} "
+                      f"{(time.time() - t0) / args.log_every * 1000:.0f} ms/step", flush=True)
+                t0 = time.time()
+                if run is not None:
+                    swanlab.log({f"train/{k}": v for k, v in m.items()} | {"train/lr": opt.param_groups[0]["lr"]},
+                                step=step)
+            if step % args.eval_every == 0 or step == total:
+                m = _evaluate(model, val_loader, device)
+                print("  val " + " ".join(f"{k}={v:.3f}" for k, v in m.items()), flush=True)
+                if run is not None:
+                    swanlab.log({f"val/{k}": v for k, v in m.items()}, step=step)
+                torch.save({"model": model.state_dict(), "args": vars(args), "step": step}, ckpt_dir / "last.ckpt")
+    print(f"saved {ckpt_dir / 'last.ckpt'}")
+
+
+# ---- export
+
+
+@torch.no_grad()
+def export(args: argparse.Namespace) -> None:
+    device = torch.device(args.device)
+    ckpt = torch.load(args.ckpt, map_location="cpu", weights_only=False)
+    targs = ckpt["args"]
+    model = GraphSSL(d=targs["d"], n_layers=targs["n_layers"]).to(device)
+    model.load_state_dict(ckpt["model"])
+    model.eval()
+
+    dst = args.dst or DATA_ROOT / "gnn_emb" / targs["name"] / args.src.name
+    dst.mkdir(parents=True, exist_ok=True)
+    files = EncodedGraphFiles([args.src])
+    for k, f in enumerate(files.files):
+        out = dst / f.name.replace("_enc.pkl", ".pt")
+        if out.exists():
+            continue
+        encs = files[k]
+        h = model.embed(_to_device(collate_graphs([encs]), device)).cpu()
+        rows = [
+            {
+                "node_h": h[b, : len(e["host_node"])].half(),
+                "col_host": torch.from_numpy(e["col_host"].astype(np.int64)),
+                "col_x": torch.from_numpy(e["col_x"]),
+            }
+            for b, e in enumerate(encs)
+        ]
+        tmp = out.with_suffix(".tmp")
+        torch.save(rows, tmp)
+        tmp.replace(out)
+        if (k + 1) % 1000 == 0:
+            print(f"  {k + 1}/{len(files)}", flush=True)
+    print(f"exported {len(files)} files to {dst}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("train")
+    p.add_argument("--name", required=True, help="run name, also the checkpoint / export dir name")
+    p.add_argument("--train_dirs", type=Path, nargs="+", default=[DEFAULT_TRAIN])
+    p.add_argument("--val_dir", type=Path, default=DEFAULT_VAL)
+    p.add_argument("--max_train_files", type=int, default=1000, help="batch files per train dir (64 graphs each)")
+    p.add_argument("--files_per_batch", type=int, default=4, help="batch files per step (4 -> 256 graphs)")
+    p.add_argument("--epochs", type=int, default=5)
+    p.add_argument("--lr", type=float, default=1e-3)
+    p.add_argument("--weight_decay", type=float, default=0.01)
+    p.add_argument("--warmup", type=int, default=200)
+    p.add_argument("--d", type=int, default=64)
+    p.add_argument("--n_layers", type=int, default=4)
+    p.add_argument("--p_node", type=float, default=0.5)
+    p.add_argument("--p_edge", type=float, default=0.25)
+    p.add_argument("--device", default="cuda:0")
+    p.add_argument("--num_workers", type=int, default=8)
+    p.add_argument("--log_every", type=int, default=50)
+    p.add_argument("--eval_every", type=int, default=500)
+    p.add_argument("--ckpt_dir", type=Path, default=None, help="default: $DATA_ROOT/checkpoints/gnn/<name>")
+    p.add_argument("--swanlab_project", default=None, help="log to this swanlab project (off by default)")
+    p.add_argument("--seed", type=int, default=0)
+    p = sub.add_parser("export")
+    p.add_argument("--ckpt", type=Path, required=True)
+    p.add_argument("--src", type=Path, required=True, help="encoded dir (graph_enc/v2/<prior dir>)")
+    p.add_argument("--dst", type=Path, default=None, help="default: $DATA_ROOT/gnn_emb/<run name>/<prior dir>")
+    p.add_argument("--device", default="cuda:0")
+    args = parser.parse_args()
+    train(args) if args.cmd == "train" else export(args)

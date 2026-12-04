@@ -5,7 +5,7 @@ Usage (on the server):
     python scripts/check_graph_records.py determinism --n_batches 3 --batch_size 8
 
     # saved records must line up with the saved batches
-    python scripts/check_graph_records.py validate --dir /shared/users/yzk/tableicl/prior/<dir>
+    python scripts/check_graph_records.py validate --dir /data/yzk/tableicl/prior/<dir>
 """
 
 from __future__ import annotations

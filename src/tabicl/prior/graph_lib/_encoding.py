@@ -1,27 +1,30 @@
 """
-Offline encoding of graph records (see ``_record.py``) into the projected graph of docs/delevopment/Encoding.md.
+Offline encoding of graph records (see ``_record.py``) into the two-level representation of
+docs/delevopment/Encoding.md.
 
-The projected graph has one node per column TabICL sees (the kept features in their final order, then the target
-Y as the last node) and four edge types between columns i, j with host DAG nodes h(i), h(j):
+- **SCM level**: one node per *observed* DAG node (a node that hosts at least one kept column or the target Y);
+  nodes that host no kept column are *pure latent* and only enter through the edges. Three edge types:
 
-- ``->`` (0): h(i) reaches h(j) through a directed path whose intermediate nodes are all pure latent;
-- ``<-`` (1): reverse copy of every ``->`` edge (source = effect, target = cause);
-- ``<->`` (2): a pure latent node c reaches both h(i) and h(j) through pure latent paths;
-- ``==`` (3): h(i) == h(j), both columns are extracted from the same DAG node.
+  - ``->`` (0): observed node a reaches observed node b through a directed path whose intermediate nodes are all
+    pure latent;
+  - ``<-`` (1): reverse copy of every ``->`` edge (built by the GNN, not stored);
+  - ``<->`` (2): a pure latent node c reaches both a and b through pure latent paths.
 
-A DAG node is *observed* if it hosts at least one kept column or Y, and *pure latent* otherwise (this includes nodes
-whose columns were all deleted as constant).
+- **Column level**: every column TabICL sees (kept features in final order, then Y) gets a 12-dim vector describing
+  how it is read from its SCM node, plus the index of that node. Columns on the same node share the node's
+  representation, so there are no column-to-column edges.
 
-All columns on the same host share the same relations, so ``encode_graph_record`` stores the graph at host level
-(compact: a few KB per dataset) and ``to_column_graph`` expands it to columns when the GNN needs it.
+Besides the GNN inputs, the encoding stores the self-supervised targets of GNN.md that are not part of the input:
+pairwise relations between observed nodes computed on the *full* DAG (paths may go through observed nodes).
 
-Feature layout (Encoding.md):
+Feature layout:
 
-- node vector (12): ``[is_y, log(cat_size)/log(200), one-hot of the converter mode (3 numerical + 7 categorical)]``;
+- SCM node vector (17): ``[hosts Y, log(1 + #columns) / log(101), share of categorical columns, is root,
+  mean of the 13 merge/function dims of the incoming step edges]``;
 - step edge vector of a DAG edge a -> b (14): ``[merge one-hot (5), function multi-hot (8), usage]``;
 - projected edge vector (16): ``[mean of the 13 step dims over paths, bottleneck usage, shortest hop count,
   log(1 + number of paths / common latent ancestors)]``;
-- the 32-dim direction-aware edge input is produced by ``expand_edge_direction``.
+- column vector (12): ``[is Y, log(cat_size) / log(200), one-hot converter mode (3 numerical + 7 categorical)]``.
 """
 
 from __future__ import annotations
@@ -31,7 +34,8 @@ from typing import Any, Dict, List, Tuple
 import numpy as np
 
 # Bump whenever the meaning or layout of an encoded field changes; encodings of different versions must not be mixed.
-ENCODING_VERSION = 1
+# v1: column-level projected graph with == edges. v2: two-level (SCM nodes + columns) with SSL pair targets.
+ENCODING_VERSION = 2
 
 NUM_CONV_MODES = ["id", "kumar", "act"]
 CAT_CONV_MODES = [
@@ -46,22 +50,35 @@ CAT_CONV_MODES = [
 MERGE_TYPES = ["concat", "sum", "product", "max", "logsumexp"]
 FUNCTION_TYPES = ["mlp", "tree", "disc", "lin", "quad", "gp", "em", "prod"]
 
-NODE_DIM = 2 + len(NUM_CONV_MODES) + len(CAT_CONV_MODES)  # 12
-STEP_DIM = len(MERGE_TYPES) + len(FUNCTION_TYPES) + 1  # 14
-EDGE_DIM = STEP_DIM - 1 + 3  # 16
+N_MERGE, N_FUNC = len(MERGE_TYPES), len(FUNCTION_TYPES)
+N_MECH = N_MERGE + N_FUNC  # 13 merge + function dims
+STEP_DIM = N_MECH + 1  # 14
+EDGE_DIM = N_MECH + 3  # 16
+NODE_DIM = 4 + N_MECH  # 17
+COL_DIM = 2 + len(NUM_CONV_MODES) + len(CAT_CONV_MODES)  # 12
 
-EDGE_TYPES = ["->", "<-", "<->", "=="]
-ET_PARENT, ET_CHILD, ET_CONF, ET_SAME = range(4)
+# slices of the SCM node vector, also used as reconstruction targets
+NODE_IS_Y, NODE_N_COLS, NODE_CAT_SHARE, NODE_IS_ROOT = 0, 1, 2, 3
+NODE_MERGE = slice(4, 4 + N_MERGE)
+NODE_FUNC = slice(4 + N_MERGE, NODE_DIM)
 
-# categorical columns have at most 200 values in the TabICL prior, so log(cat_size) / log(200) lies in [0, 1]
+EDGE_TYPES = ["->", "<-", "<->"]
+ET_PARENT, ET_CHILD, ET_CONF = range(3)
+
+# causal relation of an ordered pair (a, b) of observed nodes in the full DAG
+REL_TYPES = ["a_ancestor_of_b", "b_ancestor_of_a", "confounded_only", "independent"]
+REL_A_ANC, REL_B_ANC, REL_CONF, REL_INDEP = range(4)
+
+# categorical columns have at most 200 values and a table at most 100 features + Y, so both logs lie in [0, 1]
 _LOG_MAX_CAT = np.log(200.0)
+_LOG_MAX_COLS = np.log(101.0)
 
 
-# ---- node vectors
+# ---- column vectors
 
 
-def _node_vector(feature: Dict[str, Any], converter: Dict[str, Any]) -> np.ndarray:
-    x = np.zeros(NODE_DIM, dtype=np.float32)
+def _column_vector(feature: Dict[str, Any], converter: Dict[str, Any]) -> np.ndarray:
+    x = np.zeros(COL_DIM, dtype=np.float32)
     x[0] = float(feature["group"] == "y")
     if feature["cat_size"] > 1:
         x[1] = np.log(feature["cat_size"]) / _LOG_MAX_CAT
@@ -101,27 +118,25 @@ def _concat_usage(fn: Dict[str, Any], start: int, end: int) -> float:
 def _step_vectors(node: Dict[str, Any]) -> np.ndarray:
     """14-dim step vector of every incoming edge of a fitted non-root node, shape (n_parents, 14)."""
     merge = node["merge"]
-    n_parents = len(node["parents"])
-    t = np.zeros((n_parents, STEP_DIM), dtype=np.float32)
-    n_merge = len(MERGE_TYPES)
+    t = np.zeros((len(node["parents"]), STEP_DIM), dtype=np.float32)
     if merge["type"] == "concat":
         fn = merge["functions"][0]
         t[:, 0] = 1.0
-        fn_bits = np.zeros(len(FUNCTION_TYPES), dtype=np.float32)
+        fn_bits = np.zeros(N_FUNC, dtype=np.float32)
         _function_types(fn, fn_bits)
-        t[:, n_merge:-1] = fn_bits
+        t[:, N_MERGE:N_MECH] = fn_bits
         for k, (start, end) in enumerate(merge["parent_slices"]):
             t[k, -1] = _concat_usage(fn, start, end)
     else:
         # Agg: one function per parent, each sees the whole parent matrix, so the parent is always fully used
         t[:, MERGE_TYPES.index(merge["op"])] = 1.0
         for k, fn in enumerate(merge["functions"]):
-            _function_types(fn, t[k, n_merge:-1])
+            _function_types(fn, t[k, N_MERGE:N_MECH])
         t[:, -1] = 1.0
     return t
 
 
-# ---- pure latent path statistics
+# ---- pure latent path statistics (GNN input edges)
 
 
 def _latent_paths(
@@ -148,9 +163,8 @@ def _latent_paths(
         Smallest hop count, inf if unreachable.
     """
     n = len(children)
-    d13 = STEP_DIM - 1
     cnt = np.zeros((n, n + 1))  # cnt[v, L]: number of paths of length L ending at v
-    vec = np.zeros((n, n + 1, d13))  # vec[v, L]: sum over those paths of the sum of their step vectors
+    vec = np.zeros((n, n + 1, N_MECH))  # vec[v, L]: sum over those paths of the sum of their step vectors
     widest = np.full(n, -1.0)
     shortest = np.full(n, np.inf)
     cnt[start, 0] = 1.0
@@ -164,7 +178,7 @@ def _latent_paths(
             continue
         t = step[v, ws]  # (k, 14)
         cnt[ws, 1:] += cnt[v, :-1]
-        vec[ws, 1:] += vec[v, :-1][None] + cnt[v, :-1][None, :, None] * t[:, None, :d13]
+        vec[ws, 1:] += vec[v, :-1][None] + cnt[v, :-1][None, :, None] * t[:, None, :N_MECH]
         widest[ws] = np.maximum(widest[ws], np.minimum(widest[v], t[:, -1]))
         shortest[ws] = np.minimum(shortest[ws], shortest[v] + 1)
     lengths = np.arange(1, n + 1)
@@ -175,11 +189,96 @@ def _latent_paths(
     return n_paths, mean_sum, widest, shortest
 
 
-# ---- record -> host-level projected graph
+def _projected_edges(
+    children: List[np.ndarray],
+    step: np.ndarray,
+    observed: np.ndarray,
+    fitted: np.ndarray,
+    host_of_node: np.ndarray,
+    confounder_agg: str,
+) -> Tuple[List[Tuple[int, int]], List[int], List[np.ndarray]]:
+    edges, types, attrs = [], [], []
+
+    # -> edges: pure latent paths between observed nodes
+    for s in np.flatnonzero(observed):
+        n_paths, mean_sum, widest, shortest = _latent_paths(s, children, step, observed)
+        for t in np.flatnonzero(observed & (n_paths > 0)):
+            attr = np.concatenate([mean_sum[t] / n_paths[t], [widest[t], shortest[t], np.log1p(n_paths[t])]])
+            edges.append((host_of_node[s], host_of_node[t]))
+            types.append(ET_PARENT)
+            attrs.append(attr)
+
+    # <-> edges: every pure latent node c contributes to all pairs of observed nodes it reaches
+    conf: Dict[Tuple[int, int], List[np.ndarray]] = {}
+    for c in np.flatnonzero(~observed & fitted):
+        n_paths, mean_sum, widest, shortest = _latent_paths(c, children, step, observed)
+        reached = np.flatnonzero(observed & (n_paths > 0))
+        for k, a in enumerate(reached):
+            for b in reached[k + 1 :]:
+                # pool the paths of both segments for the step dims; the channel is as strong as its weaker segment
+                mean = (mean_sum[a] + mean_sum[b]) / (n_paths[a] + n_paths[b])
+                stats = np.concatenate([mean, [min(widest[a], widest[b]), shortest[a] + shortest[b]]])
+                conf.setdefault((host_of_node[a], host_of_node[b]), []).append(stats)
+    for (ha, hb), per_c in conf.items():
+        per_c = np.stack(per_c)
+        usage = per_c[:, -2].max() if confounder_agg == "max" else per_c[:, -2].mean()
+        attr = np.concatenate([per_c[:, :-2].mean(axis=0), [usage, per_c[:, -1].min(), np.log1p(len(per_c))]])
+        edges.append((ha, hb))
+        types.append(ET_CONF)
+        attrs.append(attr)
+    return edges, types, attrs
+
+
+# ---- self-supervised pair targets on the full DAG
+
+
+def _pair_targets(children: List[np.ndarray], step: np.ndarray, host_node: np.ndarray) -> Dict[str, np.ndarray]:
+    """Pairwise targets between observed nodes, computed on the full DAG (paths may pass observed nodes).
+
+    Returns ``pair_rel`` (H, H) relation type (``REL_TYPES``, -1 on the diagonal), ``pair_dir`` (H, H) shortest
+    directed hop count from a to b (0 if b is not reachable from a), ``pair_anc`` (H, H) smallest
+    ``dist(c, a) + dist(c, b)`` over common ancestors c distinct from a and b (0 if there is none) and ``pair_fn``
+    (H, H, 13) merge/function types seen on any directed path from a to b.
+    """
+    n = len(children)
+    bits = step[:, :, :N_MECH] > 0
+    dist = np.full((n, n), np.inf)  # dist[s, t]: shortest directed hop count, inf if unreachable or s == t
+    fn = np.zeros((n, n, N_MECH), dtype=bool)
+    for s in range(n):
+        d = np.full(n, np.inf)
+        d[s] = 0.0
+        for v in range(s, n):
+            ws = children[v]
+            if not np.isfinite(d[v]) or len(ws) == 0:
+                continue
+            d[ws] = np.minimum(d[ws], d[v] + 1)
+            fn[s, ws] |= fn[s, v] | bits[v, ws]
+        d[s] = np.inf
+        dist[s] = d
+
+    dh = dist[np.ix_(host_node, host_node)]
+    # common ancestors: dist[c, a] is inf for c == a, so a and b themselves are excluded automatically
+    to_hosts = dist[:, host_node]
+    anc = (to_hosts[:, :, None] + to_hosts[:, None, :]).min(axis=0)
+
+    rel = np.full(dh.shape, REL_INDEP, dtype=np.int8)
+    rel[np.isfinite(anc)] = REL_CONF
+    rel[np.isfinite(dh.T)] = REL_B_ANC
+    rel[np.isfinite(dh)] = REL_A_ANC
+    np.fill_diagonal(rel, -1)
+    return {
+        "pair_rel": rel,
+        "pair_dir": np.where(np.isfinite(dh), dh, 0).astype(np.int8),
+        "pair_anc": np.where(np.isfinite(anc), anc, 0).astype(np.int8),
+        "pair_fn": fn[np.ix_(host_node, host_node)],
+    }
+
+
+# ---- record -> two-level encoding
 
 
 def encode_graph_record(record: Dict[str, Any], confounder_agg: str = "max") -> Dict[str, np.ndarray]:
-    """Encodes one graph record into the host-level projected graph.
+    """Encodes one graph record into the two-level representation plus self-supervised targets.
 
     Parameters
     ----------
@@ -193,13 +292,21 @@ def encode_graph_record(record: Dict[str, Any], confounder_agg: str = "max") -> 
     Returns
     -------
     dict
-        - ``node_x`` (d + 1, 12): node vectors of the d kept columns in final order, then Y;
-        - ``col_host`` (d + 1,): host index (into ``host_node``) of every column;
-        - ``host_node`` (H,): DAG node index of every observed host;
-        - ``host_edge_index`` (2, E), ``host_edge_type`` (E,), ``host_edge_attr`` (E, 16): ``->`` edges (cause,
-          effect) and ``<->`` edges (stored once, smaller host index first) between hosts;
-        - ``same_attr`` (H, 16): attribute of the ``==`` edges among the columns of each host;
-        - ``version``, ``num_classes``.
+        SCM level (H observed nodes, ordered by DAG index):
+
+        - ``node_s`` (H, 17): SCM node vectors;
+        - ``host_node`` (H,): DAG node index of every observed node;
+        - ``edge_index`` (2, E), ``edge_type`` (E,), ``edge_attr`` (E, 16): ``->`` edges (cause, effect) and
+          ``<->`` edges (stored once, smaller index first); ``<-`` edges are the reverse of ``->`` edges;
+        - ``pair_rel``, ``pair_dir``, ``pair_anc``, ``pair_fn``: self-supervised pair targets, see
+          ``_pair_targets``.
+
+        Column level (d kept columns in final order, then Y):
+
+        - ``col_x`` (d + 1, 12): column vectors;
+        - ``col_host`` (d + 1,): index (into ``host_node``) of the SCM node every column is read from.
+
+        Plus ``version`` and ``num_classes``.
     """
     if confounder_agg not in ("max", "mean"):
         raise ValueError(f"Unknown confounder_agg {confounder_agg!r}")
@@ -217,7 +324,7 @@ def encode_graph_record(record: Dict[str, Any], confounder_agg: str = "max") -> 
     assert all(c is not None for c in columns), "record does not cover every column"
 
     converters = {c["feature"]: c for node in nodes if node["fitted"] for c in node["converters"]}
-    node_x = np.stack([_node_vector(f, converters[name]) for name, f in columns])
+    col_x = np.stack([_column_vector(f, converters[name]) for name, f in columns])
     col_dag_node = np.array([f["node"] for _, f in columns])
 
     observed = np.zeros(n, dtype=bool)
@@ -229,126 +336,40 @@ def encode_graph_record(record: Dict[str, Any], confounder_agg: str = "max") -> 
 
     # dense step vectors of the original DAG; unfitted (pruned) nodes have no observed descendant and are skipped
     step = np.zeros((n, n, STEP_DIM), dtype=np.float32)
-    in_mean = np.zeros((n, STEP_DIM - 1), dtype=np.float32)
+    in_mean = np.zeros((n, N_MECH), dtype=np.float32)
     children: List[List[int]] = [[] for _ in range(n)]
     for b, node in enumerate(nodes):
         if not node["fitted"] or not node["parents"]:
             continue
         t = _step_vectors(node)
         step[node["parents"], b] = t
-        in_mean[b] = t[:, :-1].mean(axis=0)
+        in_mean[b] = t[:, :N_MECH].mean(axis=0)
         for p in node["parents"]:
             children[p].append(b)
     children_arr = [np.array(c, dtype=np.int64) for c in children]
     fitted = np.array([node["fitted"] for node in nodes])
 
-    edges, types, attrs = [], [], []
+    # SCM node vectors: what the node hosts and how it is generated
+    n_cols = np.bincount(col_host, minlength=len(host_node))
+    n_cat = np.bincount(col_host, weights=col_x[:, 1] > 0, minlength=len(host_node))
+    node_s = np.zeros((len(host_node), NODE_DIM), dtype=np.float32)
+    node_s[col_host[d], NODE_IS_Y] = 1.0
+    node_s[:, NODE_N_COLS] = np.log1p(n_cols) / _LOG_MAX_COLS
+    node_s[:, NODE_CAT_SHARE] = n_cat / n_cols
+    node_s[:, NODE_IS_ROOT] = [not nodes[a]["parents"] for a in host_node]
+    node_s[:, 4:] = in_mean[host_node]
 
-    # -> edges: pure latent paths between observed hosts
-    for s in host_node:
-        n_paths, mean_sum, widest, shortest = _latent_paths(s, children_arr, step, observed)
-        for t in np.flatnonzero(observed & (n_paths > 0)):
-            attr = np.concatenate([mean_sum[t] / n_paths[t], [widest[t], shortest[t], np.log1p(n_paths[t])]])
-            edges.append((host_of_node[s], host_of_node[t]))
-            types.append(ET_PARENT)
-            attrs.append(attr)
-
-    # <-> edges: every pure latent node c contributes to all pairs of observed hosts it reaches
-    conf: Dict[Tuple[int, int], List[np.ndarray]] = {}
-    for c in np.flatnonzero(~observed & fitted):
-        n_paths, mean_sum, widest, shortest = _latent_paths(c, children_arr, step, observed)
-        reached = np.flatnonzero(observed & (n_paths > 0))
-        for a_i, a in enumerate(reached):
-            for b in reached[a_i + 1 :]:
-                # pool the paths of both segments for the step dims; the channel is as strong as its weaker segment
-                mean = (mean_sum[a] + mean_sum[b]) / (n_paths[a] + n_paths[b])
-                stats = np.concatenate([mean, [min(widest[a], widest[b]), shortest[a] + shortest[b]]])
-                conf.setdefault((host_of_node[a], host_of_node[b]), []).append(stats)
-    for (ha, hb), per_c in conf.items():
-        per_c = np.stack(per_c)
-        usage = per_c[:, -2].max() if confounder_agg == "max" else per_c[:, -2].mean()
-        attr = np.concatenate([per_c[:, :-2].mean(axis=0), [usage, per_c[:, -1].min(), np.log1p(len(per_c))]])
-        edges.append((ha, hb))
-        types.append(ET_CONF)
-        attrs.append(attr)
-
-    # == edges: mean of the host's incoming step dims (0 for roots), usage 1, 0 hops, 0 paths
-    same_attr = np.zeros((len(host_node), EDGE_DIM), dtype=np.float32)
-    same_attr[:, : STEP_DIM - 1] = in_mean[host_node]
-    same_attr[:, STEP_DIM - 1] = 1.0
+    edges, types, attrs = _projected_edges(children_arr, step, observed, fitted, host_of_node, confounder_agg)
 
     return {
         "version": ENCODING_VERSION,
         "num_classes": int(record["dataset"]["num_classes"]),
-        "node_x": node_x,
-        "col_host": col_host.astype(np.int16),
+        "node_s": node_s,
         "host_node": host_node.astype(np.int16),
-        "host_edge_index": np.array(edges, dtype=np.int16).reshape(-1, 2).T,
-        "host_edge_type": np.array(types, dtype=np.int8),
-        "host_edge_attr": np.array(attrs, dtype=np.float32).reshape(-1, EDGE_DIM),
-        "same_attr": same_attr,
+        "edge_index": np.array(edges, dtype=np.int16).reshape(-1, 2).T,
+        "edge_type": np.array(types, dtype=np.int8),
+        "edge_attr": np.array(attrs, dtype=np.float32).reshape(-1, EDGE_DIM),
+        **_pair_targets(children_arr, step, host_node),
+        "col_x": col_x,
+        "col_host": col_host.astype(np.int16),
     }
-
-
-# ---- host level -> column level
-
-
-def to_column_graph(enc: Dict[str, np.ndarray]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Expands a host-level encoding to the column-level projected graph with all four edge types.
-
-    Every host edge becomes one edge per pair of columns on the two hosts. ``->`` edges get a ``<-`` copy pointing
-    from effect to cause, ``<->`` and ``==`` edges are added in both directions.
-
-    Returns
-    -------
-    edge_index : (2, E) int64
-        Source and target column of every edge (column d is Y).
-    edge_type : (E,) int64
-        Index into ``EDGE_TYPES``.
-    edge_attr : (E, 16) float32
-        Projected edge vector, shared by an edge and its reverse copy.
-    """
-    col_host = enc["col_host"].astype(np.int64)
-    cols_of_host = [np.flatnonzero(col_host == h) for h in range(len(enc["host_node"]))]
-    src, dst, etype, eattr = [], [], [], []
-
-    def _add(i: np.ndarray, j: np.ndarray, r: int, attr: np.ndarray) -> None:
-        src.append(i)
-        dst.append(j)
-        etype.append(np.full(len(i), r))
-        eattr.append(np.broadcast_to(attr, (len(i), EDGE_DIM)))
-
-    for (ha, hb), r, attr in zip(enc["host_edge_index"].T, enc["host_edge_type"], enc["host_edge_attr"]):
-        i, j = np.meshgrid(cols_of_host[ha], cols_of_host[hb], indexing="ij")
-        i, j = i.ravel(), j.ravel()
-        if r == ET_PARENT:
-            _add(i, j, ET_PARENT, attr)
-            _add(j, i, ET_CHILD, attr)
-        else:
-            _add(i, j, ET_CONF, attr)
-            _add(j, i, ET_CONF, attr)
-    for h, cols in enumerate(cols_of_host):
-        if len(cols) > 1:
-            i, j = np.meshgrid(cols, cols, indexing="ij")
-            mask = i != j
-            _add(i[mask], j[mask], ET_SAME, enc["same_attr"][h])
-
-    if not src:
-        return np.zeros((2, 0), dtype=np.int64), np.zeros(0, dtype=np.int64), np.zeros((0, EDGE_DIM), np.float32)
-    edge_index = np.stack([np.concatenate(src), np.concatenate(dst)]).astype(np.int64)
-    return edge_index, np.concatenate(etype).astype(np.int64), np.concatenate(eattr).astype(np.float32)
-
-
-def expand_edge_direction(edge_attr: np.ndarray, edge_type: np.ndarray) -> np.ndarray:
-    """Direction-aware 32-dim edge input (Encoding.md, step 3).
-
-    ``->``: ``[x; 0]``, ``<-``: ``[0; x]``, ``<->`` and ``==``: ``[x; x]``. Works on numpy arrays and torch tensors.
-    """
-    first = (edge_type != ET_CHILD)[:, None]
-    second = (edge_type != ET_PARENT)[:, None]
-    zero = edge_attr * 0
-    if isinstance(edge_attr, np.ndarray):
-        return np.concatenate([np.where(first, edge_attr, zero), np.where(second, edge_attr, zero)], axis=1)
-    import torch
-
-    return torch.cat([torch.where(first, edge_attr, zero), torch.where(second, edge_attr, zero)], dim=1)
