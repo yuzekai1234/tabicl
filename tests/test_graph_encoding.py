@@ -11,7 +11,7 @@ Observed nodes 1, 3, 4, 5, 6 become SCM nodes 0..4 (ordered by DAG index).
 import numpy as np
 import torch
 
-from tabicl._gnn import GraphSSL, collate_graphs
+from tabicl._gnn import GraphSSL, collate_graphs, symmetrize_edges
 from tabicl.prior.graph_lib._encoding import (
     ET_CHILD,
     ET_CONF,
@@ -171,3 +171,37 @@ def test_gnn_batch_and_ssl():
     loss.backward()
     assert all(p.grad is not None for p in model.encoder.parameters())
     assert model.embed(batch).shape == (2, 5, 16)
+
+
+def test_symmetric_edges():
+    enc = encode_graph_record(_record())
+    batch = collate_graphs([[enc]])
+    adj, attr = symmetrize_edges(batch["adj"], batch["edge_attr"])
+    assert adj.shape == (1, 1, 5, 5) and attr.shape == (1, 1, 5, 5, 48)
+    # 6 connected SCM node pairs (the isolated root 6 has none), each one pair of edges
+    assert adj.sum() == 12 and torch.equal(adj[0, 0], adj[0, 0].T)
+    # edge 1 -> 3 is SCM 0 -> 1 (stored at [target 1, source 0]): forward block, no backward block, confounded by 0
+    fwd, rev = attr[0, 0, 1, 0], attr[0, 0, 0, 1]
+    assert fwd[:16].abs().sum() > 0 and fwd[16:32].abs().sum() == 0 and fwd[32:].abs().sum() > 0
+    assert torch.equal(rev[:16], fwd[16:32]) and torch.equal(rev[16:32], fwd[:16]) and torch.equal(rev[32:], fwd[32:])
+
+    torch.manual_seed(0)
+    model = GraphSSL(d=16, n_layers=2, edge_mode="symmetric")
+    loss, _ = model(batch)
+    assert torch.isfinite(loss)
+    loss.backward()
+    assert all(p.grad is not None for p in model.encoder.parameters())
+
+
+def test_symmetric_pair_targets():
+    from tabicl._gnn._ssl import symmetric_pair_targets
+
+    batch = collate_graphs([[encode_graph_record(_record())]])
+    rel, dist, fn = symmetric_pair_targets(batch)
+    assert torch.equal(rel, rel.transpose(1, 2)) and torch.equal(dist, dist.transpose(1, 2))
+    assert torch.equal(fn, fn.transpose(1, 2))
+    # SCM 0..4 = DAG 1, 3, 4, 5, 6: 1 ~> 4 is a causal path of length 2 (direction no longer matters)
+    assert rel[0, 0, 2] == rel[0, 2, 0] == 0 and dist[0, 2, 0] == 2
+    assert rel[0, 0, 3] == 1  # DAG 1 and 5 only share the latent cause 0
+    assert (rel[0, 4, :4] == 2).all()  # isolated root
+    assert (rel[0].diagonal() == -1).all()

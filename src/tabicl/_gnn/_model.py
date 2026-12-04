@@ -11,7 +11,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from tabicl.prior.graph_lib._encoding import EDGE_DIM, ET_CHILD, ET_PARENT, NODE_DIM
+from tabicl.prior.graph_lib._encoding import EDGE_DIM, ET_CHILD, ET_CONF, ET_PARENT, NODE_DIM
 
 
 def _mlp(d_in: int, d_out: int, d_hidden: int | None = None) -> nn.Sequential:
@@ -90,6 +90,38 @@ class DirGINELayer(nn.Module):
         return self.norm(h + self.mlp((1 + self.eps) * h + m))
 
 
+def symmetrize_edges(adj: torch.Tensor, edge_attr: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Symmetric edge pairs: one edge type, direction carried only by the features (GNN.md, symmetric variant).
+
+    Two connected nodes always exchange messages in both directions. The edge ``s -> t`` gets the 48-dim feature
+    ``[x(s ~> t); x(t ~> s); x(s <-> t)]``: causal paths from the sender to the receiver, causal paths in the reverse
+    direction, and confounding; blocks without such a relation are zero. The reverse edge ``t -> s`` has the first two
+    blocks swapped, so the pair differs only in direction and feature.
+
+    Parameters
+    ----------
+    adj : Tensor of shape (B, 3, H, H), bool
+        Typed edges in ``[b, r, target, source]`` layout (after edge dropping).
+
+    edge_attr : Tensor of shape (B, 3, H, H, 16)
+        Typed projected edge vectors.
+
+    Returns
+    -------
+    adj : Tensor of shape (B, 1, H, H), bool
+
+    edge_attr : Tensor of shape (B, 1, H, H, 48)
+    """
+    # dropped edges must not leak through their features into a pair that stays connected by another relation
+    attr = edge_attr * adj[..., None].to(edge_attr.dtype)
+    # at [t, s]: ->  means s ~> t (forward), <-  means t ~> s (backward), <-> is symmetric
+    sym_attr = torch.cat([attr[:, ET_PARENT], attr[:, ET_CHILD], attr[:, ET_CONF]], dim=-1)
+    return adj.any(dim=1, keepdim=True), sym_attr[:, None]
+
+
+EDGE_MODES = ("typed", "symmetric")
+
+
 class DirGINE(nn.Module):
     """SCM-level encoder: node MLP + edge MLP + a stack of Dir-GINE layers.
 
@@ -100,16 +132,27 @@ class DirGINE(nn.Module):
 
     n_layers : int, default=4
         Number of message passing layers.
+
+    edge_mode : {"typed", "symmetric"}, default="typed"
+        ``typed``: three edge types (``->``, ``<-``, ``<->``) with their own ``W_r`` and the 32-dim direction-swapped
+        edge input. ``symmetric``: every connected pair is one pair of edges of a single type, direction and relation
+        are only in the 48-dim edge features (see ``symmetrize_edges``).
     """
 
-    def __init__(self, d: int = 64, n_layers: int = 4):
+    def __init__(self, d: int = 64, n_layers: int = 4, edge_mode: str = "typed"):
         super().__init__()
+        if edge_mode not in EDGE_MODES:
+            raise ValueError(f"Unknown edge_mode {edge_mode!r}")
         self.d = d
+        self.edge_mode = edge_mode
+        symmetric = edge_mode == "symmetric"
         self.node_mlp = _mlp(NODE_DIM, d)
-        self.edge_mlp = _mlp(2 * EDGE_DIM, d)
-        self.layers = nn.ModuleList(DirGINELayer(d) for _ in range(n_layers))
+        self.edge_mlp = _mlp((3 if symmetric else 2) * EDGE_DIM, d)
+        self.layers = nn.ModuleList(DirGINELayer(d, n_rel=1 if symmetric else 3) for _ in range(n_layers))
 
     def embed_edges(self, edge_attr: torch.Tensor) -> torch.Tensor:
+        if self.edge_mode == "symmetric":
+            return self.edge_mlp(edge_attr)
         return self.edge_mlp(expand_edge_direction(edge_attr))
 
     def forward(self, node_s: torch.Tensor, adj: torch.Tensor, edge_attr: torch.Tensor) -> torch.Tensor:
@@ -130,6 +173,8 @@ class DirGINE(nn.Module):
         Tensor of shape (B, H, d)
             SCM node representations.
         """
+        if self.edge_mode == "symmetric":
+            adj, edge_attr = symmetrize_edges(adj, edge_attr)
         h = self.node_mlp(node_s)
         e = self.embed_edges(edge_attr)
         for layer in self.layers:

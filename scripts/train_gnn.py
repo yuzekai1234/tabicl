@@ -82,7 +82,7 @@ def train(args: argparse.Namespace) -> None:
     )
     val_loader = DataLoader(val_set, batch_size=args.files_per_batch, **loader_kw)
 
-    model = GraphSSL(d=args.d, n_layers=args.n_layers, p_edge=args.p_edge).to(device)
+    model = GraphSSL(d=args.d, n_layers=args.n_layers, p_edge=args.p_edge, edge_mode=args.edge_mode).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     total = args.epochs * len(train_loader)
     print(f"{len(train_set)} train files ({len(train_set) * 64} graphs), {total} steps, "
@@ -134,7 +134,7 @@ def export(args: argparse.Namespace) -> None:
     device = torch.device(args.device)
     ckpt = torch.load(args.ckpt, map_location="cpu", weights_only=False)
     targs = ckpt["args"]
-    model = GraphSSL(d=targs["d"], n_layers=targs["n_layers"]).to(device)
+    model = GraphSSL(d=targs["d"], n_layers=targs["n_layers"], edge_mode=targs.get("edge_mode", "typed")).to(device)
     model.load_state_dict(ckpt["model"])
     model.eval()
 
@@ -179,6 +179,9 @@ if __name__ == "__main__":
     p.add_argument("--d", type=int, default=64)
     p.add_argument("--n_layers", type=int, default=4)
     p.add_argument("--p_edge", type=float, default=0.25)
+    p.add_argument("--edge_mode", choices=["typed", "symmetric"], default="symmetric",
+                   help="symmetric: one edge pair per connected node pair, direction only in the features; "
+                   "typed: ->, <-, <-> edge types")
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--num_workers", type=int, default=8)
     p.add_argument("--log_every", type=int, default=50)

@@ -5,9 +5,14 @@ Each step drops a share of the projected edges and optimizes
 - a node task (plain autoencoder): reconstruct every SCM node's own vector from its representation. Node mechanisms
   are sampled independently of the neighbors in the generator, so a masked (GraphMAE) variant cannot predict them from
   the context; this task only keeps the node's own information in its representation;
-- a pair task (MaskGAE): from the encoder output of two nodes, recover their causal relation in the full DAG, the
-  directed / common-ancestor distance, the function types on the connecting paths, and the dropped edges. This task
+- a pair task (MaskGAE): from the encoder output of two nodes, recover how they are connected in the full DAG, the
+  path / common-ancestor distance, the function types on the connecting paths, and the dropped edges. This task
   carries the structural signal, it cannot be solved by copying a node's own input.
+
+The pair targets do not use the causal direction: TabICL only sees the joint distribution of the columns, in which
+"a causes b" and "b causes a" are not distinguishable, so the representation should not spend capacity on it. A pair
+is connected by a causal path (in either direction), only confounded, or independent; distances and path functions
+are taken over the direction in which a path exists, and the pair decoder is symmetric in its two nodes.
 """
 
 from __future__ import annotations
@@ -29,13 +34,16 @@ from tabicl.prior.graph_lib._encoding import (
     NODE_IS_ROOT,
     NODE_MERGE,
     NODE_N_COLS,
-    REL_TYPES,
+    REL_B_ANC,
 )
 
 from ._model import DirGINE, _mlp
 
+# undirected relation of a node pair, merged from the directed REL_TYPES of the encoding
+PAIR_REL_TYPES = ["causal_path", "confounded_only", "independent"]
+
 # hop counts are classified into buckets; longer distances share the last bucket
-N_DIR_BUCKETS = 6  # directed distance 1, 2, ..., 5, >= 6
+N_DIST_BUCKETS = 6  # length of the shortest causal path in either direction: 1, 2, ..., 5, >= 6
 N_ANC_BUCKETS = 7  # common-ancestor distance 2, 3, ..., 7, >= 8 (each side is at least one hop)
 
 # node head output layout: root (1), [#columns, categorical share] (2), merge (5), function (8)
@@ -54,6 +62,29 @@ def _acc(logits: torch.Tensor, target: torch.Tensor) -> float:
     return (logits.argmax(-1) == target).float().mean().item() if target.numel() > 0 else float("nan")
 
 
+def symmetric_pair_targets(batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Direction-free pair targets from the directed ones stored in the encoding.
+
+    Returns
+    -------
+    rel : (B, H, H) long
+        Index into ``PAIR_REL_TYPES`` (-1 on the diagonal and padding).
+
+    dist : (B, H, H) long
+        Shortest causal path length between the two nodes in whichever direction exists, 0 if none.
+
+    fn : (B, H, H, 13) float
+        Merge / function types seen on the causal paths between the two nodes (a DAG has paths in one direction
+        only, so this is the union of both directions).
+    """
+    rel = batch["pair_rel"]
+    sym_rel = torch.where(rel <= REL_B_ANC, torch.zeros_like(rel), rel - 1)  # both ancestor classes -> causal_path
+    sym_rel = torch.where(rel < 0, rel, sym_rel)
+    dist = torch.maximum(batch["pair_dir"], batch["pair_dir"].transpose(1, 2))
+    fn = torch.maximum(batch["pair_fn"], batch["pair_fn"].transpose(1, 2))
+    return sym_rel, dist, fn
+
+
 class GraphSSL(nn.Module):
     """Dir-GINE encoder together with the edge dropping and the heads of the self-supervised tasks.
 
@@ -67,19 +98,23 @@ class GraphSSL(nn.Module):
 
     p_edge : float, default=0.25
         Share of projected edges dropped from message passing (a ``->`` edge is dropped together with its ``<-``).
+
+    edge_mode : {"symmetric", "typed"}, default="symmetric"
+        Edge representation of the encoder, see ``DirGINE``. ``symmetric`` (default) does not treat the causal
+        direction specially: every connected pair is one pair of edges, the two directions only differ in features.
     """
 
-    def __init__(self, d: int = 64, n_layers: int = 4, p_edge: float = 0.25):
+    def __init__(self, d: int = 64, n_layers: int = 4, p_edge: float = 0.25, edge_mode: str = "symmetric"):
         super().__init__()
         self.p_edge = p_edge
-        self.encoder = DirGINE(d, n_layers)
+        self.encoder = DirGINE(d, n_layers, edge_mode=edge_mode)
         self.node_head = _mlp(d, _NODE_HEAD_DIM)
-        self.pair_mlp = _mlp(4 * d, d, 2 * d)
-        self.rel_head = nn.Linear(d, len(REL_TYPES))
-        self.dir_head = nn.Linear(d, N_DIR_BUCKETS)
+        self.pair_mlp = _mlp(3 * d, d, 2 * d)
+        self.rel_head = nn.Linear(d, len(PAIR_REL_TYPES))
+        self.dist_head = nn.Linear(d, N_DIST_BUCKETS)
         self.anc_head = nn.Linear(d, N_ANC_BUCKETS)
         self.fn_head = nn.Linear(d, N_MECH)
-        self.link_head = nn.Linear(d, 3)  # a -> b, b -> a, a <-> b
+        self.link_head = nn.Linear(d, 2)  # causal edge (either direction), confounding edge
 
     # ---- corruption
 
@@ -119,6 +154,12 @@ class GraphSSL(nn.Module):
         }
         return loss, metrics
 
+    def pair_repr(self, h: torch.Tensor) -> torch.Tensor:
+        """Symmetric representation of every node pair, shape (B, H, H, d): swapping the two nodes gives the same."""
+        H = h.shape[1]
+        ha, hb = h[:, :, None].expand(-1, -1, H, -1), h[:, None, :].expand(-1, H, -1, -1)
+        return self.pair_mlp(torch.cat([ha + hb, ha * hb, (ha - hb).abs()], dim=-1))
+
     def _pair_loss(
         self,
         h: torch.Tensor,
@@ -127,58 +168,58 @@ class GraphSSL(nn.Module):
         drop_conf: torch.Tensor,
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
         H = h.shape[1]
-        ha, hb = h[:, :, None].expand(-1, -1, H, -1), h[:, None, :].expand(-1, H, -1, -1)
-        z = self.pair_mlp(torch.cat([ha, hb, ha - hb, ha * hb], dim=-1))  # z[b, a, b']: ordered pair (a, b')
+        z = self.pair_repr(h)
+        rel, dist, fn = symmetric_pair_targets(batch)
+        # all targets are symmetric, so each unordered pair is used once
+        upper = torch.triu(torch.ones(H, H, dtype=torch.bool, device=h.device), diagonal=1)
+        valid = (rel >= 0) & upper
 
-        rel = batch["pair_rel"]
-        valid = rel >= 0
-        counts = torch.bincount(rel[valid], minlength=len(REL_TYPES)).float()
-        weight = counts.sum() / (len(REL_TYPES) * counts.clamp(min=1))  # inverse frequency, rare relations count more
+        counts = torch.bincount(rel[valid], minlength=len(PAIR_REL_TYPES)).float()
+        weight = counts.sum() / (len(PAIR_REL_TYPES) * counts.clamp(min=1))  # inverse frequency
         rel_logits = self.rel_head(z[valid])
         loss = F.cross_entropy(rel_logits, rel[valid], weight=weight) if valid.any() else z.sum() * 0
 
-        reach = batch["pair_dir"] > 0
-        dir_target = batch["pair_dir"][reach].clamp(max=N_DIR_BUCKETS) - 1
-        dir_logits = self.dir_head(z[reach])
-        anc = batch["pair_anc"] > 0
+        path = (dist > 0) & upper
+        dist_target = dist[path].clamp(max=N_DIST_BUCKETS) - 1
+        dist_logits = self.dist_head(z[path])
+        fn_logits = self.fn_head(z[path])
+        fn_target = fn[path]
+        anc = (batch["pair_anc"] > 0) & upper
         anc_target = batch["pair_anc"][anc].clamp(max=N_ANC_BUCKETS + 1) - 2
         anc_logits = self.anc_head(z[anc])
-        fn_logits = self.fn_head(z[reach])
-        if reach.any():
-            loss = loss + F.cross_entropy(dir_logits, dir_target)
-            loss = loss + F.binary_cross_entropy_with_logits(fn_logits, batch["pair_fn"][reach])
+        if path.any():
+            loss = loss + F.cross_entropy(dist_logits, dist_target)
+            loss = loss + F.binary_cross_entropy_with_logits(fn_logits, fn_target)
         if anc.any():
             loss = loss + F.cross_entropy(anc_logits, anc_target)
 
-        # dropped edges vs. as many node pairs without any edge, on unordered pairs a < b
+        # dropped edges vs. as many node pairs without any edge
         adj = batch["adj"]
-        upper = torch.triu(torch.ones(H, H, dtype=torch.bool, device=h.device), diagonal=1) & valid
-        dropped = (drop_par | drop_par.transpose(1, 2) | drop_conf) & upper
-        no_edge = ~(adj[:, ET_PARENT] | adj[:, ET_PARENT].transpose(1, 2) | adj[:, ET_CONF]) & upper
+        causal_edge = adj[:, ET_PARENT] | adj[:, ET_PARENT].transpose(1, 2)
+        dropped = (drop_par | drop_par.transpose(1, 2) | drop_conf) & valid
+        no_edge = ~(causal_edge | adj[:, ET_CONF]) & valid
         p_neg = dropped.sum() / no_edge.sum().clamp(min=1)
         cand = dropped | (no_edge & (torch.rand_like(z[..., 0]) < p_neg))
-        # adj is [target, source]: a -> b is adj[b, a], i.e. the transposed entry
-        link_target = torch.stack(
-            [adj[:, ET_PARENT].transpose(1, 2), adj[:, ET_PARENT], adj[:, ET_CONF]], dim=-1
-        ).float()[cand]
+        link_target = torch.stack([causal_edge, adj[:, ET_CONF]], dim=-1).float()[cand]
         link_logits = self.link_head(z[cand])
         if cand.any():
             loss = loss + F.binary_cross_entropy_with_logits(link_logits, link_target)
 
         rel_pred = rel_logits.argmax(-1)
-        per_class = [(rel_pred[rel[valid] == c] == c).float().mean() for c in range(len(REL_TYPES))]
+        per_class = [(rel_pred[rel[valid] == c] == c).float().mean() for c in range(len(PAIR_REL_TYPES))]
         per_class = [a.item() for a in per_class if not torch.isnan(a)]
+        fn_correct = (fn_logits > 0) == (fn_target > 0.5)
+        nan = float("nan")
         metrics = {
             "pair/rel_acc": _acc(rel_logits, rel[valid]),
             "pair/rel_balanced_acc": sum(per_class) / max(len(per_class), 1),
-            "pair/dir_acc": _acc(dir_logits, dir_target),
+            "pair/dist_acc": _acc(dist_logits, dist_target),
             "pair/anc_acc": _acc(anc_logits, anc_target),
-            "pair/fn_bit_acc": ((fn_logits > 0) == (batch["pair_fn"][reach] > 0.5)).float().mean().item()
-            if reach.any()
-            else float("nan"),
+            "pair/fn_bit_acc": fn_correct.float().mean().item() if path.any() else nan,
+            "pair/fn_exact": fn_correct.all(-1).float().mean().item() if path.any() else nan,
             "pair/link_acc": ((link_logits > 0) == (link_target > 0.5)).all(-1).float().mean().item()
             if cand.any()
-            else float("nan"),
+            else nan,
         }
         return loss, metrics
 
