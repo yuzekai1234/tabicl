@@ -48,12 +48,13 @@ def _mean_metrics(rows: list[dict]) -> dict:
 
 
 @torch.no_grad()
-def _evaluate(model: GraphSSL, loader: DataLoader, device: torch.device) -> dict:
+def _evaluate(model: GraphSSL, loader: DataLoader, device: torch.device, amp: bool = False) -> dict:
     model.eval()
     # fixed corruption so that evaluations at different steps are comparable
     with torch.random.fork_rng(devices=[device] if device.type == "cuda" else []):
         torch.manual_seed(0)
-        rows = [model(_to_device(b, device))[1] for b in loader]
+        with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
+            rows = [model(_to_device(b, device))[1] for b in loader]
     model.train()
     return _mean_metrics(rows)
 
@@ -88,6 +89,7 @@ def train(args: argparse.Namespace) -> None:
         p_edge=args.p_edge,
         edge_mode=args.edge_mode,
         nbf_layers=args.nbf_layers,
+        clean_view=args.clean_view,
     ).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     total = args.epochs * len(train_loader)
@@ -105,7 +107,8 @@ def train(args: argparse.Namespace) -> None:
         for batch in train_loader:
             for g in opt.param_groups:
                 g["lr"] = _lr_at(step, total, args.warmup, args.lr)
-            loss, metrics = model(_to_device(batch, device))
+            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=args.amp):
+                loss, metrics = model(_to_device(batch, device))
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -124,7 +127,7 @@ def train(args: argparse.Namespace) -> None:
                     swanlab.log({f"train/{k}": v for k, v in m.items()} | {"train/lr": opt.param_groups[0]["lr"]},
                                 step=step)
             if step % args.eval_every == 0 or step == total:
-                m = _evaluate(model, val_loader, device)
+                m = _evaluate(model, val_loader, device, args.amp)
                 print("  val " + " ".join(f"{k}={v:.3f}" for k, v in m.items()), flush=True)
                 if run is not None:
                     swanlab.log({f"val/{k}": v for k, v in m.items()}, step=step)
@@ -201,6 +204,8 @@ if __name__ == "__main__":
     p.add_argument("--ckpt_dir", type=Path, default=None, help="default: $DATA_ROOT/checkpoints/gnn/<name>")
     p.add_argument("--swanlab_project", default=None, help="log to this swanlab project (off by default)")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--clean_view", action="store_true", help="learn full-graph targets on the uncorrupted graph")
+    p.add_argument("--amp", action="store_true", help="bf16 autocast (the NBF decoder holds one graph copy per source)")
     p = sub.add_parser("export")
     p.add_argument("--ckpt", type=Path, required=True)
     p.add_argument("--src", type=Path, required=True, help="encoded dir (graph_enc/v2/<prior dir>)")

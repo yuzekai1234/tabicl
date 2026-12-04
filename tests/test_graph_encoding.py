@@ -231,3 +231,12 @@ def test_nbf_pair_decoder():
     assert states.shape == (2, 5, 5, 16)
     z = model.pair_repr_full(batch)
     assert torch.allclose(z, z.transpose(1, 2), atol=1e-5)  # pair representation is direction-free
+
+
+def test_clean_view():
+    batch = collate_graphs([[encode_graph_record(_record())] * 2])
+    torch.manual_seed(0)
+    model = GraphSSL(d=16, n_layers=2, nbf_layers=2, clean_view=True)
+    loss, metrics = model(batch)
+    assert torch.isfinite(loss) and {"loss_link", "link/dropped_acc", "link/no_edge_acc"} <= set(metrics)
+    loss.backward()

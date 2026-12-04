@@ -110,6 +110,11 @@ class GraphSSL(nn.Module):
         ``nbf_layers > 0`` every node in turn becomes the source: it is marked with a learned query and messages are
         passed again with ``NBFLayer`` (NBFNet style), so the state of ``b`` under source ``a`` describes the paths
         between ``a`` and ``b``. All pair heads then read both directions of these states plus the node vectors.
+
+    clean_view : bool, default=False
+        Learn the node and pair targets (defined on the full graph) on the uncorrupted graph and only the
+        dropped-edge prediction on the graph with dropped edges, at the cost of a second encoder pass. Without it
+        every target sees the corrupted graph, whose missing edges make the full-graph targets partly unknowable.
     """
 
     def __init__(
@@ -119,9 +124,11 @@ class GraphSSL(nn.Module):
         p_edge: float = 0.25,
         edge_mode: str = "symmetric",
         nbf_layers: int = 0,
+        clean_view: bool = False,
     ):
         super().__init__()
         self.p_edge = p_edge
+        self.clean_view = clean_view
         self.encoder = DirGINE(d, n_layers, edge_mode=edge_mode)
         if nbf_layers > 0:
             n_rel = 1 if edge_mode == "symmetric" else 3
@@ -191,7 +198,7 @@ class GraphSSL(nn.Module):
         for layer in self.nbf_layers:
             s = layer(s, e, adj, boundary)
         out = h.new_zeros(B, H, H, d)
-        out[src_b, src_a] = s
+        out[src_b, src_a] = s.to(out.dtype)
         return out
 
     def pair_repr(
@@ -214,18 +221,19 @@ class GraphSSL(nn.Module):
         pt = p.transpose(1, 2)
         return self.pair_mlp(torch.cat([p + pt, p * pt, ha + hb, ha * hb], dim=-1))
 
-    def _pair_loss(
-        self,
-        z: torch.Tensor,
-        batch: Dict[str, torch.Tensor],
-        drop_par: torch.Tensor,
-        drop_conf: torch.Tensor,
-    ) -> Tuple[torch.Tensor, Dict[str, float]]:
-        H = z.shape[1]
+    @staticmethod
+    def _valid_pairs(batch: Dict[str, torch.Tensor]) -> torch.Tensor:
+        """Unordered valid node pairs (a < b); all pair targets are symmetric, so each pair is used once."""
+        rel = batch["pair_rel"]
+        H = rel.shape[1]
+        upper = torch.triu(torch.ones(H, H, dtype=torch.bool, device=rel.device), diagonal=1)
+        return (rel >= 0) & upper
+
+    def _pair_loss(self, z: torch.Tensor, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, Dict[str, float]]:
+        """Relation, path distance, common-ancestor distance and path functions, all defined on the full graph."""
         rel, dist, fn = symmetric_pair_targets(batch)
-        # all targets are symmetric, so each unordered pair is used once
-        upper = torch.triu(torch.ones(H, H, dtype=torch.bool, device=z.device), diagonal=1)
-        valid = (rel >= 0) & upper
+        valid = self._valid_pairs(batch)
+        upper = torch.triu(torch.ones_like(valid[0]), diagonal=1)
 
         counts = torch.bincount(rel[valid], minlength=len(PAIR_REL_TYPES)).float()
         weight = counts.sum() / (len(PAIR_REL_TYPES) * counts.clamp(min=1))  # inverse frequency
@@ -246,18 +254,6 @@ class GraphSSL(nn.Module):
         if anc.any():
             loss = loss + F.cross_entropy(anc_logits, anc_target)
 
-        # dropped edges vs. as many node pairs without any edge
-        adj = batch["adj"]
-        causal_edge = adj[:, ET_PARENT] | adj[:, ET_PARENT].transpose(1, 2)
-        dropped = (drop_par | drop_par.transpose(1, 2) | drop_conf) & valid
-        no_edge = ~(causal_edge | adj[:, ET_CONF]) & valid
-        p_neg = dropped.sum() / no_edge.sum().clamp(min=1)
-        cand = dropped | (no_edge & (torch.rand_like(z[..., 0]) < p_neg))
-        link_target = torch.stack([causal_edge, adj[:, ET_CONF]], dim=-1).float()[cand]
-        link_logits = self.link_head(z[cand])
-        if cand.any():
-            loss = loss + F.binary_cross_entropy_with_logits(link_logits, link_target)
-
         rel_pred = rel_logits.argmax(-1)
         per_class = [(rel_pred[rel[valid] == c] == c).float().mean() for c in range(len(PAIR_REL_TYPES))]
         per_class = [a.item() for a in per_class if not torch.isnan(a)]
@@ -270,24 +266,62 @@ class GraphSSL(nn.Module):
             "pair/anc_acc": _acc(anc_logits, anc_target),
             "pair/fn_bit_acc": fn_correct.float().mean().item() if path.any() else nan,
             "pair/fn_exact": fn_correct.all(-1).float().mean().item() if path.any() else nan,
-            "pair/link_acc": ((link_logits > 0) == (link_target > 0.5)).all(-1).float().mean().item()
-            if cand.any()
-            else nan,
+        }
+        return loss, metrics
+
+    def _link_loss(
+        self, z: torch.Tensor, batch: Dict[str, torch.Tensor], drop_par: torch.Tensor, drop_conf: torch.Tensor
+    ) -> Tuple[torch.Tensor, Dict[str, float]]:
+        """Dropped edges vs. as many node pairs without any edge; ``z`` must come from the graph with dropped edges."""
+        valid = self._valid_pairs(batch)
+        adj = batch["adj"]
+        causal_edge = adj[:, ET_PARENT] | adj[:, ET_PARENT].transpose(1, 2)
+        dropped = (drop_par | drop_par.transpose(1, 2) | drop_conf) & valid
+        no_edge = ~(causal_edge | adj[:, ET_CONF]) & valid
+        p_neg = dropped.sum() / no_edge.sum().clamp(min=1)
+        cand = dropped | (no_edge & (torch.rand_like(z[..., 0]) < p_neg))
+        link_target = torch.stack([causal_edge, adj[:, ET_CONF]], dim=-1).float()[cand]
+        link_logits = self.link_head(z[cand])
+        if not cand.any():
+            nan = float("nan")
+            return z.sum() * 0, {"pair/link_acc": nan, "link/dropped_acc": nan, "link/no_edge_acc": nan}
+        loss = F.binary_cross_entropy_with_logits(link_logits, link_target)
+        right = ((link_logits > 0) == (link_target > 0.5)).all(-1)
+        pos = dropped[cand]
+        metrics = {
+            "pair/link_acc": right.float().mean().item(),
+            "link/dropped_acc": right[pos].float().mean().item() if pos.any() else float("nan"),
+            "link/no_edge_acc": right[~pos].float().mean().item() if (~pos).any() else float("nan"),
         }
         return loss, metrics
 
     # ---- forward
 
     def forward(self, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, Dict[str, float]]:
-        """Drops edges, runs the encoder, and returns the total SSL loss and metrics."""
+        """Drops edges, runs the encoder, and returns the total SSL loss and metrics.
+
+        With ``clean_view`` the encoder runs twice: the node and pair targets, which are defined on the full graph,
+        are learned on the uncorrupted graph, and only the dropped-edge prediction uses the corrupted one.
+        """
         adj_in, drop_par, drop_conf = self._drop_edges(batch["adj"])
         h, e, adj_used = self.encoder(batch["node_s"], adj_in, batch["edge_attr"], return_edges=True)
+        z_drop = self.pair_repr(h, e, adj_used, batch["node_mask"])
+        if self.clean_view:
+            h, e, adj_used = self.encoder(batch["node_s"], batch["adj"], batch["edge_attr"], return_edges=True)
+            z = self.pair_repr(h, e, adj_used, batch["node_mask"])
+        else:
+            z = z_drop
         node_loss, node_metrics = self._node_loss(self.node_head(h), batch["node_s"], batch["node_mask"])
-        z = self.pair_repr(h, e, adj_used, batch["node_mask"])
-        pair_loss, pair_metrics = self._pair_loss(z, batch, drop_par, drop_conf)
-        loss = node_loss + pair_loss
-        metrics = {"loss": loss.item(), "loss_node": node_loss.item(), "loss_pair": pair_loss.item()}
-        return loss, {**metrics, **node_metrics, **pair_metrics}
+        pair_loss, pair_metrics = self._pair_loss(z, batch)
+        link_loss, link_metrics = self._link_loss(z_drop, batch, drop_par, drop_conf)
+        loss = node_loss + pair_loss + link_loss
+        metrics = {
+            "loss": loss.item(),
+            "loss_node": node_loss.item(),
+            "loss_pair": pair_loss.item(),
+            "loss_link": link_loss.item(),
+        }
+        return loss, {**metrics, **node_metrics, **pair_metrics, **link_metrics}
 
     @torch.no_grad()
     def pair_repr_full(self, batch: Dict[str, torch.Tensor]) -> torch.Tensor:
