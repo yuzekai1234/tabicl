@@ -118,6 +118,13 @@ class GraphSSL(nn.Module):
 
     loss_weights : tuple of float, default=(1.0, 1.0, 1.0)
         Weights of the node, pair and dropped-edge losses (e.g. (0, 0, 1) trains only the dropped-edge prediction).
+
+    hard_negatives : bool, default=False
+        Sample the training negatives of the dropped-edge prediction with the same near / far mix as the dropped
+        edges (whose ends mostly stay within 2 hops), instead of uniformly.
+
+    link_mlp : bool, default=False
+        Use a 2-layer MLP instead of a linear layer as the dropped-edge head.
     """
 
     def __init__(
@@ -129,11 +136,14 @@ class GraphSSL(nn.Module):
         nbf_layers: int = 0,
         clean_view: bool = False,
         loss_weights: Tuple[float, float, float] = (1.0, 1.0, 1.0),
+        hard_negatives: bool = False,
+        link_mlp: bool = False,
     ):
         super().__init__()
         self.p_edge = p_edge
         self.clean_view = clean_view
         self.loss_weights = loss_weights
+        self.hard_negatives = hard_negatives
         self.encoder = DirGINE(d, n_layers, edge_mode=edge_mode)
         if nbf_layers > 0:
             n_rel = 1 if edge_mode == "symmetric" else 3
@@ -149,7 +159,8 @@ class GraphSSL(nn.Module):
         self.dist_head = nn.Linear(d, N_DIST_BUCKETS)
         self.anc_head = nn.Linear(d, N_ANC_BUCKETS)
         self.fn_head = nn.Linear(d, N_MECH)
-        self.link_head = nn.Linear(d, 2)  # causal edge (either direction), confounding edge
+        # causal edge (either direction), confounding edge
+        self.link_head = _mlp(d, 2, 2 * d) if link_mlp else nn.Linear(d, 2)
 
     # ---- corruption
 
@@ -288,8 +299,20 @@ class GraphSSL(nn.Module):
         causal_edge = adj[:, ET_PARENT] | adj[:, ET_PARENT].transpose(1, 2)
         dropped = (drop_par | drop_par.transpose(1, 2) | drop_conf) & valid
         no_edge = ~(causal_edge | adj[:, ET_CONF]) & valid
-        p_neg = dropped.sum() / no_edge.sum().clamp(min=1)
-        cand = dropped | (no_edge & (torch.rand_like(z[..., 0]) < p_neg))
+        # how much evidence is left: pairs still within 2 hops of each other in the graph with dropped edges
+        a = adj_in.any(1)
+        a = a | a.transpose(1, 2)
+        near_all = a | (a.float() @ a.float() > 0)
+        r = torch.rand_like(z[..., 0])
+        if self.training and self.hard_negatives:
+            # almost all dropped edges leave their ends close, while random negatives are mostly far apart and easy;
+            # match the near / far mix of the negatives to the positives (evaluation keeps random negatives)
+            p_near = (dropped & near_all).sum() / (no_edge & near_all).sum().clamp(min=1)
+            p_far = (dropped & ~near_all).sum() / (no_edge & ~near_all).sum().clamp(min=1)
+            keep_neg = torch.where(near_all, r < p_near, r < p_far)
+        else:
+            keep_neg = r < dropped.sum() / no_edge.sum().clamp(min=1)
+        cand = dropped | (no_edge & keep_neg)
         link_target = torch.stack([causal_edge, adj[:, ET_CONF]], dim=-1).float()[cand]
         link_logits = self.link_head(z[cand])
         if not cand.any():
@@ -298,15 +321,21 @@ class GraphSSL(nn.Module):
         loss = F.binary_cross_entropy_with_logits(link_logits, link_target)
         right = ((link_logits > 0) == (link_target > 0.5)).all(-1)
         pos = dropped[cand]
-        # how much evidence is left: pairs still within 2 hops of each other in the graph with dropped edges
-        a = adj_in.any(1)
-        a = a | a.transpose(1, 2)
-        near = (a | (a.float() @ a.float() > 0))[cand]
+        near = near_all[cand]
 
-        def _rate(m: torch.Tensor) -> float:
-            return right[m].float().mean().item() if m.any() else float("nan")
+        def _rate(m: torch.Tensor, ok: torch.Tensor = right) -> float:
+            return ok[m].float().mean().item() if m.any() else float("nan")
 
+        # existence only (any edge vs none) and the pairs that keep an edge of the other type after dropping
+        exist_right = (link_logits > 0).any(-1) == (link_target > 0.5).any(-1)
+        kept = a[cand]
         metrics = {
+            "link/exist_acc": _rate(torch.ones_like(pos), exist_right),
+            "link/dropped_exist_acc": _rate(pos, exist_right),
+            "link/no_edge_exist_acc": _rate(~pos, exist_right),
+            "link/dropped_kept_share": (pos & kept).sum().item() / max(pos.sum().item(), 1),
+            "link/dropped_kept_acc": _rate(pos & kept),
+            "link/dropped_gone_acc": _rate(pos & ~kept),
             "pair/link_acc": right.float().mean().item(),
             "link/dropped_acc": _rate(pos),
             "link/no_edge_acc": _rate(~pos),

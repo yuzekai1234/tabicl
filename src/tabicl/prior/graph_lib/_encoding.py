@@ -19,8 +19,9 @@ pairwise relations between observed nodes computed on the *full* DAG (paths may 
 
 Feature layout:
 
-- SCM node vector (17): ``[hosts Y, log(1 + #columns) / log(101), share of categorical columns, is root,
-  mean of the 13 merge/function dims of the incoming step edges]``;
+- SCM node vector (19): ``[hosts Y, log(1 + #columns) / log(101), share of categorical columns, is root,
+  mean of the 13 merge/function dims of the incoming step edges, log(1 + #parents) and log(1 + #children) in the
+  full DAG / log(32)]``;
 - step edge vector of a DAG edge a -> b (14): ``[merge one-hot (5), function multi-hot (8), usage]``;
 - projected edge vector (16): ``[13 step dims summed along a path and averaged over paths, bottleneck usage,
   shortest hop count, log(1 + number of paths / common latent ancestors)]``;
@@ -37,7 +38,9 @@ import numpy as np
 # v1: column-level projected graph with == edges. v2: two-level (SCM nodes + columns) with SSL pair targets.
 # v3: the 13 merge/function dims of projected edges are summed along each path (how often each type occurs) instead
 #     of averaged, then averaged over paths; a mean along the path dilutes the types of long paths.
-ENCODING_VERSION = 3
+# v4: SCM node vector gains the number of parents and children in the full DAG (node attributes like "is root"),
+#     so a node can tell how many inputs its function takes even when an edge is missing.
+ENCODING_VERSION = 4
 
 NUM_CONV_MODES = ["id", "kumar", "act"]
 CAT_CONV_MODES = [
@@ -56,13 +59,14 @@ N_MERGE, N_FUNC = len(MERGE_TYPES), len(FUNCTION_TYPES)
 N_MECH = N_MERGE + N_FUNC  # 13 merge + function dims
 STEP_DIM = N_MECH + 1  # 14
 EDGE_DIM = N_MECH + 3  # 16
-NODE_DIM = 4 + N_MECH  # 17
+NODE_DIM = 4 + N_MECH + 2  # 19
 COL_DIM = 2 + len(NUM_CONV_MODES) + len(CAT_CONV_MODES)  # 12
 
 # slices of the SCM node vector, also used as reconstruction targets
 NODE_IS_Y, NODE_N_COLS, NODE_CAT_SHARE, NODE_IS_ROOT = 0, 1, 2, 3
 NODE_MERGE = slice(4, 4 + N_MERGE)
-NODE_FUNC = slice(4 + N_MERGE, NODE_DIM)
+NODE_FUNC = slice(4 + N_MERGE, 4 + N_MECH)
+NODE_N_PARENTS, NODE_N_CHILDREN = 4 + N_MECH, 5 + N_MECH
 
 EDGE_TYPES = ["->", "<-", "<->"]
 ET_PARENT, ET_CHILD, ET_CONF = range(3)
@@ -74,6 +78,7 @@ REL_A_ANC, REL_B_ANC, REL_CONF, REL_INDEP = range(4)
 # categorical columns have at most 200 values and a table at most 100 features + Y, so both logs lie in [0, 1]
 _LOG_MAX_CAT = np.log(200.0)
 _LOG_MAX_COLS = np.log(101.0)
+_LOG_MAX_NODES = np.log(32.0)  # a graph has at most 32 nodes
 
 
 # ---- column vectors
@@ -360,7 +365,10 @@ def encode_graph_record(record: Dict[str, Any], confounder_agg: str = "max") -> 
     node_s[:, NODE_N_COLS] = np.log1p(n_cols) / _LOG_MAX_COLS
     node_s[:, NODE_CAT_SHARE] = n_cat / n_cols
     node_s[:, NODE_IS_ROOT] = [not nodes[a]["parents"] for a in host_node]
-    node_s[:, 4:] = in_mean[host_node]
+    node_s[:, 4 : 4 + N_MECH] = in_mean[host_node]
+    # degrees in the full DAG (pruned children never computed are not counted)
+    node_s[:, NODE_N_PARENTS] = [np.log1p(len(nodes[a]["parents"])) / _LOG_MAX_NODES for a in host_node]
+    node_s[:, NODE_N_CHILDREN] = [np.log1p(len(children_arr[a])) / _LOG_MAX_NODES for a in host_node]
 
     edges, types, attrs = _projected_edges(children_arr, step, observed, fitted, host_of_node, confounder_agg)
 
