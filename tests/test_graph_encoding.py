@@ -250,3 +250,14 @@ def test_clean_view():
     loss, metrics = model(batch)
     assert torch.isfinite(loss) and {"loss_link", "link/dropped_acc", "link/no_edge_acc"} <= set(metrics)
     loss.backward()
+
+
+def test_link_refine():
+    batch = collate_graphs([[encode_graph_record(_record())] * 2])
+    torch.manual_seed(0)
+    model = GraphSSL(d=16, n_layers=2, nbf_layers=2, clean_view=True, link_refine=2)
+    model.p_edge = 0.5  # make sure some edges are dropped in the tiny graph
+    loss, metrics = model(batch)
+    assert torch.isfinite(loss) and "link/dropped_acc" in metrics
+    loss.backward()
+    assert model.link_refine[1][0].weight.grad is not None

@@ -128,6 +128,11 @@ class GraphSSL(nn.Module):
 
     p_edge_jitter : float, default=0.0
         In training, draw the share of dropped edges per graph uniformly from ``p_edge +- p_edge_jitter``.
+
+    link_refine : int, default=0
+        Refinement rounds of the dropped-edge prediction. Each round scores all pairs, then corrects every pair's
+        logits from how many edges its two ends already get from the other pairs, so candidates can explain each
+        other away (a node missing one edge with several plausible partners).
     """
 
     def __init__(
@@ -142,6 +147,7 @@ class GraphSSL(nn.Module):
         hard_negatives: bool = False,
         link_mlp: bool = False,
         p_edge_jitter: float = 0.0,
+        link_refine: int = 0,
     ):
         super().__init__()
         self.p_edge = p_edge
@@ -166,6 +172,9 @@ class GraphSSL(nn.Module):
         self.fn_head = nn.Linear(d, N_MECH)
         # causal edge (either direction), confounding edge
         self.link_head = _mlp(d, 2, 2 * d) if link_mlp else nn.Linear(d, 2)
+        # input: pair representation, current logits, and per channel the sum and product of the edge mass the two
+        # ends get from all other pairs (symmetric in the two ends)
+        self.link_refine = nn.ModuleList(_mlp(d + 6, 2, d) for _ in range(link_refine))
 
     # ---- corruption
 
@@ -323,11 +332,26 @@ class GraphSSL(nn.Module):
             keep_neg = r < dropped.sum() / no_edge.sum().clamp(min=1)
         cand = dropped | (no_edge & keep_neg)
         link_target = torch.stack([causal_edge, adj[:, ET_CONF]], dim=-1).float()[cand]
-        link_logits = self.link_head(z[cand])
         if not cand.any():
             nan = float("nan")
             return z.sum() * 0, {"pair/link_acc": nan, "link/dropped_acc": nan, "link/no_edge_acc": nan}
-        loss = F.binary_cross_entropy_with_logits(link_logits, link_target)
+        if len(self.link_refine) == 0:
+            link_logits = self.link_head(z[cand])
+            loss = F.binary_cross_entropy_with_logits(link_logits, link_target)
+        else:
+            # score every pair, then let each round see how much edge mass the two ends already get elsewhere;
+            # every round is supervised (on the same candidate pairs)
+            logits = self.link_head(z)
+            vf = (valid | valid.transpose(1, 2)).to(logits.dtype)[..., None]  # z is symmetric, so are the logits
+            loss = F.binary_cross_entropy_with_logits(logits[cand], link_target)
+            for refine in self.link_refine:
+                prob = torch.sigmoid(logits) * vf
+                row = prob.sum(2, keepdim=True)
+                ra, rb = row - prob, row.transpose(1, 2) - prob
+                logits = logits + refine(torch.cat([z, logits, ra + rb, ra * rb], dim=-1))
+                loss = loss + F.binary_cross_entropy_with_logits(logits[cand], link_target)
+            loss = loss / (len(self.link_refine) + 1)
+            link_logits = logits[cand]
         right = ((link_logits > 0) == (link_target > 0.5)).all(-1)
         pos = dropped[cand]
         near = near_all[cand]
@@ -340,6 +364,9 @@ class GraphSSL(nn.Module):
         kept = a[cand]
         gone_causal = pos & ~kept & (link_target[:, 0] > 0.5)
         gone_conf = pos & ~kept & (link_target[:, 1] > 0.5)
+        # direct DAG edge (shortest latent path of 1 hop) vs. a causal edge mediated by latent nodes
+        direct = adj[:, ET_PARENT] & (batch["edge_attr"][:, ET_PARENT, ..., N_MECH + 1] < 1.5)
+        gone_direct = gone_causal & (direct | direct.transpose(1, 2))[cand]
         metrics = {
             "link/exist_acc": _rate(torch.ones_like(pos), exist_right),
             "link/dropped_exist_acc": _rate(pos, exist_right),
@@ -351,6 +378,9 @@ class GraphSSL(nn.Module):
             "link/gone_causal_share": gone_causal.sum().item() / max((pos & ~kept).sum().item(), 1),
             "link/gone_causal_acc": _rate(gone_causal),
             "link/gone_conf_acc": _rate(gone_conf),
+            "link/gone_direct_share": gone_direct.sum().item() / max(gone_causal.sum().item(), 1),
+            "link/gone_direct_acc": _rate(gone_direct),
+            "link/gone_mediated_acc": _rate(gone_causal & ~gone_direct),
             "pair/link_acc": right.float().mean().item(),
             "link/dropped_acc": _rate(pos),
             "link/no_edge_acc": _rate(~pos),
