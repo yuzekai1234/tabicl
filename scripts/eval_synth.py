@@ -51,7 +51,7 @@ def _load_model(ckpt_path: str, device: str) -> tuple[TabICL, dict]:
 def cmd_run(args: argparse.Namespace) -> None:
     torch.manual_seed(0)  # fixed permutation for --shuffle
     model, config = _load_model(args.ckpt, args.device)
-    use_graph = model.graph_injector is not None
+    use_graph = model.uses_graph
     prior_dir = PRIOR_DIRS[args.split]
     graph_dir = args.graph_dir or DATA_ROOT / "gnn_emb" / GNN_RUN / prior_dir.name
     n_files = len(list(prior_dir.glob("batch_*.pt")))  # graph records next to them are .pkl

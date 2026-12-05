@@ -1,40 +1,62 @@
 #!/bin/bash
-# Graph injection upper-bound experiment (docs/delevopment/Inject.md), CLASSIFIER, continued from stage 1.
+# Graph injection upper-bound experiment v2 (docs/delevopment/Inject.md), CLASSIFIER.
 #
 # Continues the stage 1 baseline (train_v2_clf_stage1.sh, stage1_gp16/step-10000) for STEPS more steps on the same
-# prior, in one of three modes that share everything else:
+# prior (or trains from scratch when FROM_SCRATCH=True), in one of four modes that share everything else:
 #
-#   MODE=inject   column information into TF_col + column relations as TF_row attention bias
+#   MODE=inject   v2 column information into TF_col + v2 column/CLS relations into TF_row
 #   MODE=shuffle  same, but the graph information is permuted across the columns of every table (control: rules
-#                 out gains from the extra parameters alone)
+#                 out gains from the extra parameters and higher injector LR alone)
+#   MODE=order    no vector injection, only permute valid columns so same-node columns become contiguous (control
+#                 for ORDER_COLS=True: isolates feature-grouping alignment from GNN representation injection)
 #   MODE=base     no injection (control: rules out gains from the extra training steps alone)
 #
-# The injector is zero-initialized, so all three start from exactly the baseline's predictions. The graph
-# information comes from the frozen GNN gnn_r9_res_ep10 (node_h + NBF pair representations, exported with
-# `scripts/train_gnn.py export --pair_repr`). Unlike stage 1, training restarts at a small LR with its own warmup and
-# cosine decay (the baseline ended its schedule at 1e-7).
+# Deviations from the v1 injection recipe:
+#   - --graph_col_v2 True: query-side inducing-point FiLM + ColEmbedding exit residual + y_h-contextualized same_y +
+#     per-table random Haar-orthogonal SCM node IDs (avoids stage-2 softmax cancellation of uniform summary shifts).
+#   - --graph_rel_v2 True: max + mean column-pair pooling + per-block head weights + CLS <-> token biases across all
+#     TF_row blocks including the final CLS readout block.
+#   - --graph_lr 1e-3: places graph_injector in a dedicated AdamW group (use_muon=False) at 10x the backbone LR so
+#     zero-initialized injection heads escape the 2% perturbation regime before cosine decay ends.
+#   - STEPS=3000 (was 2000): extends the cosine horizon so effective updates continue past step 1000.
+#   - Optional ORDER_COLS=True (--graph_order_cols) and GRAPH_FREEZE_STEPS (--graph_freeze_steps).
 #
-# Usage: MODE=inject NUM_GPUS=4 bash scripts/train_v2_clf_stage1_inject.sh
+# Usage:
+#   MODE=inject NUM_GPUS=4 bash scripts/train_v2_clf_stage1_inject.sh
+#   MODE=inject ORDER_COLS=True NUM_GPUS=4 bash scripts/train_v2_clf_stage1_inject.sh
+#   MODE=inject FROM_SCRATCH=True STEPS=10000 LR=8e-4 GRAPH_LR=8e-4 NUM_GPUS=4 bash scripts/train_v2_clf_stage1_inject.sh
 
 MODE=${MODE:-inject}
 NUM_GPUS=${NUM_GPUS:-4}
-STEPS=${STEPS:-2000}
+STEPS=${STEPS:-3000}
 LR=${LR:-1e-4}
+GRAPH_LR=${GRAPH_LR:-1e-3}
+GRAPH_FREEZE_STEPS=${GRAPH_FREEZE_STEPS:-0}
+COL_V2=${COL_V2:-True}
+REL_V2=${REL_V2:-True}
+ORDER_COLS=${ORDER_COLS:-False}
+FROM_SCRATCH=${FROM_SCRATCH:-False}
 WANDB_LOG=${WANDB_LOG:-True}                               # False for smoke tests
 DATA_ROOT=/data/yzk/tableicl
 CODE_ROOT=/data/yzk/tabicl
 PRIOR_DIR=$DATA_ROOT/prior/clf_stage1_10k_gp16_graphs
 GRAPH_DIR=$DATA_ROOT/gnn_emb/gnn_r9_res_ep10/clf_stage1_10k_gp16_graphs
 BASE_CKPT=$DATA_ROOT/checkpoints/tabiclv2-clf/stage1_gp16/step-10000.ckpt
-RUN_NAME=${RUN_NAME:-stage1_${MODE}_s${STEPS}}
-# new dir per run: the trainer resumes from the latest step-*.ckpt in checkpoint_dir
-CKPT_DIR=$DATA_ROOT/checkpoints/tabiclv2-clf/inject/$RUN_NAME
 
+TAG="v2"
+if [[ $ORDER_COLS == True ]]; then TAG="${TAG}_ord"; fi
+if [[ $FROM_SCRATCH == True ]]; then TAG="${TAG}_scratch"; fi
+RUN_NAME=${RUN_NAME:-stage1_${TAG}_${MODE}_s${STEPS}}
+# new dir per run: the trainer resumes from the latest step-*.ckpt in checkpoint_dir
+CKPT_DIR=${CKPT_DIR:-$DATA_ROOT/checkpoints/tabiclv2-clf/inject/$RUN_NAME}
+
+COMMON_GRAPH="--graph_dir $GRAPH_DIR --graph_col_v2 $COL_V2 --graph_rel_v2 $REL_V2 --graph_order_cols $ORDER_COLS --graph_lr $GRAPH_LR --graph_freeze_steps $GRAPH_FREEZE_STEPS"
 case $MODE in
-    inject)  GRAPH_ARGS="--graph_dir $GRAPH_DIR --graph_inject_col True --graph_inject_rel True" ;;
-    shuffle) GRAPH_ARGS="--graph_dir $GRAPH_DIR --graph_inject_col True --graph_inject_rel True --graph_shuffle True" ;;
+    inject)  GRAPH_ARGS="$COMMON_GRAPH --graph_inject_col True --graph_inject_rel True" ;;
+    shuffle) GRAPH_ARGS="$COMMON_GRAPH --graph_inject_col True --graph_inject_rel True --graph_shuffle True" ;;
+    order)   GRAPH_ARGS="--graph_dir $GRAPH_DIR --graph_order_cols True" ;;
     base)    GRAPH_ARGS="" ;;
-    *) echo "Unknown MODE=$MODE (inject / shuffle / base)" >&2; exit 1 ;;
+    *) echo "Unknown MODE=$MODE (inject / shuffle / order / base)" >&2; exit 1 ;;
 esac
 
 BATCH_SIZE=64
@@ -45,19 +67,22 @@ if (( BATCH_SIZE % NUM_GPUS != 0 || GP_SIZE % MICRO_BATCH != 0 || PER_GPU_BATCH 
     echo "Invalid config: BATCH_SIZE=$BATCH_SIZE NUM_GPUS=$NUM_GPUS GP_SIZE=$GP_SIZE MICRO_BATCH=$MICRO_BATCH" >&2
     exit 1
 fi
-if [[ ! -f $BASE_CKPT ]]; then
+if [[ $FROM_SCRATCH != True && ! -f $BASE_CKPT ]]; then
     echo "Baseline checkpoint $BASE_CKPT not found" >&2
     exit 1
 fi
 
-# --checkpoint_path overrides auto-resume, so only pass the baseline on the first start of this run
+# --checkpoint_path overrides auto-resume, so only pass the baseline on the first start of a continued run
 if ls $CKPT_DIR/step-*.ckpt >/dev/null 2>&1; then
     LOAD_ARGS="--only_load_model False"
     echo "Resuming $RUN_NAME from $CKPT_DIR"
+elif [[ $FROM_SCRATCH == True ]]; then
+    LOAD_ARGS=""
+    echo "Starting $RUN_NAME from scratch"
 else
     LOAD_ARGS="--checkpoint_path $BASE_CKPT --only_load_model True"
 fi
-echo "MODE=$MODE NUM_GPUS=$NUM_GPUS per-GPU batch=$PER_GPU_BATCH micro batch=$MICRO_BATCH steps=$STEPS lr=$LR"
+echo "MODE=$MODE RUN_NAME=$RUN_NAME NUM_GPUS=$NUM_GPUS per-GPU batch=$PER_GPU_BATCH micro=$MICRO_BATCH steps=$STEPS lr=$LR graph_lr=$GRAPH_LR order_cols=$ORDER_COLS"
 
 torchrun --standalone --nproc_per_node=$NUM_GPUS -m tabicl.train \
             --wandb_log $WANDB_LOG \

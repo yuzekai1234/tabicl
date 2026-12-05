@@ -344,6 +344,8 @@ class ColEmbedding(nn.Module):
         y_train: Optional[Tensor] = None,
         embed_with_test: bool = False,
         summaries: Optional[List[Tensor]] = None,
+        ind_films: Optional[List[Tensor]] = None,
+        col_residual: Optional[Tensor] = None,
     ) -> Tensor:
         """Feature embedding using a shared set transformer.
 
@@ -370,7 +372,14 @@ class ColEmbedding(nn.Module):
 
         summaries : Optional[List[Tensor]], default=None
             One offset of shape (..., E) per set transformer block, added to the summary of every column
-            (graph information, see ``graph_inject.py``).
+            (v1 graph information, see ``graph_inject.py``).
+
+        ind_films : Optional[List[Tensor]], default=None
+            One ``[gamma; beta]`` tensor of shape (..., 2 * E) per set transformer block, modulating inducing points
+            on the query side (v2 graph information).
+
+        col_residual : Optional[Tensor], default=None
+            Direct column-role residual of shape (..., E) added to every row's column embedding at exit.
 
         Returns
         -------
@@ -379,9 +388,10 @@ class ColEmbedding(nn.Module):
         """
 
         src = self.in_linear(features)  # (..., T, in_dim) -> (..., T, E)
+        ts = None if embed_with_test else train_size
 
         if not self.target_aware:
-            src = self.tf_col(src, train_size=None if embed_with_test else train_size, summaries=summaries)
+            src = self.tf_col(src, train_size=ts, summaries=summaries, ind_films=ind_films)
         else:
             assert y_train is not None, "y_train must be provided when target_aware=True."
 
@@ -396,7 +406,7 @@ class ColEmbedding(nn.Module):
                 else:
                     y_emb = self.y_encoder(y_train.unsqueeze(-1))
                 src[..., :train_size, :] = src[..., :train_size, :] + y_emb
-                src = self.tf_col(src, train_size=None if embed_with_test else train_size, summaries=summaries)
+                src = self.tf_col(src, train_size=ts, summaries=summaries, ind_films=ind_films)
             else:
                 # Mixed-radix ensembling for many-class classification
                 if not self.mixed_radix_ensemble:
@@ -417,7 +427,7 @@ class ColEmbedding(nn.Module):
                     y_emb = self.y_encoder(y_digit.float())
                     src_with_y[..., :train_size, :] = src[..., :train_size, :] + y_emb
                     src_accum = src_accum + self.tf_col(
-                        src_with_y, train_size=None if embed_with_test else train_size, summaries=summaries
+                        src_with_y, train_size=ts, summaries=summaries, ind_films=ind_films
                     )
 
                 src = src_accum / num_digits
@@ -429,6 +439,9 @@ class ColEmbedding(nn.Module):
         else:
             embeddings = src
 
+        if col_residual is not None:
+            embeddings = embeddings + col_residual.unsqueeze(-2).to(embeddings.dtype)
+
         return embeddings
 
     def _train_forward(
@@ -438,6 +451,8 @@ class ColEmbedding(nn.Module):
         d: Optional[Tensor] = None,
         embed_with_test: bool = False,
         summaries: Optional[List[Tensor]] = None,
+        ind_films: Optional[List[Tensor]] = None,
+        col_residual: Optional[Tensor] = None,
     ) -> Tensor:
         """Transform input table into embeddings for training.
 
@@ -465,6 +480,12 @@ class ColEmbedding(nn.Module):
             One offset of shape (B, G+C, E) per set transformer block, added to the summary of every token
             (graph information, see ``graph_inject.py``). Not supported together with ``d``.
 
+        ind_films : Optional[List[Tensor]], default=None
+            One ``[gamma; beta]`` tensor of shape (B, G+C, 2 * E) per block for query-side inducing-point FiLM.
+
+        col_residual : Optional[Tensor], default=None
+            Direct column-role residual of shape (B, G+C, E) added before returning embeddings.
+
         Returns
         -------
         Tensor
@@ -477,12 +498,20 @@ class ColEmbedding(nn.Module):
         """
         if self.feature_group:
             assert d is None, "d is not supported when feature grouping is enabled."
-            return self._train_forward_with_feature_group(X, y_train, embed_with_test, summaries)
+            return self._train_forward_with_feature_group(X, y_train, embed_with_test, summaries, ind_films, col_residual)
         else:
-            return self._train_forward_without_feature_group(X, y_train, d, embed_with_test, summaries)
+            return self._train_forward_without_feature_group(
+                X, y_train, d, embed_with_test, summaries, ind_films, col_residual
+            )
 
     def _train_forward_with_feature_group(
-        self, X: Tensor, y_train: Tensor, embed_with_test: bool, summaries: Optional[List[Tensor]] = None
+        self,
+        X: Tensor,
+        y_train: Tensor,
+        embed_with_test: bool,
+        summaries: Optional[List[Tensor]] = None,
+        ind_films: Optional[List[Tensor]] = None,
+        col_residual: Optional[Tensor] = None,
     ) -> Tensor:
         """Training path when feature grouping is enabled."""
         train_size = y_train.shape[1]
@@ -495,7 +524,9 @@ class ColEmbedding(nn.Module):
             assert y_train is not None, "y_train must be provided when target_aware=True."
             y_train = y_train.unsqueeze(1).expand(-1, features.shape[1], -1)
 
-        embeddings = self._compute_embeddings(features, train_size, y_train, embed_with_test, summaries)
+        embeddings = self._compute_embeddings(
+            features, train_size, y_train, embed_with_test, summaries, ind_films, col_residual
+        )
         return embeddings.transpose(1, 2)  # (B, T, G+C, E)
 
     def _train_forward_without_feature_group(
@@ -505,9 +536,11 @@ class ColEmbedding(nn.Module):
         d: Optional[Tensor],
         embed_with_test: bool,
         summaries: Optional[List[Tensor]] = None,
+        ind_films: Optional[List[Tensor]] = None,
+        col_residual: Optional[Tensor] = None,
     ) -> Tensor:
         """Training path without feature grouping, supporting variable number of features per table."""
-        if summaries is not None and d is not None:
+        if (summaries is not None or ind_films is not None or col_residual is not None) and d is not None:
             raise NotImplementedError("Graph injection does not support a per-dataset feature count d.")
         train_size = y_train.shape[1]
 
@@ -519,7 +552,9 @@ class ColEmbedding(nn.Module):
             if self.target_aware:
                 assert y_train is not None, "y_train must be provided when target_aware=True."
                 y_train = y_train.unsqueeze(1).expand(-1, features.shape[1], -1)
-            embeddings = self._compute_embeddings(features, train_size, y_train, embed_with_test, summaries)
+            embeddings = self._compute_embeddings(
+                features, train_size, y_train, embed_with_test, summaries, ind_films, col_residual
+            )
         else:
             if self.reserve_cls_tokens > 0:
                 d = d + self.reserve_cls_tokens
@@ -714,6 +749,8 @@ class ColEmbedding(nn.Module):
         feature_shuffles: Optional[List[List[int]]] = None,
         mgr_config: MgrConfig = None,
         summaries: Optional[List[Tensor]] = None,
+        ind_films: Optional[List[Tensor]] = None,
+        col_residual: Optional[Tensor] = None,
     ) -> Tensor:
         """Transform input table into embeddings.
 
@@ -750,6 +787,12 @@ class ColEmbedding(nn.Module):
             Graph information added to the column summaries, one (B, G+C, E) offset per set transformer block.
             Used only in training mode.
 
+        ind_films : Optional[List[Tensor]], default=None
+            Query-side FiLM parameters of shape (B, G+C, 2 * E) per set transformer block. Used only in training mode.
+
+        col_residual : Optional[Tensor], default=None
+            Direct column-role residual of shape (B, G+C, E) added at exit. Used only in training mode.
+
         Returns
         -------
         Tensor
@@ -761,9 +804,9 @@ class ColEmbedding(nn.Module):
              - E is embedding dimension.
         """
         if self.training:
-            embeddings = self._train_forward(X, y_train, d, embed_with_test, summaries)
+            embeddings = self._train_forward(X, y_train, d, embed_with_test, summaries, ind_films, col_residual)
         else:
-            if summaries is not None:
+            if summaries is not None or ind_films is not None or col_residual is not None:
                 raise NotImplementedError("Graph injection is only supported in the training forward.")
             embeddings = self._inference_forward(X, y_train, embed_with_test, feature_shuffles, mgr_config)
 

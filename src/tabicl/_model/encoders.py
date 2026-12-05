@@ -310,7 +310,11 @@ class SetTransformer(nn.Module):
         self.recompute = recompute
 
     def forward(
-        self, src: Tensor, train_size: Optional[int] = None, summaries: Optional[List[Tensor]] = None
+        self,
+        src: Tensor,
+        train_size: Optional[int] = None,
+        summaries: Optional[List[Tensor]] = None,
+        ind_films: Optional[List[Tensor]] = None,
     ) -> Tensor:
         """Process input through the stacked blocks.
 
@@ -328,6 +332,10 @@ class SetTransformer(nn.Module):
             One offset of shape (..., d_model) per block, added to the summary of every set
             (see ``InducedSelfAttentionBlock.induced_attention``).
 
+        ind_films : Optional[List[Tensor]], default=None
+            One ``[gamma; beta]`` tensor of shape (..., 2 * d_model) per block, modulating ``ind_vectors`` on the
+            query side of stage-1 induced attention.
+
         Returns
         -------
         Tensor
@@ -335,13 +343,18 @@ class SetTransformer(nn.Module):
         """
         if summaries is not None and len(summaries) != len(self.blocks):
             raise ValueError(f"Expected {len(self.blocks)} summary offsets, got {len(summaries)}")
+        if ind_films is not None and len(ind_films) != len(self.blocks):
+            raise ValueError(f"Expected {len(self.blocks)} ind_film tensors, got {len(ind_films)}")
         out = src
         for k, block in enumerate(self.blocks):
             summary = None if summaries is None else summaries[k]
+            ind_film = None if ind_films is None else ind_films[k]
             if self.recompute:
-                out = checkpoint(partial(block, train_size=train_size, summary=summary), out, use_reentrant=False)
+                out = checkpoint(
+                    partial(block, train_size=train_size, summary=summary, ind_film=ind_film), out, use_reentrant=False
+                )
             else:
-                out = block(out, train_size, summary)
+                out = block(out, train_size, summary, ind_film)
 
         return out
 

@@ -249,7 +249,7 @@ class Trainer:
         }
         # graph injection (research option); the keys are only added when it is on, so checkpoints of plain runs
         # keep the upstream config
-        self.use_graph = self.config.graph_inject_col or self.config.graph_inject_rel
+        self.use_graph = self.config.graph_inject_col or self.config.graph_inject_rel or self.config.graph_order_cols
         if self.use_graph:
             if self.config.graph_dir is None or self.config.prior_dir is None:
                 raise ValueError("Graph injection needs --prior_dir and the matching --graph_dir.")
@@ -260,6 +260,12 @@ class Trainer:
                 graph_inject_rel=self.config.graph_inject_rel,
                 graph_dim=self.config.graph_dim,
             )
+            if self.config.graph_col_v2:
+                self.model_config["graph_col_v2"] = True
+            if self.config.graph_rel_v2:
+                self.model_config["graph_rel_v2"] = True
+            if self.config.graph_order_cols:
+                self.model_config["graph_order_cols"] = True
 
         model = TabICL(**self.model_config)
         model.to(device=self.config.device)
@@ -367,11 +373,30 @@ class Trainer:
     def configure_optimizer(self):
         """Configure optimizer and scheduler."""
 
+        injector = getattr(self.raw_model, "graph_injector", None)
+        split_graph_opt = self.config.graph_lr is not None and injector is not None
+        if split_graph_opt:
+            injector_ids = {id(p) for p in injector.parameters()}
+            backbone_params = [p for p in self.raw_model.parameters() if p.requires_grad and id(p) not in injector_ids]
+            injector_params = [p for p in injector.parameters() if p.requires_grad]
+        else:
+            backbone_params = [p for p in self.raw_model.parameters() if p.requires_grad]
+            injector_params = []
+
         if self.config.muon:
             if self.master_process:
-                print("Using Muon optimizer.")
+                if injector_params:
+                    print(
+                        f"Using Muon (lr={self.config.lr}) for backbone and AdamW (lr={self.config.graph_lr}) "
+                        f"for graph_injector ({sum(p.numel() for p in injector_params)} params)."
+                    )
+                else:
+                    print("Using Muon optimizer.")
+            param_groups = [dict(params=backbone_params, lr=self.config.lr, use_muon=True)]
+            if injector_params:
+                param_groups.append(dict(params=injector_params, lr=self.config.graph_lr, use_muon=False))
             self.optimizer = Muon(
-                param_groups=[dict(params=list(self.raw_model.parameters()), use_muon=True)],
+                param_groups=param_groups,
                 lr=self.config.lr,
                 weight_decay=self.config.weight_decay,
                 matched_adamw_rms=0.2,
@@ -383,8 +408,11 @@ class Trainer:
                 use_cautious_wd=self.config.use_cautious_wd,
             )
         else:
+            param_groups = [dict(params=backbone_params, lr=self.config.lr)]
+            if injector_params:
+                param_groups.append(dict(params=injector_params, lr=self.config.graph_lr))
             self.optimizer = optim.AdamW(
-                params=self.raw_model.parameters(),
+                params=param_groups,
                 lr=self.config.lr,
                 betas=(self.config.beta1, self.config.beta2),
                 weight_decay=self.config.weight_decay,
@@ -619,7 +647,10 @@ class Trainer:
             # Logging to SwanLab
             if self.wandb_run is not None:
                 # Add learning rate to results
-                results["lr"] = self.scheduler.get_last_lr()[0]
+                lrs = self.scheduler.get_last_lr()
+                results["lr"] = lrs[0]
+                if len(lrs) > 1:
+                    results["graph_lr"] = lrs[1]
                 log_dict = dict(results)
                 log_dict[LOG_STEP_X_KEY] = math.log10(self.curr_step)  # curr_step >= 1 here
                 for key in LOG_STEP_METRICS:
@@ -857,6 +888,14 @@ class Trainer:
                 f"({failure_ratio:.1%}) of micro-batches failed due to OOM at step {self.curr_step}. "
                 f"Please check configuration to reduce memory consumption."
             )
+
+        # Optional warmup phase where only graph_injector updates while the pretrained backbone stays untouched
+        injector = getattr(self.raw_model, "graph_injector", None)
+        if self.config.graph_freeze_steps > 0 and self.curr_step < self.config.graph_freeze_steps and injector is not None:
+            injector_ids = {id(p) for p in injector.parameters()}
+            for p in self.raw_model.parameters():
+                if id(p) not in injector_ids:
+                    p.grad = None
 
         # Clip the gradient
         if self.config.gradient_clipping > 0:

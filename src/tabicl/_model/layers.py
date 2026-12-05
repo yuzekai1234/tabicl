@@ -623,7 +623,11 @@ class InducedSelfAttentionBlock(nn.Module):
         nn.init.trunc_normal_(self.ind_vectors, std=0.02)
 
     def induced_attention(
-        self, src: Tensor, train_size: Optional[int] = None, summary: Optional[Tensor] = None
+        self,
+        src: Tensor,
+        train_size: Optional[int] = None,
+        summary: Optional[Tensor] = None,
+        ind_film: Optional[Tensor] = None,
     ) -> Tensor:
         """Apply induced self-attention to input sequence.
 
@@ -637,7 +641,12 @@ class InducedSelfAttentionBlock(nn.Module):
 
         summary : Optional[Tensor], default=None
             Offset of shape (..., d_model) added to every inducing point's output (the summary of the set) before
-            the set attends back to it. Used to inject per-column graph information (see ``graph_inject.py``).
+            the set attends back to it. Used by v1 per-column graph injection (see ``graph_inject.py``).
+
+        ind_film : Optional[Tensor], default=None
+            Query-side FiLM parameters ``[gamma; beta]`` of shape (..., 2 * d_model) modulating ``ind_vectors``
+            before stage-1 attention so inducing points adapt how they probe each column's training distribution
+            without cancelling out in stage-2 softmax.
 
         Returns
         -------
@@ -647,6 +656,9 @@ class InducedSelfAttentionBlock(nn.Module):
 
         *batch_shape, _, d_model = src.shape
         ind_vectors = self.ind_vectors.expand(*batch_shape, self.num_inds, d_model)
+        if ind_film is not None:
+            gamma, beta = ind_film.to(ind_vectors.dtype).chunk(2, dim=-1)
+            ind_vectors = ind_vectors * (1.0 + gamma.unsqueeze(-2)) + beta.unsqueeze(-2)
 
         if train_size is None:
             hidden = self.multihead_attn1(ind_vectors, src, src)
@@ -660,7 +672,13 @@ class InducedSelfAttentionBlock(nn.Module):
 
         return out
 
-    def forward(self, src: Tensor, train_size: Optional[int] = None, summary: Optional[Tensor] = None) -> Tensor:
+    def forward(
+        self,
+        src: Tensor,
+        train_size: Optional[int] = None,
+        summary: Optional[Tensor] = None,
+        ind_film: Optional[Tensor] = None,
+    ) -> Tensor:
         """Apply induced self-attention to input sequence.
 
         Parameters
@@ -676,6 +694,9 @@ class InducedSelfAttentionBlock(nn.Module):
         summary : Optional[Tensor], default=None
             Offset of shape (..., d_model) added to the summary of every set, see ``induced_attention``.
 
+        ind_film : Optional[Tensor], default=None
+            Query-side FiLM parameters of shape (..., 2 * d_model) for ``ind_vectors``, see ``induced_attention``.
+
         Returns
         -------
         Tensor
@@ -689,10 +710,11 @@ class InducedSelfAttentionBlock(nn.Module):
             else:
                 out = torch.empty_like(src)
                 kept_summary = None if summary is None else summary[~skip_mask]
-                out[~skip_mask] = self.induced_attention(src[~skip_mask], train_size, kept_summary)
+                kept_film = None if ind_film is None else ind_film[~skip_mask]
+                out[~skip_mask] = self.induced_attention(src[~skip_mask], train_size, kept_summary, kept_film)
                 out[skip_mask] = self.skip_value
         else:
-            out = self.induced_attention(src, train_size, summary)
+            out = self.induced_attention(src, train_size, summary, ind_film)
 
         return out
 

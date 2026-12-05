@@ -2,14 +2,16 @@
 
 Two kinds of information, exported per dataset by ``scripts/train_gnn.py export --pair_repr``:
 
-- **column information** (where a column sits in the causal graph) is added to the summary that the inducing points
-  of every ISAB block in TF_col extract from the column;
-- **column relations** (how two columns are connected) become a per-head bias of the attention scores between
-  feature tokens in TF_row.
+- **column information** (where a column sits in the causal graph): in v1 it is added to the ISAB summaries of
+  TF_col; in v2 (``col_v2=True``) it modulates the inducing points on the query side via FiLM (avoiding stage-2
+  softmax cancellation), adds a direct column-role residual at the exit of ``ColEmbedding``, enriches ``same_y`` with
+  Y's own GNN node representation, and tags each SCM node with a random Haar-orthogonal node ID;
+- **column relations** (how two columns are connected): in v1 they are mean-pooled per token pair into a shared
+  TF_row attention bias on ``blocks[:-1]``; in v2 (``rel_v2=True``) column-pair features are pooled with both ``max``
+  and ``mean`` into per-block head biases, and ``CLS <-> token`` biases are added across all TF_row blocks including
+  the final CLS readout block.
 
-Both are computed per column and then pooled per token, because with feature grouping a token mixes several columns
-(see ``token_columns``). The output layers are zero-initialized, so a model with injection starts out exactly like the
-model without it (e.g. when continuing from a trained baseline).
+All output projections are zero-initialized, so an injected model starts out bit-identically to the baseline.
 """
 
 from __future__ import annotations
@@ -24,6 +26,63 @@ from torch import Tensor, nn
 def _mlp(d_in: int, d_out: int, d_hidden: Optional[int] = None) -> nn.Sequential:
     d_hidden = d_hidden or d_out
     return nn.Sequential(nn.Linear(d_in, d_hidden), nn.GELU(), nn.Linear(d_hidden, d_out))
+
+
+def _zero_linear(d_in: int, d_out: int) -> nn.Linear:
+    layer = nn.Linear(d_in, d_out)
+    nn.init.zeros_(layer.weight)
+    nn.init.zeros_(layer.bias)
+    return layer
+
+
+def _random_node_ids(col_host: Tensor, dim: int) -> Tensor:
+    """Per-table random Haar-orthogonal vectors indexed by SCM host node, shape (B, H, dim).
+
+    Distinguishes structurally symmetric SCM nodes (e.g. two isomorphic root parents of Y) while giving identical
+    vectors to columns hosted by the same node, without leaking the topological index of ``col_host``.
+    """
+    B = col_host.shape[0]
+    n_nodes = max(dim, int(col_host.max().item()) + 1)
+    with torch.autocast(device_type=col_host.device.type, enabled=False):
+        g = torch.randn(B, n_nodes, n_nodes, device=col_host.device, dtype=torch.float32)
+        q, r = torch.linalg.qr(g)
+        d_sign = torch.diagonal(r, dim1=-2, dim2=-1).sign()
+        d_sign = torch.where(d_sign == 0, torch.ones_like(d_sign), d_sign)
+        q = q * d_sign.unsqueeze(-2)
+    return q[:, :, :dim].gather(1, col_host.unsqueeze(-1).expand(-1, -1, dim))
+
+
+def order_columns_by_node(X: Tensor, graph: Dict[str, Tensor]) -> Tuple[Tensor, Dict[str, Tensor]]:
+    """Permutes valid columns so columns sharing an SCM node become contiguous, keeping cluster order uniform.
+
+    Grouping same-node columns together lets ``ColEmbedding.feature_grouping`` pack sibling observations of the same
+    latent node into the same 3-column token while keeping marginal column positions uniform for TF_row's RoPE. Padded
+    columns (``col_mask == False``) stay fixed at the end.
+    """
+    mask, col_host = graph["col_mask"], graph["col_host"]
+    B, H = mask.shape
+    n_nodes = max(32, int(col_host.max().item()) + 1)
+    cluster_rank = torch.rand(B, n_nodes, device=X.device).argsort(dim=-1)
+    col_key = cluster_rank.gather(1, col_host)
+    col_key = torch.where(mask, col_key, n_nodes + torch.arange(H, device=X.device)[None, :])
+    perm = col_key.argsort(dim=-1, stable=True)  # (B, H)
+
+    X_out = X.gather(-1, perm[:, None, :].expand_as(X))
+    g_out: Dict[str, Tensor] = {}
+    for k, v in graph.items():
+        if k in ("col_mask", "col_host", "y_same"):
+            g_out[k] = v.gather(1, perm)
+        elif k in ("col_h", "col_x", "y_rel"):
+            g_out[k] = v.gather(1, perm[..., None].expand_as(v))
+        elif k == "pair_same":
+            t = v.gather(1, perm[:, :, None].expand_as(v))
+            g_out[k] = t.gather(2, perm[:, None, :].expand_as(v))
+        elif k == "pair_z":
+            t = v.gather(1, perm[:, :, None, None].expand_as(v))
+            g_out[k] = t.gather(2, perm[:, None, :, None].expand_as(v))
+        else:
+            g_out[k] = v
+    return X_out, g_out
 
 
 def token_columns(n_cols: int, feature_group: Union[bool, str], group_size: int, device=None) -> Tensor:
@@ -46,7 +105,7 @@ def token_columns(n_cols: int, feature_group: Union[bool, str], group_size: int,
 
 
 class GraphInjector(nn.Module):
-    """Turns per-column graph information into ISAB summary offsets for TF_col and an attention bias for TF_row.
+    """Turns per-column graph information into TF_col modulations and TF_row attention biases.
 
     Parameters
     ----------
@@ -54,10 +113,10 @@ class GraphInjector(nn.Module):
         Embedding dimension of TabICL.
 
     col_num_blocks : int
-        Number of ISAB blocks in TF_col; each gets its own summary projection.
+        Number of ISAB blocks in TF_col.
 
     row_nhead : int
-        Number of attention heads in TF_row; the bias has one scalar per head.
+        Number of attention heads in TF_row.
 
     feature_group : bool or {"same", "valid"}
         Feature grouping of ``ColEmbedding``.
@@ -66,7 +125,7 @@ class GraphInjector(nn.Module):
         Columns per token when feature grouping is enabled.
 
     num_cls : int
-        Number of CLS tokens prepended in TF_row (and reserved in TF_col); they get no injection.
+        Number of CLS tokens prepended in TF_row (and reserved in TF_col).
 
     inject_col : bool
         Inject column information into TF_col.
@@ -79,6 +138,20 @@ class GraphInjector(nn.Module):
 
     col_dim : int, default=12
         Size of the column vector of the graph encoding.
+
+    row_num_blocks : int, default=3
+        Number of attention blocks in TF_row (used when ``rel_v2=True`` for per-block biases).
+
+    col_v2 : bool, default=False
+        Use query-side inducing-point FiLM, direct ``ColEmbedding`` exit residual, ``y_h``-contextualized ``same_y``,
+        and random Haar-orthogonal SCM node IDs instead of v1 summary offsets.
+
+    rel_v2 : bool, default=False
+        Use ``max + mean`` column-pair pooling, per-block head weights, and ``CLS <-> token`` biases across all TF_row
+        blocks (including the final CLS readout block) instead of v1 mean-pooled shared biases.
+
+    node_id_dim : int, default=32
+        Dimension of random Haar-orthogonal SCM node IDs when ``col_v2`` or ``rel_v2`` is enabled.
     """
 
     def __init__(
@@ -93,52 +166,84 @@ class GraphInjector(nn.Module):
         inject_rel: bool,
         graph_dim: int = 128,
         col_dim: int = 12,
+        row_num_blocks: int = 3,
+        col_v2: bool = False,
+        rel_v2: bool = False,
+        node_id_dim: int = 32,
     ):
         super().__init__()
+        self.embed_dim = embed_dim
+        self.row_num_blocks = row_num_blocks
+        self.row_nhead = row_nhead
         self.feature_group = feature_group
         self.group_size = feature_group_size if feature_group else 1
         self.num_cls = num_cls
         self.inject_col = inject_col
         self.inject_rel = inject_rel
+        self.col_v2 = col_v2
+        self.rel_v2 = rel_v2
+        self.node_id_dim = node_id_dim
 
-        if inject_col:
-            # z_i = W h_{host(i)} + MLP(col_x_i) + MLP(r_{iY}): node representation, how the column is read from its
-            # node, and its relation to the target (Y is not a token, so this cannot go into the TF_row bias)
+        # Token-level column + target-relation encoder (shared by inject_col and rel_v2's CLS <-> token biases)
+        self._has_tok_enc = inject_col or (inject_rel and rel_v2)
+        self._enrich_col = (inject_col and col_v2) or (inject_rel and rel_v2)
+        if self._has_tok_enc:
             self.col_h = nn.Linear(graph_dim, embed_dim)
             self.col_x = _mlp(col_dim, embed_dim)
             self.col_y = _mlp(graph_dim, embed_dim)
-            # the pair representation of a node with itself was never trained, so a column on Y's node gets this
             self.same_y = nn.Parameter(torch.randn(graph_dim) * 0.02)
+            if self._enrich_col:
+                self.same_y_node = nn.Linear(graph_dim, graph_dim)
+                self.col_node_id = nn.Linear(node_id_dim, embed_dim, bias=False)
             self.token_mlp = _mlp(self.group_size * embed_dim, embed_dim)
-            self.summary_out = nn.ModuleList(nn.Linear(embed_dim, embed_dim) for _ in range(col_num_blocks))
-            for layer in self.summary_out:
-                nn.init.zeros_(layer.weight)
-                nn.init.zeros_(layer.bias)
+
+        if inject_col:
+            if col_v2:
+                self.ind_film_out = nn.ModuleList(_zero_linear(embed_dim, 2 * embed_dim) for _ in range(col_num_blocks))
+                self.col_out = _zero_linear(embed_dim, embed_dim)
+            else:
+                self.summary_out = nn.ModuleList(_zero_linear(embed_dim, embed_dim) for _ in range(col_num_blocks))
 
         if inject_rel:
-            # two columns on the same SCM node (and a column with itself) share the latent variable
             self.same_node = nn.Parameter(torch.randn(graph_dim) * 0.02)
-            self.bias_mlp = _mlp(graph_dim, row_nhead, embed_dim)
-            nn.init.zeros_(self.bias_mlp[-1].weight)
-            nn.init.zeros_(self.bias_mlp[-1].bias)
+            if rel_v2:
+                n_pair_blocks = max(row_num_blocks - 1, 0)
+                d_pair = embed_dim // 2
+                if n_pair_blocks > 0:
+                    self.pair_in = nn.Sequential(nn.Linear(graph_dim, d_pair), nn.GELU())
+                    self.pair_out = _zero_linear(2 * d_pair, n_pair_blocks * row_nhead)
+                    self.cls_q_out = _zero_linear(embed_dim, n_pair_blocks * num_cls * row_nhead)
+                    self.cls_k_out = _zero_linear(embed_dim, n_pair_blocks * num_cls * row_nhead)
+                self.cls_in = nn.Sequential(nn.Linear(embed_dim, embed_dim), nn.GELU())
+                self.cls_last_out = _zero_linear(embed_dim, num_cls * row_nhead)
+            else:
+                self.bias_mlp = _mlp(graph_dim, row_nhead, embed_dim)
+                nn.init.zeros_(self.bias_mlp[-1].weight)
+                nn.init.zeros_(self.bias_mlp[-1].bias)
 
-    def _summaries(self, graph: Dict[str, Tensor], idx: Tensor) -> List[Tensor]:
+    def _token_repr(self, graph: Dict[str, Tensor], idx: Tensor) -> Tuple[Tensor, Tensor]:
+        """Per-token column representation ``tok`` (B, G, E) and validity mask ``tok_mask`` (B, G)."""
         mask = graph["col_mask"]
-        r_y = torch.where(graph["y_same"][..., None], self.same_y, graph["y_rel"].float())
+        if self._enrich_col:
+            same_y = (self.same_y + self.same_y_node(graph["y_h"].float()))[:, None, :]
+        else:
+            same_y = self.same_y
+        r_y = torch.where(graph["y_same"][..., None], same_y, graph["y_rel"].float())
         z = self.col_h(graph["col_h"].float()) + self.col_x(graph["col_x"].float()) + self.col_y(r_y)
+        if self._enrich_col:
+            node_id = _random_node_ids(graph["col_host"], self.node_id_dim)
+            z = z + self.col_node_id(node_id)
         z = z * mask[..., None]
-        # padding column at index H, then gather the columns of every token: (B, G, group_size, E)
         z = F.pad(z, (0, 0, 0, 1))
         tok = self.token_mlp(z[:, idx].flatten(-2))
-        tok_mask = F.pad(mask, (0, 1))[:, idx].any(-1)  # tokens without any real column get nothing
+        tok_mask = F.pad(mask, (0, 1))[:, idx].any(-1)
         tok = tok * tok_mask[..., None]
-        return [F.pad(out(tok), (0, 0, self.num_cls, 0)) for out in self.summary_out]  # (B, C+G, E) each
+        return tok, tok_mask
 
-    def _attn_bias(self, graph: Dict[str, Tensor], idx: Tensor, n_cols: int) -> Tensor:
+    def _attn_bias_v1(self, graph: Dict[str, Tensor], idx: Tensor, n_cols: int) -> Tensor:
         mask = graph["col_mask"]
         r = torch.where(graph["pair_same"][..., None], self.same_node, graph["pair_z"].float())
         valid = (mask[:, :, None] & mask[:, None, :]).float()
-        # assign[g, c]: how often column c occurs in token g; token pair = mean over its valid column pairs
         assign = torch.zeros(idx.shape[0], n_cols + 1, device=idx.device)
         assign.scatter_add_(1, idx, torch.ones_like(idx, dtype=assign.dtype))
         assign = assign[:, :n_cols].to(r.dtype)
@@ -148,15 +253,69 @@ class GraphInjector(nn.Module):
         bias = bias.permute(0, 3, 1, 2)
         return F.pad(bias, (self.num_cls, 0, self.num_cls, 0))  # (B, nhead, C+G, C+G), zero for CLS tokens
 
-    def forward(self, graph: Dict[str, Tensor], n_cols: int) -> Tuple[Optional[List[Tensor]], Optional[Tensor]]:
+    def _attn_bias_v2(
+        self, graph: Dict[str, Tensor], tok: Tensor, tok_mask: Tensor, idx: Tensor, n_cols: int
+    ) -> List[Tensor]:
+        B, G, _ = tok.shape
+        C, H_head = self.num_cls, self.row_nhead
+        n_pair_blocks = max(self.row_num_blocks - 1, 0)
+
+        cls_feat = self.cls_in(tok) * tok_mask[..., None]  # (B, G, E)
+        tm = tok_mask.to(cls_feat.dtype)
+        biases: List[Tensor] = []
+
+        if n_pair_blocks > 0:
+            mask = graph["col_mask"]
+            valid = mask[:, :, None] & mask[:, None, :]  # (B, H, H)
+            r = torch.where(graph["pair_same"][..., None], self.same_node, graph["pair_z"].float())
+            p_col = self.pair_in(r)  # (B, H, H, d_pair), GELU >= -0.17 everywhere
+
+            # Mean over valid column pairs in (idx[g], idx[f])
+            assign = torch.zeros(G, n_cols + 1, device=idx.device, dtype=p_col.dtype)
+            assign.scatter_add_(1, idx, torch.ones_like(idx, dtype=p_col.dtype))
+            assign = assign[:, :n_cols]
+            vf = valid.to(p_col.dtype)
+            num = torch.einsum("gh,bhkd,fk->bgfd", assign, p_col * vf[..., None], assign)
+            den = torch.einsum("gh,bhk,fk->bgf", assign, vf, assign)
+            has_pair = den > 0  # (B, G, G)
+            p_mean = num / den.clamp(min=1)[..., None]
+
+            # Associative max over valid column pairs in (idx[g], idx[f]); -1e4 is safely below min(GELU) = -0.17
+            if idx.shape[1] == 1 and G == n_cols:
+                p_max = p_col * vf[..., None]
+            else:
+                p_pad = F.pad(p_col.masked_fill(~valid[..., None], -1e4), (0, 0, 0, 1, 0, 1), value=-1e4)
+                p_max = p_pad[:, :, idx].amax(dim=3)[:, idx].amax(dim=2)
+                p_max = torch.where(has_pair[..., None], p_max, torch.zeros_like(p_max))
+
+            pair_feat = torch.cat([p_mean, p_max], dim=-1)
+            pair_bias = self.pair_out(pair_feat) * has_pair.to(pair_feat.dtype)[..., None]
+            pair_bias = pair_bias.view(B, G, G, n_pair_blocks, H_head).permute(0, 3, 4, 1, 2)
+
+            cls_q = (self.cls_q_out(cls_feat) * tm[..., None]).view(B, G, n_pair_blocks, C, H_head)
+            cls_q = cls_q.permute(0, 2, 4, 3, 1)  # (B, L_pair, nhead, C, G)
+            cls_k = (self.cls_k_out(cls_feat) * tm[..., None]).view(B, G, n_pair_blocks, C, H_head)
+            cls_k = cls_k.permute(0, 2, 4, 1, 3)  # (B, L_pair, nhead, G, C)
+
+            cls_cls = pair_bias.new_zeros(B, H_head, C, C)
+            for l in range(n_pair_blocks):
+                top = torch.cat([cls_cls, cls_q[:, l]], dim=-1)  # (B, nhead, C, C+G)
+                bot = torch.cat([cls_k[:, l], pair_bias[:, l]], dim=-1)  # (B, nhead, G, C+G)
+                biases.append(torch.cat([top, bot], dim=-2))  # (B, nhead, C+G, C+G)
+
+        last_cls_q = (self.cls_last_out(cls_feat) * tm[..., None]).view(B, G, C, H_head).permute(0, 3, 2, 1)
+        biases.append(F.pad(last_cls_q, (C, 0)))  # (B, nhead, C, C+G)
+        return biases
+
+    def forward(
+        self, graph: Dict[str, Tensor], n_cols: int
+    ) -> Tuple[Optional[List[Tensor]], Optional[List[Tensor]], Optional[Tensor], Optional[Union[Tensor, List[Tensor]]]]:
         """
         Parameters
         ----------
         graph : dict of Tensor
             Per-column graph information of a batch padded to ``n_cols`` columns (see
-            ``tabicl.train._graph_batch.build_graph_batch``): ``col_mask`` (B, H), ``col_h`` (B, H, graph_dim),
-            ``col_x`` (B, H, col_dim), ``y_rel`` (B, H, graph_dim), ``y_same`` (B, H), and with relations
-            ``pair_z`` (B, H, H, graph_dim), ``pair_same`` (B, H, H).
+            ``tabicl.train._graph_batch.build_graph_batch``).
 
         n_cols : int
             Padded number of columns H of the input table.
@@ -164,12 +323,36 @@ class GraphInjector(nn.Module):
         Returns
         -------
         summaries : list of Tensor or None
-            One (B, C+G, E) offset per ISAB block of TF_col.
+            v1 summary offsets of shape (B, C+G, E) per TF_col block.
 
-        attn_bias : Tensor or None
-            (B, nhead, C+G, C+G) bias of the TF_row attention scores.
+        ind_films : list of Tensor or None
+            v2 query-side FiLM parameters of shape (B, C+G, 2*E) per TF_col block.
+
+        col_residual : Tensor or None
+            v2 direct column-role residual of shape (B, C+G, E) added at ``ColEmbedding`` exit.
+
+        attn_bias : Tensor or list of Tensor or None
+            v1 single (B, nhead, C+G, C+G) tensor or v2 per-block list of TF_row attention biases.
         """
         idx = token_columns(n_cols, self.feature_group, self.group_size, device=graph["col_mask"].device)
-        summaries = self._summaries(graph, idx) if self.inject_col else None
-        attn_bias = self._attn_bias(graph, idx, n_cols) if self.inject_rel else None
-        return summaries, attn_bias
+        tok, tok_mask = self._token_repr(graph, idx) if self._has_tok_enc else (None, None)
+
+        summaries, ind_films, col_residual = None, None, None
+        if self.inject_col:
+            assert tok is not None and tok_mask is not None
+            tm = tok_mask[..., None].to(tok.dtype)
+            if self.col_v2:
+                ind_films = [F.pad(out(tok) * tm, (0, 0, self.num_cls, 0)) for out in self.ind_film_out]
+                col_residual = F.pad(self.col_out(tok) * tm, (0, 0, self.num_cls, 0))
+            else:
+                summaries = [F.pad(out(tok) * tm, (0, 0, self.num_cls, 0)) for out in self.summary_out]
+
+        attn_bias: Optional[Union[Tensor, List[Tensor]]] = None
+        if self.inject_rel:
+            if self.rel_v2:
+                assert tok is not None and tok_mask is not None
+                attn_bias = self._attn_bias_v2(graph, tok, tok_mask, idx, n_cols)
+            else:
+                attn_bias = self._attn_bias_v1(graph, idx, n_cols)
+
+        return summaries, ind_films, col_residual, attn_bias

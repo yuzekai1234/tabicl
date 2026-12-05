@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import List, Optional, Union
 from functools import partial
 from collections import OrderedDict
 
@@ -109,7 +109,10 @@ class RowInteraction(nn.Module):
         self.inference_mgr = InferenceManager(enc_name="tf_row", out_dim=embed_dim * self.num_cls, out_no_seq=True)
 
     def _aggregate_embeddings(
-        self, embeddings: Tensor, key_mask: Optional[Tensor] = None, attn_bias: Optional[Tensor] = None
+        self,
+        embeddings: Tensor,
+        key_mask: Optional[Tensor] = None,
+        attn_bias: Optional[Union[Tensor, List[Tensor]]] = None,
     ) -> Tensor:
         """Process a batch of rows through a transformer encoder.
 
@@ -133,10 +136,11 @@ class RowInteraction(nn.Module):
             Boolean mask of shape (B, T, H+C) where True indicates positions
             to ignore during attention (empty feature slots).
 
-        attn_bias : Optional[Tensor], default=None
-            Per-head bias of the attention scores of shape (B, nhead, H+C, H+C), shared by all rows of a table
-            (graph information, see ``graph_inject.py``). Only the blocks before the last use it: the last block
-            queries only the CLS tokens, whose bias is zero.
+        attn_bias : Optional[Tensor or list of Tensor], default=None
+            Per-head bias of the attention scores shared by all rows of a table (graph information, see
+            ``graph_inject.py``). Either a single (B, nhead, H+C, H+C) tensor used by the blocks before the last
+            (v1, where CLS biases are zero), or one tensor per block: (B, nhead, H+C, H+C) for ``blocks[:-1]`` and
+            (B, nhead, C, H+C) for ``blocks[-1]`` (v2, including CLS <-> token biases).
 
         Returns
         -------
@@ -144,37 +148,56 @@ class RowInteraction(nn.Module):
             Flattened class token outputs of shape (B*T, C*E).
         """
         rope = self.tf_row.rope
+        B, T = embeddings.shape[:2]
 
-        attn_mask = None
-        if attn_bias is not None:
-            B, T = embeddings.shape[:2]
-            attn_mask = attn_bias.unsqueeze(1).expand(B, T, *attn_bias.shape[1:])  # (B, T, nhead, H+C, H+C)
+        if isinstance(attn_bias, list):
+            if len(attn_bias) != len(self.tf_row.blocks):
+                raise ValueError(f"Expected {len(self.tf_row.blocks)} row attention biases, got {len(attn_bias)}")
+            block_masks = [b.unsqueeze(1).expand(B, T, *b.shape[1:]) for b in attn_bias[:-1]]
+            last_mask = attn_bias[-1].unsqueeze(1).expand(B, T, *attn_bias[-1].shape[1:])
+        elif attn_bias is not None:
+            shared = attn_bias.unsqueeze(1).expand(B, T, *attn_bias.shape[1:])  # (B, T, nhead, H+C, H+C)
+            block_masks = [shared] * (len(self.tf_row.blocks) - 1)
+            last_mask = None
+        else:
+            block_masks = [None] * (len(self.tf_row.blocks) - 1)
+            last_mask = None
 
         # Process all blocks except the last
         if self.recompute:
-            for block in self.tf_row.blocks[:-1]:
+            for block, mask in zip(self.tf_row.blocks[:-1], block_masks):
                 embeddings = checkpoint(
-                    partial(block, key_padding_mask=key_mask, attn_mask=attn_mask, rope=rope),
+                    partial(block, key_padding_mask=key_mask, attn_mask=mask, rope=rope),
                     embeddings,
                     use_reentrant=False,
                 )
         else:
-            for block in self.tf_row.blocks[:-1]:
-                embeddings = block(embeddings, key_padding_mask=key_mask, attn_mask=attn_mask, rope=rope)
+            for block, mask in zip(self.tf_row.blocks[:-1], block_masks):
+                embeddings = block(embeddings, key_padding_mask=key_mask, attn_mask=mask, rope=rope)
 
         # Last block: q = CLS tokens, k/v = full sequence
         last_block = self.tf_row.blocks[-1]
         if self.recompute:
             cls_outputs = checkpoint(
                 lambda emb: last_block(
-                    q=emb[..., : self.num_cls, :], k=emb, v=emb, key_padding_mask=key_mask, rope=rope
+                    q=emb[..., : self.num_cls, :],
+                    k=emb,
+                    v=emb,
+                    key_padding_mask=key_mask,
+                    attn_mask=last_mask,
+                    rope=rope,
                 ),
                 embeddings,
                 use_reentrant=False,
             )
         else:
             cls_outputs = last_block(
-                q=embeddings[..., : self.num_cls, :], k=embeddings, v=embeddings, key_padding_mask=key_mask, rope=rope
+                q=embeddings[..., : self.num_cls, :],
+                k=embeddings,
+                v=embeddings,
+                key_padding_mask=key_mask,
+                attn_mask=last_mask,
+                rope=rope,
             )
         del embeddings
         cls_outputs = self.out_ln(cls_outputs)
@@ -182,7 +205,10 @@ class RowInteraction(nn.Module):
         return cls_outputs.flatten(-2)  # (B, T, C*E)
 
     def _train_forward(
-        self, embeddings: Tensor, d: Optional[Tensor] = None, attn_bias: Optional[Tensor] = None
+        self,
+        embeddings: Tensor,
+        d: Optional[Tensor] = None,
+        attn_bias: Optional[Union[Tensor, List[Tensor]]] = None,
     ) -> Tensor:
         """Transform feature embeddings into row representations for training.
 
@@ -273,7 +299,7 @@ class RowInteraction(nn.Module):
         embeddings: Tensor,
         d: Optional[Tensor] = None,
         mgr_config: MgrConfig = None,
-        attn_bias: Optional[Tensor] = None,
+        attn_bias: Optional[Union[Tensor, List[Tensor]]] = None,
     ) -> Tensor:
         """Transform feature embeddings into row representations.
 
@@ -293,9 +319,9 @@ class RowInteraction(nn.Module):
         mgr_config : MgrConfig, default=None
             Configuration for InferenceManager. Used only in inference mode.
 
-        attn_bias : Optional[Tensor], default=None
-            Per-head attention bias of shape (B, nhead, H+C, H+C) from graph information. Used only in training
-            mode.
+        attn_bias : Optional[Tensor or list of Tensor], default=None
+            Per-head attention bias (single tensor or one tensor per block) from graph information. Used only in
+            training mode.
 
         Returns
         -------

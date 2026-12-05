@@ -10,7 +10,7 @@ from .learning import ICLearning
 from .quantile_dist import QuantileToDistribution
 from .kv_cache import TabICLCache
 from .inference_config import InferenceConfig
-from .graph_inject import GraphInjector
+from .graph_inject import GraphInjector, order_columns_by_node
 
 
 class TabICL(nn.Module):
@@ -159,6 +159,18 @@ class TabICL(nn.Module):
 
     graph_dim : int, default=128
         Size of the exported GNN node / pair representations used by the graph injection.
+
+    graph_col_v2 : bool, default=False
+        Research option: use query-side inducing-point FiLM, ``ColEmbedding`` exit residual, ``y_h``-contextualized
+        ``same_y``, and random Haar-orthogonal SCM node IDs in TF_col injection.
+
+    graph_rel_v2 : bool, default=False
+        Research option: use ``max + mean`` column-pair pooling, per-block head weights, and ``CLS <-> token`` biases
+        across all TF_row blocks (including the final CLS readout block).
+
+    graph_order_cols : bool, default=False
+        Research option: reorder columns before ``ColEmbedding`` so columns hosted by the same SCM node are
+        contiguous (packing sibling observations into the same feature group).
     """
 
     def __init__(
@@ -212,6 +224,9 @@ class TabICL(nn.Module):
         graph_inject_col: bool = False,
         graph_inject_rel: bool = False,
         graph_dim: int = 128,
+        graph_col_v2: bool = False,
+        graph_rel_v2: bool = False,
+        graph_order_cols: bool = False,
     ):
         super().__init__()
         icl_dim = embed_dim * row_num_cls  # CLS tokens are concatenated for ICL
@@ -307,6 +322,10 @@ class TabICL(nn.Module):
         self.graph_inject_col = graph_inject_col
         self.graph_inject_rel = graph_inject_rel
         self.graph_dim = graph_dim
+        self.graph_col_v2 = graph_col_v2
+        self.graph_rel_v2 = graph_rel_v2
+        self.graph_order_cols = graph_order_cols
+        self.uses_graph = graph_inject_col or graph_inject_rel or graph_order_cols
         if graph_inject_col or graph_inject_rel:
             self.graph_injector = GraphInjector(
                 embed_dim=embed_dim,
@@ -318,6 +337,9 @@ class TabICL(nn.Module):
                 inject_col=graph_inject_col,
                 inject_rel=graph_inject_rel,
                 graph_dim=graph_dim,
+                row_num_blocks=row_num_blocks,
+                col_v2=graph_col_v2,
+                rel_v2=graph_rel_v2,
             )
         else:
             self.graph_injector = None
@@ -385,11 +407,14 @@ class TabICL(nn.Module):
         if d is not None and len(d.unique()) == 1 and d[0] == H:
             d = None
 
-        summaries, attn_bias = None, None
-        if (graph is None) != (self.graph_injector is None):
-            raise ValueError("graph must be given if and only if the model was built with graph injection")
+        summaries, ind_films, col_residual, attn_bias = None, None, None, None
+        if (graph is not None) != self.uses_graph:
+            raise ValueError("graph must be given if and only if the model was built with graph options")
         if graph is not None:
-            summaries, attn_bias = self.graph_injector(graph, H)
+            if self.graph_order_cols:
+                X, graph = order_columns_by_node(X, graph)
+            if self.graph_injector is not None:
+                summaries, ind_films, col_residual, attn_bias = self.graph_injector(graph, H)
 
         # Column-wise embedding -> Row-wise interaction
         representations = self.row_interactor(
@@ -399,6 +424,8 @@ class TabICL(nn.Module):
                 d=d,
                 embed_with_test=embed_with_test,
                 summaries=summaries,
+                ind_films=ind_films,
+                col_residual=col_residual,
             ),
             d=d,
             attn_bias=attn_bias,
@@ -563,7 +590,7 @@ class TabICL(nn.Module):
         if self.training:
             out = self._train_forward(X, y_train, d=d, embed_with_test=embed_with_test, graph=graph)
         else:
-            if graph is not None or self.graph_injector is not None:
+            if graph is not None or self.uses_graph:
                 raise NotImplementedError("Graph injection is only supported in the training forward.")
             out = self._inference_forward(
                 X,
