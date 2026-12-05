@@ -24,6 +24,7 @@
 # Usage:
 #   MODE=inject NUM_GPUS=4 bash scripts/train_v2_clf_stage1_inject.sh
 #   MODE=inject ORDER_COLS=True NUM_GPUS=4 bash scripts/train_v2_clf_stage1_inject.sh
+#   MODE=inject GRAPH_RUN=labels_v1 GRAPH_DIM=24 NUM_GPUS=8 bash scripts/train_v2_clf_stage1_inject.sh
 #   MODE=inject FROM_SCRATCH=True STEPS=10000 LR=8e-4 GRAPH_LR=8e-4 NUM_GPUS=4 bash scripts/train_v2_clf_stage1_inject.sh
 
 MODE=${MODE:-inject}
@@ -40,17 +41,21 @@ WANDB_LOG=${WANDB_LOG:-True}                               # False for smoke tes
 DATA_ROOT=/data/yzk/tableicl
 CODE_ROOT=/data/yzk/tabicl
 PRIOR_DIR=$DATA_ROOT/prior/clf_stage1_10k_gp16_graphs
-GRAPH_DIR=$DATA_ROOT/gnn_emb/gnn_r9_res_ep10/clf_stage1_10k_gp16_graphs
+# GRAPH_RUN=labels_v1 GRAPH_DIM=24: raw structural labels (scripts/export_graph_labels.py) instead of GNN representations
+GRAPH_RUN=${GRAPH_RUN:-gnn_r9_res_ep10}
+GRAPH_DIM=${GRAPH_DIM:-128}
+GRAPH_DIR=$DATA_ROOT/gnn_emb/$GRAPH_RUN/clf_stage1_10k_gp16_graphs
 BASE_CKPT=$DATA_ROOT/checkpoints/tabiclv2-clf/stage1_gp16/step-10000.ckpt
 
 TAG="v2"
 if [[ $ORDER_COLS == True ]]; then TAG="${TAG}_ord"; fi
 if [[ $FROM_SCRATCH == True ]]; then TAG="${TAG}_scratch"; fi
+if [[ $GRAPH_RUN != gnn_r9_res_ep10 ]]; then TAG="${TAG}_${GRAPH_RUN}"; fi
 RUN_NAME=${RUN_NAME:-stage1_${TAG}_${MODE}_s${STEPS}}
 # new dir per run: the trainer resumes from the latest step-*.ckpt in checkpoint_dir
 CKPT_DIR=${CKPT_DIR:-$DATA_ROOT/checkpoints/tabiclv2-clf/inject/$RUN_NAME}
 
-COMMON_GRAPH="--graph_dir $GRAPH_DIR --graph_col_v2 $COL_V2 --graph_rel_v2 $REL_V2 --graph_order_cols $ORDER_COLS --graph_lr $GRAPH_LR --graph_freeze_steps $GRAPH_FREEZE_STEPS"
+COMMON_GRAPH="--graph_dir $GRAPH_DIR --graph_dim $GRAPH_DIM --graph_col_v2 $COL_V2 --graph_rel_v2 $REL_V2 --graph_order_cols $ORDER_COLS --graph_lr $GRAPH_LR --graph_freeze_steps $GRAPH_FREEZE_STEPS"
 case $MODE in
     inject)  GRAPH_ARGS="$COMMON_GRAPH --graph_inject_col True --graph_inject_rel True" ;;
     shuffle) GRAPH_ARGS="$COMMON_GRAPH --graph_inject_col True --graph_inject_rel True --graph_shuffle True" ;;
