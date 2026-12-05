@@ -270,3 +270,14 @@ def test_link_refine():
     assert torch.isfinite(loss) and "link/dropped_acc" in metrics
     loss.backward()
     assert model.link_refine[1][0].weight.grad is not None
+
+
+def test_transe_module():
+    batch = collate_graphs([[encode_graph_record(_record())] * 2])
+    torch.manual_seed(0)
+    model = GraphSSL(d=16, n_layers=2, nbf_layers=2, clean_view=True, transe_layers=2, link_refine=1)
+    model.p_edge = 0.5
+    loss, metrics = model(batch)
+    assert torch.isfinite(loss) and "link/dropped_acc" in metrics
+    loss.backward()
+    assert model.transe_rel.grad is not None and model.transe_rel.grad.abs().sum() > 0

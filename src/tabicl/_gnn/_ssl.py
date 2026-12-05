@@ -133,6 +133,11 @@ class GraphSSL(nn.Module):
         Refinement rounds of the dropped-edge prediction. Each round scores all pairs, then corrects every pair's
         logits from how many edges its two ends already get from the other pairs, so candidates can explain each
         other away (a node missing one edge with several plausible partners).
+
+    transe_layers : int, default=0
+        If > 0, a separate TransE-style edge module: its own encoder with this many layers on the graph with dropped
+        edges, one relation vector ``r`` per edge type and the score ``gamma - scale * min(|h_a + r - h_b|,
+        |h_b + r - h_a|)`` (the min keeps it direction-free), added to the dropped-edge logits.
     """
 
     def __init__(
@@ -148,6 +153,7 @@ class GraphSSL(nn.Module):
         link_mlp: bool = False,
         p_edge_jitter: float = 0.0,
         link_refine: int = 0,
+        transe_layers: int = 0,
     ):
         super().__init__()
         self.p_edge = p_edge
@@ -175,6 +181,13 @@ class GraphSSL(nn.Module):
         # input: pair representation, current logits, and per channel the sum and product of the edge mass the two
         # ends get from all other pairs (symmetric in the two ends)
         self.link_refine = nn.ModuleList(_mlp(d + 6, 2, d) for _ in range(link_refine))
+        if transe_layers > 0:
+            self.transe_encoder = DirGINE(d, transe_layers, edge_mode=edge_mode)
+            self.transe_rel = nn.Parameter(torch.randn(2, d) * 0.1)  # causal edge, confounding edge
+            self.transe_gamma = nn.Parameter(torch.zeros(2))
+            self.transe_scale = nn.Parameter(torch.ones(2))
+        else:
+            self.transe_encoder = None
 
     # ---- corruption
 
@@ -310,8 +323,12 @@ class GraphSSL(nn.Module):
         drop_par: torch.Tensor,
         drop_conf: torch.Tensor,
         adj_in: torch.Tensor,
+        extra_logits: torch.Tensor | None = None,
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
-        """Dropped edges vs. as many node pairs without any edge; ``z`` must come from the graph with dropped edges."""
+        """Dropped edges vs. as many node pairs without any edge; ``z`` must come from the graph with dropped edges.
+
+        ``extra_logits`` (B, H, H, 2), e.g. from the TransE module, is added to the link head's logits.
+        """
         valid = self._valid_pairs(batch)
         adj = batch["adj"]
         causal_edge = adj[:, ET_PARENT] | adj[:, ET_PARENT].transpose(1, 2)
@@ -337,11 +354,15 @@ class GraphSSL(nn.Module):
             return z.sum() * 0, {"pair/link_acc": nan, "link/dropped_acc": nan, "link/no_edge_acc": nan}
         if len(self.link_refine) == 0:
             link_logits = self.link_head(z[cand])
+            if extra_logits is not None:
+                link_logits = link_logits + extra_logits[cand]
             loss = F.binary_cross_entropy_with_logits(link_logits, link_target)
         else:
             # score every pair, then let each round see how much edge mass the two ends already get elsewhere;
             # every round is supervised (on the same candidate pairs)
             logits = self.link_head(z)
+            if extra_logits is not None:
+                logits = logits + extra_logits
             vf = (valid | valid.transpose(1, 2)).to(logits.dtype)[..., None]  # z is symmetric, so are the logits
             loss = F.binary_cross_entropy_with_logits(logits[cand], link_target)
             for refine in self.link_refine:
@@ -410,7 +431,15 @@ class GraphSSL(nn.Module):
             z = z_drop
         node_loss, node_metrics = self._node_loss(self.node_head(h), batch["node_s"], batch["node_mask"])
         pair_loss, pair_metrics = self._pair_loss(z, batch)
-        link_loss, link_metrics = self._link_loss(z_drop, batch, drop_par, drop_conf, adj_in)
+        transe = None
+        if self.transe_encoder is not None:
+            ht = self.transe_encoder(batch["node_s"], adj_in, batch["edge_attr"])
+            # (B, H, H, 2): distance of h_b from h_a translated by each relation vector
+            diff = ht[:, :, None, None, :] + self.transe_rel - ht[:, None, :, None, :]
+            dist = diff.float().norm(dim=-1)
+            dist = torch.minimum(dist, dist.transpose(1, 2))  # either direction, so the score is symmetric
+            transe = self.transe_gamma - self.transe_scale * dist
+        link_loss, link_metrics = self._link_loss(z_drop, batch, drop_par, drop_conf, adj_in, transe)
         w_node, w_pair, w_link = self.loss_weights
         loss = w_node * node_loss + w_pair * pair_loss + w_link * link_loss
         metrics = {
