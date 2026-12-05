@@ -7,12 +7,16 @@ Usage (on the server):
     # train on the first 1000 batch files (64k graphs) of the train split
     python scripts/train_gnn.py train --name gnn_v1 --max_train_files 1000 --epochs 5 --device cuda:0
 
-    # write the SCM node representations of every graph next to the encodings
+    # write the SCM node (and node pair) representations of every graph
     python scripts/train_gnn.py export --ckpt $DATA_ROOT/checkpoints/gnn/gnn_v1/last.ckpt \
-        --src $DATA_ROOT/graph_enc/v2/clf_stage1_val_gp16_graphs
+        --src $DATA_ROOT/graph_enc/v6/clf_stage1_val_gp16_graphs --pair_repr
 
 Exported files ``gnn_emb/<run>/<prior dir>/batch_XXXXXX.pt`` hold, per dataset, ``node_h`` (H, d) fp16 together
 with ``col_host`` and ``col_x``, so that a column representation is ``z_i = node_h[col_host[i]] + MLP_col(col_x[i])``.
+With ``--pair_repr`` they also hold ``pair_z`` (H, H, d) fp16, the symmetric pair representation the SSL pair heads
+read (decoded by the source-conditioned NBF decoder if the run has one): the relation of columns i and j is
+``pair_z[col_host[i], col_host[j]]``. The diagonal (a node with itself) was never trained and should not be used;
+two columns on the same node need their own "same node" representation.
 """
 
 from __future__ import annotations
@@ -163,23 +167,35 @@ def export(args: argparse.Namespace) -> None:
     model.load_state_dict(ckpt["model"])
     model.eval()
 
+    if args.pair_repr and model.nbf_layers is None:
+        print("warning: the run has no NBF decoder, pair_z is built from the two node vectors only", flush=True)
+
     dst = args.dst or DATA_ROOT / "gnn_emb" / targs["name"] / args.src.name
     dst.mkdir(parents=True, exist_ok=True)
+    # finished files are skipped on a rerun, so they must already hold what this run would write
+    done = sorted(dst.glob("batch_*.pt"))
+    if done and args.pair_repr and "pair_z" not in torch.load(done[0], weights_only=False)[0]:
+        raise SystemExit(f"{dst} was exported without --pair_repr; export to a new --dst")
     files = EncodedGraphFiles([args.src])
     for k, f in enumerate(files.files):
         out = dst / f.name.replace("_enc.pkl", ".pt")
         if out.exists():
             continue
         encs = files[k]
-        h = model.embed(_to_device(collate_graphs([encs]), device)).cpu()
-        rows = [
-            {
-                "node_h": h[b, : len(e["host_node"])].half(),
+        batch = _to_device(collate_graphs([encs]), device)
+        h = model.embed(batch).cpu()
+        z = model.pair_repr_full(batch).cpu() if args.pair_repr else None
+        rows = []
+        for b, e in enumerate(encs):
+            n = len(e["host_node"])
+            row = {
+                "node_h": h[b, :n].half(),
                 "col_host": torch.from_numpy(e["col_host"].astype(np.int64)),
                 "col_x": torch.from_numpy(e["col_x"]),
             }
-            for b, e in enumerate(encs)
-        ]
+            if z is not None:
+                row["pair_z"] = z[b, :n, :n].half()
+            rows.append(row)
         tmp = out.with_suffix(".tmp")
         torch.save(rows, tmp)
         tmp.replace(out)
@@ -230,8 +246,10 @@ if __name__ == "__main__":
     p.add_argument("--amp",action="store_true", help="bf16 autocast (the NBF decoder holds one graph copy per source)")
     p = sub.add_parser("export")
     p.add_argument("--ckpt", type=Path, required=True)
-    p.add_argument("--src", type=Path, required=True, help="encoded dir (graph_enc/v2/<prior dir>)")
+    p.add_argument("--src", type=Path, required=True, help="encoded dir (graph_enc/v<version>/<prior dir>)")
     p.add_argument("--dst", type=Path, default=None, help="default: $DATA_ROOT/gnn_emb/<run name>/<prior dir>")
+    p.add_argument("--pair_repr", action="store_true",
+                   help="also export the symmetric pair representation of every node pair (pair_z, H x H x d)")
     p.add_argument("--device", default="cuda:0")
     args = parser.parse_args()
     train(args) if args.cmd == "train" else export(args)
