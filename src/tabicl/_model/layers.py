@@ -622,7 +622,9 @@ class InducedSelfAttentionBlock(nn.Module):
         self.ind_vectors = nn.Parameter(torch.empty(num_inds, d_model))
         nn.init.trunc_normal_(self.ind_vectors, std=0.02)
 
-    def induced_attention(self, src: Tensor, train_size: Optional[int] = None) -> Tensor:
+    def induced_attention(
+        self, src: Tensor, train_size: Optional[int] = None, summary: Optional[Tensor] = None
+    ) -> Tensor:
         """Apply induced self-attention to input sequence.
 
         Parameters
@@ -632,6 +634,10 @@ class InducedSelfAttentionBlock(nn.Module):
 
         train_size : Optional[int], default=None
             Position to split the input into training and test data.
+
+        summary : Optional[Tensor], default=None
+            Offset of shape (..., d_model) added to every inducing point's output (the summary of the set) before
+            the set attends back to it. Used to inject per-column graph information (see ``graph_inject.py``).
 
         Returns
         -------
@@ -647,11 +653,14 @@ class InducedSelfAttentionBlock(nn.Module):
         else:
             hidden = self.multihead_attn1(ind_vectors, src[..., :train_size, :], src[..., :train_size, :])
 
+        if summary is not None:
+            hidden = hidden + summary.unsqueeze(-2).to(hidden.dtype)
+
         out = self.multihead_attn2(src, hidden, hidden)
 
         return out
 
-    def forward(self, src: Tensor, train_size: Optional[int] = None) -> Tensor:
+    def forward(self, src: Tensor, train_size: Optional[int] = None, summary: Optional[Tensor] = None) -> Tensor:
         """Apply induced self-attention to input sequence.
 
         Parameters
@@ -663,6 +672,9 @@ class InducedSelfAttentionBlock(nn.Module):
             Position to split the input into training and test data. When provided,
             inducing points will only attend to training data in the first attention
             stage to prevent information leakage from test data during evaluation.
+
+        summary : Optional[Tensor], default=None
+            Offset of shape (..., d_model) added to the summary of every set, see ``induced_attention``.
 
         Returns
         -------
@@ -676,10 +688,11 @@ class InducedSelfAttentionBlock(nn.Module):
                 out = torch.full_like(src, self.skip_value)
             else:
                 out = torch.empty_like(src)
-                out[~skip_mask] = self.induced_attention(src[~skip_mask], train_size)
+                kept_summary = None if summary is None else summary[~skip_mask]
+                out[~skip_mask] = self.induced_attention(src[~skip_mask], train_size, kept_summary)
                 out[skip_mask] = self.skip_value
         else:
-            out = self.induced_attention(src, train_size)
+            out = self.induced_attention(src, train_size, summary)
 
         return out
 

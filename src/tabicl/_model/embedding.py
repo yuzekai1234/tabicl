@@ -338,7 +338,12 @@ class ColEmbedding(nn.Module):
         return (y.long() // divisor) % bases[digit_idx]
 
     def _compute_embeddings(
-        self, features: Tensor, train_size: int, y_train: Optional[Tensor] = None, embed_with_test: bool = False
+        self,
+        features: Tensor,
+        train_size: int,
+        y_train: Optional[Tensor] = None,
+        embed_with_test: bool = False,
+        summaries: Optional[List[Tensor]] = None,
     ) -> Tensor:
         """Feature embedding using a shared set transformer.
 
@@ -363,6 +368,10 @@ class ColEmbedding(nn.Module):
             If True, inducing points attend to all samples (train + test).
             If False, inducing points only attend to training samples.
 
+        summaries : Optional[List[Tensor]], default=None
+            One offset of shape (..., E) per set transformer block, added to the summary of every column
+            (graph information, see ``graph_inject.py``).
+
         Returns
         -------
         Tensor
@@ -372,7 +381,7 @@ class ColEmbedding(nn.Module):
         src = self.in_linear(features)  # (..., T, in_dim) -> (..., T, E)
 
         if not self.target_aware:
-            src = self.tf_col(src, train_size=None if embed_with_test else train_size)
+            src = self.tf_col(src, train_size=None if embed_with_test else train_size, summaries=summaries)
         else:
             assert y_train is not None, "y_train must be provided when target_aware=True."
 
@@ -387,7 +396,7 @@ class ColEmbedding(nn.Module):
                 else:
                     y_emb = self.y_encoder(y_train.unsqueeze(-1))
                 src[..., :train_size, :] = src[..., :train_size, :] + y_emb
-                src = self.tf_col(src, train_size=None if embed_with_test else train_size)
+                src = self.tf_col(src, train_size=None if embed_with_test else train_size, summaries=summaries)
             else:
                 # Mixed-radix ensembling for many-class classification
                 if not self.mixed_radix_ensemble:
@@ -407,7 +416,9 @@ class ColEmbedding(nn.Module):
                     y_digit = self._extract_mixed_radix_digit(y_train, digit_idx, bases)
                     y_emb = self.y_encoder(y_digit.float())
                     src_with_y[..., :train_size, :] = src[..., :train_size, :] + y_emb
-                    src_accum = src_accum + self.tf_col(src_with_y, train_size=None if embed_with_test else train_size)
+                    src_accum = src_accum + self.tf_col(
+                        src_with_y, train_size=None if embed_with_test else train_size, summaries=summaries
+                    )
 
                 src = src_accum / num_digits
 
@@ -421,7 +432,12 @@ class ColEmbedding(nn.Module):
         return embeddings
 
     def _train_forward(
-        self, X: Tensor, y_train: Tensor, d: Optional[Tensor] = None, embed_with_test: bool = False
+        self,
+        X: Tensor,
+        y_train: Tensor,
+        d: Optional[Tensor] = None,
+        embed_with_test: bool = False,
+        summaries: Optional[List[Tensor]] = None,
     ) -> Tensor:
         """Transform input table into embeddings for training.
 
@@ -445,6 +461,10 @@ class ColEmbedding(nn.Module):
             If True, inducing points attend to all samples (train + test).
             If False, inducing points only attend to training samples.
 
+        summaries : Optional[List[Tensor]], default=None
+            One offset of shape (B, G+C, E) per set transformer block, added to the summary of every token
+            (graph information, see ``graph_inject.py``). Not supported together with ``d``.
+
         Returns
         -------
         Tensor
@@ -457,11 +477,13 @@ class ColEmbedding(nn.Module):
         """
         if self.feature_group:
             assert d is None, "d is not supported when feature grouping is enabled."
-            return self._train_forward_with_feature_group(X, y_train, embed_with_test)
+            return self._train_forward_with_feature_group(X, y_train, embed_with_test, summaries)
         else:
-            return self._train_forward_without_feature_group(X, y_train, d, embed_with_test)
+            return self._train_forward_without_feature_group(X, y_train, d, embed_with_test, summaries)
 
-    def _train_forward_with_feature_group(self, X: Tensor, y_train: Tensor, embed_with_test: bool) -> Tensor:
+    def _train_forward_with_feature_group(
+        self, X: Tensor, y_train: Tensor, embed_with_test: bool, summaries: Optional[List[Tensor]] = None
+    ) -> Tensor:
         """Training path when feature grouping is enabled."""
         train_size = y_train.shape[1]
         X = self.feature_grouping(X)  # (B, T, G, group_size)
@@ -473,13 +495,20 @@ class ColEmbedding(nn.Module):
             assert y_train is not None, "y_train must be provided when target_aware=True."
             y_train = y_train.unsqueeze(1).expand(-1, features.shape[1], -1)
 
-        embeddings = self._compute_embeddings(features, train_size, y_train, embed_with_test)
+        embeddings = self._compute_embeddings(features, train_size, y_train, embed_with_test, summaries)
         return embeddings.transpose(1, 2)  # (B, T, G+C, E)
 
     def _train_forward_without_feature_group(
-        self, X: Tensor, y_train: Tensor, d: Optional[Tensor], embed_with_test: bool
+        self,
+        X: Tensor,
+        y_train: Tensor,
+        d: Optional[Tensor],
+        embed_with_test: bool,
+        summaries: Optional[List[Tensor]] = None,
     ) -> Tensor:
         """Training path without feature grouping, supporting variable number of features per table."""
+        if summaries is not None and d is not None:
+            raise NotImplementedError("Graph injection does not support a per-dataset feature count d.")
         train_size = y_train.shape[1]
 
         if self.reserve_cls_tokens > 0:
@@ -490,7 +519,7 @@ class ColEmbedding(nn.Module):
             if self.target_aware:
                 assert y_train is not None, "y_train must be provided when target_aware=True."
                 y_train = y_train.unsqueeze(1).expand(-1, features.shape[1], -1)
-            embeddings = self._compute_embeddings(features, train_size, y_train, embed_with_test)
+            embeddings = self._compute_embeddings(features, train_size, y_train, embed_with_test, summaries)
         else:
             if self.reserve_cls_tokens > 0:
                 d = d + self.reserve_cls_tokens
@@ -684,6 +713,7 @@ class ColEmbedding(nn.Module):
         embed_with_test: bool = False,
         feature_shuffles: Optional[List[List[int]]] = None,
         mgr_config: MgrConfig = None,
+        summaries: Optional[List[Tensor]] = None,
     ) -> Tensor:
         """Transform input table into embeddings.
 
@@ -716,6 +746,10 @@ class ColEmbedding(nn.Module):
         mgr_config : MgrConfig, default=None
             Configuration for InferenceManager. Used only in inference mode.
 
+        summaries : Optional[List[Tensor]], default=None
+            Graph information added to the column summaries, one (B, G+C, E) offset per set transformer block.
+            Used only in training mode.
+
         Returns
         -------
         Tensor
@@ -727,8 +761,10 @@ class ColEmbedding(nn.Module):
              - E is embedding dimension.
         """
         if self.training:
-            embeddings = self._train_forward(X, y_train, d, embed_with_test)
+            embeddings = self._train_forward(X, y_train, d, embed_with_test, summaries)
         else:
+            if summaries is not None:
+                raise NotImplementedError("Graph injection is only supported in the training forward.")
             embeddings = self._inference_forward(X, y_train, embed_with_test, feature_shuffles, mgr_config)
 
         return embeddings  # (B, T, G+C, E)

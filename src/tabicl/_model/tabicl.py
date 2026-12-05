@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional, List, Union, Literal
+from typing import Dict, Optional, List, Union, Literal
 
 import torch
 from torch import nn, Tensor
@@ -10,6 +10,7 @@ from .learning import ICLearning
 from .quantile_dist import QuantileToDistribution
 from .kv_cache import TabICLCache
 from .inference_config import InferenceConfig
+from .graph_inject import GraphInjector
 
 
 class TabICL(nn.Module):
@@ -148,6 +149,16 @@ class TabICL(nn.Module):
 
     recompute : bool, default=False
         If True, uses gradient checkpointing to save memory at the cost of additional computation.
+
+    graph_inject_col : bool, default=False
+        Research option (docs/delevopment/Inject.md): add per-column SCM graph information to the column
+        summaries of TF_col. The training forward then requires ``graph``.
+
+    graph_inject_rel : bool, default=False
+        Research option: add a bias derived from SCM column relations to the TF_row attention scores.
+
+    graph_dim : int, default=128
+        Size of the exported GNN node / pair representations used by the graph injection.
     """
 
     def __init__(
@@ -198,6 +209,9 @@ class TabICL(nn.Module):
         bias_free_ln: bool = False,
         zero_init: bool = True,
         recompute: bool = False,
+        graph_inject_col: bool = False,
+        graph_inject_rel: bool = False,
+        graph_dim: int = 128,
     ):
         super().__init__()
         icl_dim = embed_dim * row_num_cls  # CLS tokens are concatenated for ICL
@@ -290,6 +304,24 @@ class TabICL(nn.Module):
             recompute=recompute,
         )
 
+        self.graph_inject_col = graph_inject_col
+        self.graph_inject_rel = graph_inject_rel
+        self.graph_dim = graph_dim
+        if graph_inject_col or graph_inject_rel:
+            self.graph_injector = GraphInjector(
+                embed_dim=embed_dim,
+                col_num_blocks=col_num_blocks,
+                row_nhead=row_nhead,
+                feature_group=col_feature_group,
+                feature_group_size=col_feature_group_size,
+                num_cls=row_num_cls,
+                inject_col=graph_inject_col,
+                inject_rel=graph_inject_rel,
+                graph_dim=graph_dim,
+            )
+        else:
+            self.graph_injector = None
+
         # KV cache for efficient inference
         self._cache: Optional[TabICLCache] = None
 
@@ -303,7 +335,12 @@ class TabICL(nn.Module):
         self._cache = None
 
     def _train_forward(
-        self, X: Tensor, y_train: Tensor, d: Optional[Tensor] = None, embed_with_test: bool = False
+        self,
+        X: Tensor,
+        y_train: Tensor,
+        d: Optional[Tensor] = None,
+        embed_with_test: bool = False,
+        graph: Optional[Dict[str, Tensor]] = None,
     ) -> Tensor:
         """Column-wise embedding -> row-wise interaction -> dataset-wise in-context learning for training.
 
@@ -327,6 +364,10 @@ class TabICL(nn.Module):
         embed_with_test : bool, default=False
             If True, allow training samples to attend to test samples during embedding.
 
+        graph : Optional[Dict[str, Tensor]], default=None
+            Per-column SCM graph information padded to H columns (see ``GraphInjector.forward``). Required if and
+            only if the model was built with graph injection.
+
         Returns
         -------
         Tensor
@@ -344,6 +385,12 @@ class TabICL(nn.Module):
         if d is not None and len(d.unique()) == 1 and d[0] == H:
             d = None
 
+        summaries, attn_bias = None, None
+        if (graph is None) != (self.graph_injector is None):
+            raise ValueError("graph must be given if and only if the model was built with graph injection")
+        if graph is not None:
+            summaries, attn_bias = self.graph_injector(graph, H)
+
         # Column-wise embedding -> Row-wise interaction
         representations = self.row_interactor(
             self.col_embedder(
@@ -351,8 +398,10 @@ class TabICL(nn.Module):
                 y_train=y_train,
                 d=d,
                 embed_with_test=embed_with_test,
+                summaries=summaries,
             ),
             d=d,
+            attn_bias=attn_bias,
         )
 
         # Dataset-wise in-context learning
@@ -451,6 +500,7 @@ class TabICL(nn.Module):
         return_logits: bool = True,
         softmax_temperature: float = 0.9,
         inference_config: Optional[InferenceConfig] = None,
+        graph: Optional[Dict[str, Tensor]] = None,
     ) -> Tensor:
         """Column-wise embedding -> row-wise interaction -> dataset-wise in-context learning.
 
@@ -488,6 +538,10 @@ class TabICL(nn.Module):
         inference_config : Optional[InferenceConfig], default=None
             Inference configuration. Used only in inference mode.
 
+        graph : Optional[Dict[str, Tensor]], default=None
+            Per-column SCM graph information for graph injection (research option). Supported only in training
+            mode; evaluate such a model with the training forward under ``torch.no_grad()``.
+
         Returns
         -------
         Tensor
@@ -507,8 +561,10 @@ class TabICL(nn.Module):
         """
 
         if self.training:
-            out = self._train_forward(X, y_train, d=d, embed_with_test=embed_with_test)
+            out = self._train_forward(X, y_train, d=d, embed_with_test=embed_with_test, graph=graph)
         else:
+            if graph is not None or self.graph_injector is not None:
+                raise NotImplementedError("Graph injection is only supported in the training forward.")
             out = self._inference_forward(
                 X,
                 y_train,

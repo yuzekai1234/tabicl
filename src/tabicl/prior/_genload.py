@@ -234,6 +234,11 @@ class LoadPriorDataset(IterableDataset):
 
     device : str, default='cpu'
         Device to load tensors to
+
+    graph_dir : str or Path, optional
+        Directory of per-batch graph information exported by ``scripts/train_gnn.py export`` (files named like the
+        prior batches, one dict per dataset). If given, every item gains a sixth element: the list of these dicts for
+        the returned datasets, in the same order.
     """
 
     def __init__(
@@ -247,6 +252,7 @@ class LoadPriorDataset(IterableDataset):
         timeout=600,
         delete_after_load=False,
         device="cpu",
+        graph_dir=None,
     ):
         super().__init__()
         self.data_dir = Path(data_dir)
@@ -258,6 +264,7 @@ class LoadPriorDataset(IterableDataset):
         self.timeout = timeout
         self.delete_after_load = delete_after_load
         self.device = device
+        self.graph_dir = None if graph_dir is None else Path(graph_dir)
 
         # Load metadata if available
         self.metadata = None
@@ -275,6 +282,7 @@ class LoadPriorDataset(IterableDataset):
         self.buffer_d = None
         self.buffer_seq_lens = None
         self.buffer_train_sizes = None
+        self.buffer_graphs = None
         self.buffer_size = 0
 
     def __iter__(self):
@@ -286,7 +294,8 @@ class LoadPriorDataset(IterableDataset):
         Returns
         -------
         tuple
-            A tuple containing X, y, d, seq_lens, train_sizes and the size of the batch
+            A tuple containing X, y, d, seq_lens, train_sizes, the size of the batch and the graph information
+            (list of per-dataset dicts, or None without ``graph_dir``)
         """
         batch_file = self.data_dir / f"batch_{self.current_idx:06d}.pt"
 
@@ -314,6 +323,13 @@ class LoadPriorDataset(IterableDataset):
             # Convert sparse tensor to dense
             X = sparse2dense(X, d.repeat_interleave(seq_lens[0]), dtype=torch.float32).view(batch_size, seq_lens[0], -1)
 
+        graphs = None
+        if self.graph_dir is not None:
+            graph_file = self.graph_dir / batch_file.name
+            graphs = torch.load(graph_file, map_location=self.device, weights_only=True)
+            if len(graphs) != batch_size:
+                raise ValueError(f"{graph_file} has {len(graphs)} datasets, {batch_file} has {batch_size}")
+
         # Delete file if requested
         if self.delete_after_load and batch_file.exists():
             batch_file.unlink()
@@ -321,7 +337,7 @@ class LoadPriorDataset(IterableDataset):
         # Prepare next index for this process
         self.current_idx += self.ddp_world_size
 
-        return X, y, d, seq_lens, train_sizes, batch_size
+        return X, y, d, seq_lens, train_sizes, batch_size, graphs
 
     def __next__(self):
         """Load datasets until we have at least batch_size, then return exactly batch_size.
@@ -347,12 +363,13 @@ class LoadPriorDataset(IterableDataset):
         # Initialize or use existing buffer
         if self.buffer_size == 0:
             # Load the first batch
-            X, y, d, seq_lens, train_sizes, file_batch_size = self._load_batch_file()
+            X, y, d, seq_lens, train_sizes, file_batch_size, graphs = self._load_batch_file()
             self.buffer_X = X
             self.buffer_y = y
             self.buffer_d = d
             self.buffer_seq_lens = seq_lens
             self.buffer_train_sizes = train_sizes
+            self.buffer_graphs = graphs
             self.buffer_size = file_batch_size
 
         # Keep loading files until we have enough data or no more files
@@ -364,7 +381,7 @@ class LoadPriorDataset(IterableDataset):
 
             try:
                 # Load another batch and append to buffer
-                X, y, d, seq_lens, train_sizes, file_batch_size = self._load_batch_file()
+                X, y, d, seq_lens, train_sizes, file_batch_size, graphs = self._load_batch_file()
 
                 # Concatenate with existing buffer
                 if self.buffer_X is None:
@@ -374,6 +391,7 @@ class LoadPriorDataset(IterableDataset):
                     self.buffer_d = d
                     self.buffer_seq_lens = seq_lens
                     self.buffer_train_sizes = train_sizes
+                    self.buffer_graphs = graphs
                     self.buffer_size = file_batch_size
                 else:
                     # Otherwise concatenate, handling SliceNestedTensor if needed
@@ -387,6 +405,8 @@ class LoadPriorDataset(IterableDataset):
                     self.buffer_d = torch.cat([self.buffer_d, d], dim=0)
                     self.buffer_seq_lens = torch.cat([self.buffer_seq_lens, seq_lens], dim=0)
                     self.buffer_train_sizes = torch.cat([self.buffer_train_sizes, train_sizes], dim=0)
+                    if graphs is not None:
+                        self.buffer_graphs = self.buffer_graphs + graphs
                     self.buffer_size += file_batch_size
             except Exception as e:
                 # If we can't load more files, use what we have
@@ -402,6 +422,7 @@ class LoadPriorDataset(IterableDataset):
         d_out = self.buffer_d[:output_size]
         seq_lens_out = self.buffer_seq_lens[:output_size]
         train_sizes_out = self.buffer_train_sizes[:output_size]
+        graphs_out = None if self.buffer_graphs is None else self.buffer_graphs[:output_size]
 
         # Update buffer with remaining data
         if output_size < self.buffer_size:
@@ -410,6 +431,8 @@ class LoadPriorDataset(IterableDataset):
             self.buffer_d = self.buffer_d[output_size:]
             self.buffer_seq_lens = self.buffer_seq_lens[output_size:]
             self.buffer_train_sizes = self.buffer_train_sizes[output_size:]
+            if self.buffer_graphs is not None:
+                self.buffer_graphs = self.buffer_graphs[output_size:]
             self.buffer_size -= output_size
         else:
             # Buffer is now empty
@@ -418,12 +441,15 @@ class LoadPriorDataset(IterableDataset):
             self.buffer_d = None
             self.buffer_seq_lens = None
             self.buffer_train_sizes = None
+            self.buffer_graphs = None
             self.buffer_size = 0
 
         if isinstance(X_out, SliceNestedTensor):
             X_out = X_out.nested_tensor
             y_out = y_out.nested_tensor
 
+        if graphs_out is not None:
+            return X_out, y_out, d_out, seq_lens_out, train_sizes_out, graphs_out
         return X_out, y_out, d_out, seq_lens_out, train_sizes_out
 
     def __repr__(self) -> str:
@@ -446,6 +472,7 @@ class LoadPriorDataset(IterableDataset):
             f"  timeout: {self.timeout}\n"
             f"  delete_after_load: {self.delete_after_load}\n"
             f"  device: {self.device}\n"
+            f"  graph_dir: {self.graph_dir}\n"
         )
         if self.metadata:
             repr_str += "  Loaded Metadata:\n"

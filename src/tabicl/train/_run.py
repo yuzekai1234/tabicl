@@ -27,6 +27,7 @@ from tabicl._model.attention import HAS_FLASH_ATTN3, set_flash_attn3_enabled
 from tabicl.prior._dataset import PriorDataset
 from tabicl.prior._genload import LoadPriorDataset, seed_worker
 from tabicl.prior.graph_lib._config import PriorConfig
+from tabicl.train._graph_batch import build_graph_batch
 from tabicl.train._optim import get_scheduler
 from tabicl.train._muon import Muon
 from tabicl.train._train_config import build_parser
@@ -246,6 +247,19 @@ class Trainer:
             "zero_init": self.config.zero_init,
             "recompute": self.config.recompute,
         }
+        # graph injection (research option); the keys are only added when it is on, so checkpoints of plain runs
+        # keep the upstream config
+        self.use_graph = self.config.graph_inject_col or self.config.graph_inject_rel
+        if self.use_graph:
+            if self.config.graph_dir is None or self.config.prior_dir is None:
+                raise ValueError("Graph injection needs --prior_dir and the matching --graph_dir.")
+            if self.config.ignore_d is False:
+                raise ValueError("Graph injection does not support --ignore_d False.")
+            self.model_config.update(
+                graph_inject_col=self.config.graph_inject_col,
+                graph_inject_rel=self.config.graph_inject_rel,
+                graph_dim=self.config.graph_dim,
+            )
 
         model = TabICL(**self.model_config)
         model.to(device=self.config.device)
@@ -319,6 +333,7 @@ class Trainer:
                 start_from=self.config.load_prior_start,
                 delete_after_load=self.config.delete_after_load,
                 device=self.config.prior_device,
+                graph_dir=self.config.graph_dir if self.use_graph else None,
             )
 
         if self.master_process:
@@ -473,7 +488,16 @@ class Trainer:
         if "state_dict" not in checkpoint:
             raise ValueError("Checkpoint does not contain model state")
 
-        self.raw_model.load_state_dict(checkpoint["state_dict"])
+        if self.use_graph and self.config.only_load_model:
+            # continuing a baseline without graph injection: only the (zero-initialized) injector may be missing
+            missing, unexpected = self.raw_model.load_state_dict(checkpoint["state_dict"], strict=False)
+            bad = [k for k in missing if not k.startswith("graph_injector.")] + list(unexpected)
+            if bad:
+                raise RuntimeError(f"Checkpoint does not match the model: {bad[:10]}")
+            if missing and self.master_process:
+                print(f"Graph injector not in checkpoint, keeping its initialization ({len(missing)} tensors)")
+        else:
+            self.raw_model.load_state_dict(checkpoint["state_dict"])
 
         # Optionally load optimizer and scheduler state
         if self.config.only_load_model:
@@ -706,9 +730,20 @@ class Trainer:
         dict
             Result dictionary with 'ce' and 'accuracy' keys.
         """
-        micro_X, micro_y, micro_d, micro_seq_len, micro_train_size = micro_batch
+        micro_X, micro_y, micro_d, micro_seq_len, micro_train_size = micro_batch[:5]
         seq_len, train_size = self.validate_micro_batch(micro_seq_len, micro_train_size)
         micro_X, micro_y = self.align_micro_batch(micro_X, micro_y, micro_d, seq_len)
+
+        model_kwargs = {}
+        if self.use_graph:
+            model_kwargs["graph"] = build_graph_batch(
+                micro_batch[5],
+                micro_d,
+                n_cols=micro_X.shape[-1],
+                with_pairs=self.config.graph_inject_rel,
+                shuffle=self.config.graph_shuffle,
+                device=self.config.device,
+            )
 
         # Move to device
         micro_X = micro_X.to(self.config.device)
@@ -731,14 +766,14 @@ class Trainer:
             if self.regression:
                 # (B, test_size, num_quantiles) predicted quantiles at levels
                 # linspace(0, 1, num_quantiles + 2)[1:-1] (matches inference / QuantileDistribution)
-                pred = self.model(micro_X, y_train, model_d)
+                pred = self.model(micro_X, y_train, model_d, **model_kwargs)
                 alphas = torch.linspace(
                     0.0, 1.0, self.config.num_quantiles + 2, device=pred.device, dtype=pred.dtype
                 )[1:-1].view(1, 1, -1)
                 errors = y_test.unsqueeze(-1) - pred
                 loss = torch.maximum(alphas * errors, (alphas - 1) * errors).mean()
             else:
-                pred = self.model(micro_X, y_train, model_d)  # (B, test_size, max_classes)
+                pred = self.model(micro_X, y_train, model_d, **model_kwargs)  # (B, test_size, max_classes)
                 pred = pred.flatten(end_dim=-2)
                 true = y_test.long().flatten()
                 loss = F.cross_entropy(pred, true)
@@ -785,12 +820,19 @@ class Trainer:
         self.model.train()
         self.optimizer.zero_grad(set_to_none=True)
 
+        # Graph information (graph injection) is a list of per-dataset dicts after the five tensors
+        graphs = batch[5] if len(batch) > 5 else None
+        batch = batch[:5]
+
         # Pad nested tensors to the same size
         batch = [t.to_padded_tensor(padding=0.0) if t.is_nested else t for t in batch]
 
         # Split the batch into micro-batches along the first dimension
         num_micro_batches = math.ceil(self.config.batch_size / self.config.micro_batch_size)
         micro_batches = [torch.split(t, self.config.micro_batch_size, dim=0) for t in batch]
+        if graphs is not None:
+            m = self.config.micro_batch_size
+            micro_batches.append([graphs[i : i + m] for i in range(0, len(graphs), m)])
         micro_batches = list(zip(*micro_batches))
 
         results = {"pinball": 0.0} if self.regression else {"ce": 0.0, "accuracy": 0.0}

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional, Union
+from typing import List, Optional, Union
 from functools import partial
 
 from torch import nn, Tensor
@@ -309,7 +309,9 @@ class SetTransformer(nn.Module):
         )
         self.recompute = recompute
 
-    def forward(self, src: Tensor, train_size: Optional[int] = None) -> Tensor:
+    def forward(
+        self, src: Tensor, train_size: Optional[int] = None, summaries: Optional[List[Tensor]] = None
+    ) -> Tensor:
         """Process input through the stacked blocks.
 
         Parameters
@@ -322,17 +324,24 @@ class SetTransformer(nn.Module):
             inducing points will only attend to training data in the first attention
             stage of induced self-attention blocks to prevent information leakage.
 
+        summaries : Optional[List[Tensor]], default=None
+            One offset of shape (..., d_model) per block, added to the summary of every set
+            (see ``InducedSelfAttentionBlock.induced_attention``).
+
         Returns
         -------
         Tensor
             Output tensor with same shape as ``src``.
         """
+        if summaries is not None and len(summaries) != len(self.blocks):
+            raise ValueError(f"Expected {len(self.blocks)} summary offsets, got {len(summaries)}")
         out = src
-        for block in self.blocks:
+        for k, block in enumerate(self.blocks):
+            summary = None if summaries is None else summaries[k]
             if self.recompute:
-                out = checkpoint(partial(block, train_size=train_size), out, use_reentrant=False)
+                out = checkpoint(partial(block, train_size=train_size, summary=summary), out, use_reentrant=False)
             else:
-                out = block(out, train_size)
+                out = block(out, train_size, summary)
 
         return out
 

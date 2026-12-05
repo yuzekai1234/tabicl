@@ -369,6 +369,38 @@ def build_parser():
     parser.add_argument("--only_load_model", default=False, type=str2bool, help="Whether to only load model weights")
 
     ###########################################################################
+    ###### Graph injection (research, docs/delevopment/Inject.md) ############
+    ###########################################################################
+    parser.add_argument(
+        "--graph_dir",
+        default=None,
+        type=str,
+        help="Directory of GNN representations exported by `scripts/train_gnn.py export --pair_repr` for the "
+        "batches of --prior_dir (same file names). Required by --graph_inject_col / --graph_inject_rel.",
+    )
+    parser.add_argument(
+        "--graph_inject_col",
+        default=False,
+        type=str2bool,
+        help="Add per-column graph information (GNN node representation, column vector, relation to Y) to the "
+        "column summaries of TF_col.",
+    )
+    parser.add_argument(
+        "--graph_inject_rel",
+        default=False,
+        type=str2bool,
+        help="Add a per-head bias derived from the GNN pair representations of the columns to the TF_row attention.",
+    )
+    parser.add_argument(
+        "--graph_shuffle",
+        default=False,
+        type=str2bool,
+        help="Control run: permute which column gets which graph information within every table, so the injected "
+        "information no longer matches the data.",
+    )
+    parser.add_argument("--graph_dim", default=128, type=int, help="Size of the exported GNN representations")
+
+    ###########################################################################
     ###### Graph prior (graph_scm) config #####################################
     ###########################################################################
     # Adds the graph_scm PriorConfig options (e.g. --graph_noise, --filter_unpredictable_graphs,

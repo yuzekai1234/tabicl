@@ -108,7 +108,9 @@ class RowInteraction(nn.Module):
         self.out_ln = nn.LayerNorm(embed_dim, bias=not bias_free_ln) if norm_first else nn.Identity()
         self.inference_mgr = InferenceManager(enc_name="tf_row", out_dim=embed_dim * self.num_cls, out_no_seq=True)
 
-    def _aggregate_embeddings(self, embeddings: Tensor, key_mask: Optional[Tensor] = None) -> Tensor:
+    def _aggregate_embeddings(
+        self, embeddings: Tensor, key_mask: Optional[Tensor] = None, attn_bias: Optional[Tensor] = None
+    ) -> Tensor:
         """Process a batch of rows through a transformer encoder.
 
         This method:
@@ -131,6 +133,11 @@ class RowInteraction(nn.Module):
             Boolean mask of shape (B, T, H+C) where True indicates positions
             to ignore during attention (empty feature slots).
 
+        attn_bias : Optional[Tensor], default=None
+            Per-head bias of the attention scores of shape (B, nhead, H+C, H+C), shared by all rows of a table
+            (graph information, see ``graph_inject.py``). Only the blocks before the last use it: the last block
+            queries only the CLS tokens, whose bias is zero.
+
         Returns
         -------
         Tensor
@@ -138,15 +145,22 @@ class RowInteraction(nn.Module):
         """
         rope = self.tf_row.rope
 
+        attn_mask = None
+        if attn_bias is not None:
+            B, T = embeddings.shape[:2]
+            attn_mask = attn_bias.unsqueeze(1).expand(B, T, *attn_bias.shape[1:])  # (B, T, nhead, H+C, H+C)
+
         # Process all blocks except the last
         if self.recompute:
             for block in self.tf_row.blocks[:-1]:
                 embeddings = checkpoint(
-                    partial(block, key_padding_mask=key_mask, rope=rope), embeddings, use_reentrant=False
+                    partial(block, key_padding_mask=key_mask, attn_mask=attn_mask, rope=rope),
+                    embeddings,
+                    use_reentrant=False,
                 )
         else:
             for block in self.tf_row.blocks[:-1]:
-                embeddings = block(embeddings, key_padding_mask=key_mask, rope=rope)
+                embeddings = block(embeddings, key_padding_mask=key_mask, attn_mask=attn_mask, rope=rope)
 
         # Last block: q = CLS tokens, k/v = full sequence
         last_block = self.tf_row.blocks[-1]
@@ -167,7 +181,9 @@ class RowInteraction(nn.Module):
 
         return cls_outputs.flatten(-2)  # (B, T, C*E)
 
-    def _train_forward(self, embeddings: Tensor, d: Optional[Tensor] = None) -> Tensor:
+    def _train_forward(
+        self, embeddings: Tensor, d: Optional[Tensor] = None, attn_bias: Optional[Tensor] = None
+    ) -> Tensor:
         """Transform feature embeddings into row representations for training.
 
         Parameters
@@ -208,7 +224,7 @@ class RowInteraction(nn.Module):
             indices = torch.arange(HC, device=device).view(1, 1, HC).expand(B, T, HC)
             key_mask = indices >= d.view(B, 1, 1)  # (B, T, HC)
 
-        representations = self._aggregate_embeddings(embeddings, key_mask)  # (B, T, C*E)
+        representations = self._aggregate_embeddings(embeddings, key_mask, attn_bias)  # (B, T, C*E)
 
         return representations  # (B, T, C*E)
 
@@ -252,7 +268,13 @@ class RowInteraction(nn.Module):
 
         return representations  # (B, T, C*E)
 
-    def forward(self, embeddings: Tensor, d: Optional[Tensor] = None, mgr_config: MgrConfig = None) -> Tensor:
+    def forward(
+        self,
+        embeddings: Tensor,
+        d: Optional[Tensor] = None,
+        mgr_config: MgrConfig = None,
+        attn_bias: Optional[Tensor] = None,
+    ) -> Tensor:
         """Transform feature embeddings into row representations.
 
         Parameters
@@ -271,6 +293,10 @@ class RowInteraction(nn.Module):
         mgr_config : MgrConfig, default=None
             Configuration for InferenceManager. Used only in inference mode.
 
+        attn_bias : Optional[Tensor], default=None
+            Per-head attention bias of shape (B, nhead, H+C, H+C) from graph information. Used only in training
+            mode.
+
         Returns
         -------
         Tensor
@@ -278,8 +304,10 @@ class RowInteraction(nn.Module):
         """
 
         if self.training:
-            representations = self._train_forward(embeddings, d)
+            representations = self._train_forward(embeddings, d, attn_bias)
         else:
+            if attn_bias is not None:
+                raise NotImplementedError("Graph injection is only supported in the training forward.")
             representations = self._inference_forward(embeddings, mgr_config)
 
         return representations  # (B, T, C*E)
