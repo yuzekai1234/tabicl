@@ -43,7 +43,10 @@ import numpy as np
 # v5: also how many of those parents / children are observed nodes. On the full graph these equal the number of
 #     direct (1-hop) projected edges, so they add no information there; they let the dropped-edge task tell a missing
 #     direct edge from a latent parent that expands into several projected edges.
-ENCODING_VERSION = 5
+# v6: node width (dimension of the node's matrix in the SCM) and the widths of its observed parents / children as
+#     power sums (sum of w, w^2, w^3). A child's input slices fix its parents' widths, so these are node attributes
+#     too; subtracting the visible neighbours' widths tells which width a missing neighbour has.
+ENCODING_VERSION = 6
 
 NUM_CONV_MODES = ["id", "kumar", "act"]
 CAT_CONV_MODES = [
@@ -62,7 +65,8 @@ N_MERGE, N_FUNC = len(MERGE_TYPES), len(FUNCTION_TYPES)
 N_MECH = N_MERGE + N_FUNC  # 13 merge + function dims
 STEP_DIM = N_MECH + 1  # 14
 EDGE_DIM = N_MECH + 3  # 16
-NODE_DIM = 4 + N_MECH + 4  # 21
+N_WIDTH_POWERS = 3
+NODE_DIM = 4 + N_MECH + 5 + 2 * N_WIDTH_POWERS  # 28
 COL_DIM = 2 + len(NUM_CONV_MODES) + len(CAT_CONV_MODES)  # 12
 
 # slices of the SCM node vector, also used as reconstruction targets
@@ -71,6 +75,9 @@ NODE_MERGE = slice(4, 4 + N_MERGE)
 NODE_FUNC = slice(4 + N_MERGE, 4 + N_MECH)
 NODE_N_PARENTS, NODE_N_CHILDREN = 4 + N_MECH, 5 + N_MECH
 NODE_N_OBS_PARENTS, NODE_N_OBS_CHILDREN = 6 + N_MECH, 7 + N_MECH
+NODE_WIDTH = 8 + N_MECH
+NODE_OBS_PARENT_WIDTHS = slice(9 + N_MECH, 9 + N_MECH + N_WIDTH_POWERS)
+NODE_OBS_CHILD_WIDTHS = slice(9 + N_MECH + N_WIDTH_POWERS, 9 + N_MECH + 2 * N_WIDTH_POWERS)
 
 EDGE_TYPES = ["->", "<-", "<->"]
 ET_PARENT, ET_CHILD, ET_CONF = range(3)
@@ -83,6 +90,7 @@ REL_A_ANC, REL_B_ANC, REL_CONF, REL_INDEP = range(4)
 _LOG_MAX_CAT = np.log(200.0)
 _LOG_MAX_COLS = np.log(101.0)
 _LOG_MAX_NODES = np.log(32.0)  # a graph has at most 32 nodes
+_WIDTH_SCALE = 32.0
 
 
 # ---- column vectors
@@ -375,6 +383,16 @@ def encode_graph_record(record: Dict[str, Any], confounder_agg: str = "max") -> 
     node_s[:, NODE_N_CHILDREN] = [np.log1p(len(children_arr[a])) / _LOG_MAX_NODES for a in host_node]
     node_s[:, NODE_N_OBS_PARENTS] = [np.log1p(observed[nodes[a]["parents"]].sum()) / _LOG_MAX_NODES for a in host_node]
     node_s[:, NODE_N_OBS_CHILDREN] = [np.log1p(observed[children_arr[a]].sum()) / _LOG_MAX_NODES for a in host_node]
+    width = np.array([node.get("width", 0) for node in nodes], dtype=np.float64) / _WIDTH_SCALE
+    powers = np.arange(1, N_WIDTH_POWERS + 1)
+
+    def _width_sums(idx: np.ndarray) -> np.ndarray:
+        w = width[idx[observed[idx]]]
+        return (w[:, None] ** powers).sum(axis=0)
+
+    node_s[:, NODE_WIDTH] = width[host_node]
+    node_s[:, NODE_OBS_PARENT_WIDTHS] = [_width_sums(np.array(nodes[a]["parents"], dtype=np.int64)) for a in host_node]
+    node_s[:, NODE_OBS_CHILD_WIDTHS] = [_width_sums(children_arr[a]) for a in host_node]
 
     edges, types, attrs = _projected_edges(children_arr, step, observed, fitted, host_of_node, confounder_agg)
 

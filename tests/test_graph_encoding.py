@@ -28,6 +28,9 @@ from tabicl.prior.graph_lib._encoding import (
     NODE_N_OBS_CHILDREN,
     NODE_N_OBS_PARENTS,
     NODE_N_PARENTS,
+    NODE_OBS_CHILD_WIDTHS,
+    NODE_OBS_PARENT_WIDTHS,
+    NODE_WIDTH,
     REL_A_ANC,
     REL_B_ANC,
     REL_CONF,
@@ -55,24 +58,24 @@ def _concat(parent_slices, fn):
 
 def _record():
     nodes = [
-        {"parents": [], "fitted": True, "converters": [], "merge": None},
-        {"parents": [0], "fitted": True, "converters": [_conv("x_a", "num", "id")], "merge": _concat([[0, 2]], _fn("lin", 2))},
+        {"parents": [], "fitted": True, "width": 2, "converters": [], "merge": None},
+        {"parents": [0], "fitted": True, "width": 2, "converters": [_conv("x_a", "num", "id")], "merge": _concat([[0, 2]], _fn("lin", 2))},
         {
             "parents": [0],
-            "fitted": True,
+            "fitted": True, "width": 2,
             "converters": [_conv("x_d", "num", "id")],
             "merge": {"type": "agg", "op": "sum", "parent_slices": [[0, 2]], "functions": [_fn("tree", 2, [1, 1])]},
         },
         {
             "parents": [1, 2],
-            "fitted": True,
+            "fitted": True, "width": 3,
             "converters": [_conv("x_b", "cat", "neighbor_id"), _conv("x_c", "num", "kumar")],
             # 4 of the 8 splits are made on parent 1's dims -> usage 0.5 for both incoming edges
             "merge": _concat([[0, 2], [2, 4]], _fn("tree", 4, [3, 1, 0, 4])),
         },
         {
             "parents": [2, 3],
-            "fitted": True,
+            "fitted": True, "width": 2,
             "converters": [_conv("y_0", "cat", "softmax_disc")],
             "merge": {
                 "type": "agg",
@@ -81,8 +84,8 @@ def _record():
                 "functions": [_fn("lin", 2), _fn("prod", 3, children=[_fn("mlp", 3), _fn("quad", 3, [1, 0, 0])])],
             },
         },
-        {"parents": [2], "fitted": True, "converters": [_conv("x_e", "num", "id")], "merge": _concat([[0, 2]], _fn("lin", 2))},
-        {"parents": [], "fitted": True, "converters": [_conv("x_f", "num", "id")], "merge": None},
+        {"parents": [2], "fitted": True, "width": 1, "converters": [_conv("x_e", "num", "id")], "merge": _concat([[0, 2]], _fn("lin", 2))},
+        {"parents": [], "fitted": True, "width": 1, "converters": [_conv("x_f", "num", "id")], "merge": None},
     ]
     features = {
         "x_a": {"group": "x", "cat_size": 0, "node": 1, "kept": True, "final_idx": 1},
@@ -115,7 +118,7 @@ def test_columns_and_nodes():
     assert np.argmax(x[2, 2:]) == 1  # x_c: kumar
 
     s = enc["node_s"]
-    assert s.shape == (5, 21)
+    assert s.shape == (5, 28)
     assert s[:, NODE_IS_Y].tolist() == [0, 0, 1, 0, 0]
     assert s[:, NODE_IS_ROOT].tolist() == [0, 0, 0, 0, 1]
     np.testing.assert_allclose(s[:, NODE_CAT_SHARE], [0, 0.5, 1, 0, 0])
@@ -124,13 +127,19 @@ def test_columns_and_nodes():
     assert s[2, NODE_MERGE].tolist() == [0, 0, 0, 1, 0]
     func = dict(zip(FUNCTION_TYPES, s[2, NODE_FUNC]))
     assert func["lin"] == func["prod"] == func["mlp"] == func["quad"] == 0.5 and func["tree"] == 0
-    assert not s[4, 4:].any()  # root: no incoming edges
+    assert not s[4, 4:NODE_WIDTH].any() and s[4, NODE_WIDTH] == 1 / 32  # root: no incoming edges, width 1
     # DAG degrees: node 3 has parents 1 and 2 and child 4; the isolated root 6 has none
     np.testing.assert_allclose(s[1, NODE_N_PARENTS], np.log(3) / np.log(32), rtol=1e-6)
     np.testing.assert_allclose(s[1, NODE_N_CHILDREN], np.log(2) / np.log(32), rtol=1e-6)
     # of those, parent 1 and child 4 are observed (parent 2 is latent); node 1 has only the latent parent 0
     np.testing.assert_allclose(s[1, [NODE_N_OBS_PARENTS, NODE_N_OBS_CHILDREN]], np.log(2) / np.log(32), rtol=1e-6)
     assert s[0, NODE_N_OBS_PARENTS] == 0 and s[0, NODE_N_OBS_CHILDREN] > 0
+    # widths: node 3 has the observed parent 1 (width 2) and child 4 (width 2); node 4 the observed parent 3 (width 3)
+    w2, w3 = 2 / 32, 3 / 32
+    np.testing.assert_allclose(s[1, NODE_OBS_PARENT_WIDTHS], [w2, w2**2, w2**3], rtol=1e-6)
+    np.testing.assert_allclose(s[1, NODE_OBS_CHILD_WIDTHS], [w2, w2**2, w2**3], rtol=1e-6)
+    np.testing.assert_allclose(s[2, NODE_OBS_PARENT_WIDTHS], [w3, w3**2, w3**3], rtol=1e-6)
+    assert s[1, NODE_WIDTH] == np.float32(w3)
 
 
 def test_projected_edges():
