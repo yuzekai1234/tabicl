@@ -95,6 +95,7 @@ def train(args: argparse.Namespace) -> None:
         link_mlp=args.link_mlp,
         p_edge_jitter=args.p_edge_jitter,
         link_refine=args.link_refine,
+        link_residual=args.link_residual,
         transe_layers=args.transe_layers,
     ).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
@@ -156,6 +157,7 @@ def export(args: argparse.Namespace) -> None:
         nbf_layers=targs.get("nbf_layers", 0),
         link_mlp=targs.get("link_mlp", False),
         link_refine=targs.get("link_refine", 0),
+        link_residual=targs.get("link_residual", False),
         transe_layers=targs.get("transe_layers", 0),
     ).to(device)
     model.load_state_dict(ckpt["model"])
@@ -223,7 +225,9 @@ if __name__ == "__main__":
                    help="rounds of dropped-edge refinement from the edge mass the two ends get elsewhere")
     p.add_argument("--transe_layers", type=int, default=0,
                    help="separate TransE-style edge module with its own encoder of this many layers (0: off)")
-    p.add_argument("--amp", action="store_true", help="bf16 autocast (the NBF decoder holds one graph copy per source)")
+    p.add_argument("--link_residual", action="store_true",
+                   help="feed the dropped-edge head the direct parents / children (count, widths) each node misses")
+    p.add_argument("--amp",action="store_true", help="bf16 autocast (the NBF decoder holds one graph copy per source)")
     p = sub.add_parser("export")
     p.add_argument("--ckpt", type=Path, required=True)
     p.add_argument("--src", type=Path, required=True, help="encoded dir (graph_enc/v2/<prior dir>)")

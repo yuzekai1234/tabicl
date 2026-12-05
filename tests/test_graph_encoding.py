@@ -281,3 +281,23 @@ def test_transe_module():
     assert torch.isfinite(loss) and "link/dropped_acc" in metrics
     loss.backward()
     assert model.transe_rel.grad is not None and model.transe_rel.grad.abs().sum() > 0
+
+
+def test_residual_pair_features():
+    from tabicl._gnn._ssl import residual_pair_features
+    from tabicl.prior.graph_lib._encoding import ET_PARENT, N_MECH
+
+    batch = collate_graphs([[encode_graph_record(_record())]])
+    adj = batch["adj"]
+    # nothing dropped: no node misses anything, so no pair is a candidate
+    assert residual_pair_features(batch, adj)[..., 0].sum() == 0
+    # everything dropped: every direct edge is a candidate (orientation-free, so both [a, b] and [b, a])
+    direct = adj[:, ET_PARENT] & (batch["edge_attr"][:, ET_PARENT, ..., N_MECH + 1] < 1.5)
+    f = residual_pair_features(batch, torch.zeros_like(adj))
+    assert direct.any() and (f[..., 0][direct | direct.transpose(1, 2)] == 1).all()
+    assert torch.equal(f, f.transpose(1, 2))
+    model = GraphSSL(d=16, n_layers=2, nbf_layers=2, clean_view=True, link_residual=True)
+    model.p_edge = 0.5
+    loss, _ = model(collate_graphs([[encode_graph_record(_record())] * 2]))
+    loss.backward()
+    assert model.link_residual[0].weight.grad is not None

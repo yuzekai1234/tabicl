@@ -29,12 +29,20 @@ from tabicl.prior.graph_lib._encoding import (
     ET_PARENT,
     N_MECH,
     N_MERGE,
+    N_WIDTH_POWERS,
     NODE_CAT_SHARE,
     NODE_FUNC,
     NODE_IS_ROOT,
     NODE_MERGE,
     NODE_N_COLS,
+    NODE_N_OBS_CHILDREN,
+    NODE_N_OBS_PARENTS,
+    NODE_OBS_CHILD_WIDTHS,
+    NODE_OBS_PARENT_WIDTHS,
+    NODE_WIDTH,
     REL_B_ANC,
+    _LOG_MAX_NODES,
+    _WIDTH_SCALE,
 )
 
 from ._model import DirGINE, NBFLayer, _mlp
@@ -52,6 +60,85 @@ _HEAD_COLS = slice(1, 3)
 _HEAD_MERGE = slice(3, 3 + N_MERGE)
 _HEAD_FUNC = slice(3 + N_MERGE, 3 + N_MECH)
 _NODE_HEAD_DIM = 3 + N_MECH
+
+
+_N_RESIDUAL = 10  # residual features per orientation of a pair, see ``residual_pair_features``
+
+
+def _missing_width_match(m: torch.Tensor, p: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
+    """Whether a partner's width is among the widths a node misses, shape (B, H, H) ``[b, node, partner]``.
+
+    ``m`` (B, H) is how many neighbors the node misses and ``p`` (B, H, 3) the power sums 1..3 of their widths. For
+    ``m <= 3`` these fix the multiset of missing widths: by Newton's identities they give the elementary symmetric
+    polynomials, and ``w`` is one of the missing widths iff it is a root of ``prod_i (x - w_i)``. With ``m > 3`` nothing
+    is ruled out; with ``m <= 0`` nothing fits.
+    """
+    e1 = p[..., 0]
+    e2 = (p[..., 0] ** 2 - p[..., 1]) / 2
+    e3 = (p[..., 0] ** 3 - 3 * p[..., 0] * p[..., 1] + 2 * p[..., 2]) / 6
+    e1, e2, e3, m = (t[:, :, None] for t in (e1, e2, e3, m))
+    x = w[:, None, :]
+    poly = torch.where(m == 1, x - e1, torch.where(m == 2, x**2 - e1 * x + e2, x**3 - e1 * x**2 + e2 * x - e3))
+    return (m > 3) | ((m >= 1) & (poly.abs() < 0.5))
+
+
+@torch.no_grad()
+def residual_pair_features(batch: Dict[str, torch.Tensor], adj_in: torch.Tensor) -> torch.Tensor:
+    """Which node pairs could be a missing direct edge, from counting alone, shape (B, H, H, 2 * _N_RESIDUAL).
+
+    Every node knows how many direct observed parents / children it has and the power sums of their widths (encoding
+    v6); subtracting its visible direct edges in ``adj_in`` gives what it misses. ``s -> t`` can be a missing direct edge
+    if ``s`` misses a child of ``t``'s width, ``t`` misses a parent of ``s``'s width, and the pair shows no causal edge;
+    it is determined if ``t`` has exactly as many such candidates as it misses (or ``s`` likewise). The features of the
+    two orientations are combined by elementwise max / min, so they do not depend on the causal direction. Everything
+    is computed from the corrupted input only.
+    """
+    node_s, mask = batch["node_s"].double(), batch["node_mask"]
+    B, H, _ = node_s.shape
+    hop = batch["edge_attr"][:, ET_PARENT, ..., N_MECH + 1]
+    vis = (adj_in[:, ET_PARENT] & (hop < 1.5)).double()  # [b, t, s]: visible direct edge s -> t
+    powers = torch.arange(1, N_WIDTH_POWERS + 1, device=node_s.device, dtype=node_s.dtype)
+    w = torch.round(node_s[..., NODE_WIDTH] * _WIDTH_SCALE)
+    wp = w[..., None] ** powers
+
+    def _missing(count_col: int, widths_col: slice, vis_partner: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        # vis_partner[b, node, partner]: visible direct edge between the node and this partner
+        m = torch.round(torch.expm1(node_s[..., count_col] * _LOG_MAX_NODES)) - vis_partner.sum(2)
+        p = torch.round(node_s[..., widths_col] * _WIDTH_SCALE**powers) - vis_partner @ wp
+        return m, p
+
+    mp, pp = _missing(NODE_N_OBS_PARENTS, NODE_OBS_PARENT_WIDTHS, vis)  # indexed by target
+    mc, pc = _missing(NODE_N_OBS_CHILDREN, NODE_OBS_CHILD_WIDTHS, vis.transpose(1, 2))  # indexed by source
+    fit_s = _missing_width_match(mc, pc, w)  # [b, s, t]: t fits a child s misses
+    fit_t = _missing_width_match(mp, pp, w).transpose(1, 2)  # [b, s, t]: s fits a parent t misses
+    eye = torch.eye(H, dtype=torch.bool, device=mask.device)
+    valid = mask[:, :, None] & mask[:, None, :] & ~eye
+    vis_causal = adj_in[:, ET_PARENT] | adj_in[:, ET_PARENT].transpose(1, 2)
+    # [b, s, t]: s -> t can be a missing direct edge
+    ok = valid & ~vis_causal & fit_s & fit_t & (mc[:, :, None] > 0) & (mp[:, None, :] > 0)
+    n_src, n_tgt = ok.sum(1), ok.sum(2)  # candidate sources per target, candidate targets per source
+    det = ok & ((n_src == mp)[:, None, :] | (n_tgt == mc)[:, :, None])
+    okf = ok.double()
+    m_s = mc.clamp(min=0)[:, :, None].expand(-1, -1, H)
+    m_t = mp.clamp(min=0)[:, None, :].expand(-1, H, -1)
+    f = torch.stack(
+        [
+            okf,
+            det.double(),
+            fit_s.double(),
+            fit_t.double(),
+            (m_s > 0).double(),
+            (m_t > 0).double(),
+            torch.log1p(m_s),
+            torch.log1p(m_t),
+            okf / n_src.clamp(min=1)[:, None, :],
+            okf / n_tgt.clamp(min=1)[:, :, None],
+        ],
+        dim=-1,
+    )
+    ft = f.transpose(1, 2)  # orientation t -> s
+    out = torch.cat([torch.maximum(f, ft), torch.minimum(f, ft)], dim=-1) * valid[..., None]
+    return out.float()
 
 
 def _mean_or_zero(x: torch.Tensor) -> torch.Tensor:
@@ -138,6 +225,11 @@ class GraphSSL(nn.Module):
         If > 0, a separate TransE-style edge module: its own encoder with this many layers on the graph with dropped
         edges, one relation vector ``r`` per edge type and the score ``gamma - scale * min(|h_a + r - h_b|,
         |h_b + r - h_a|)`` (the min keeps it direction-free), added to the dropped-edge logits.
+
+    link_residual : bool, default=False
+        Add an embedding of ``residual_pair_features`` (which pairs could be a missing direct edge by the counts and
+        widths each node misses) to the pair representation of the dropped-edge head. The counting is exact arithmetic
+        on the input that message passing over log-scaled counts does not learn reliably.
     """
 
     def __init__(
@@ -154,6 +246,7 @@ class GraphSSL(nn.Module):
         p_edge_jitter: float = 0.0,
         link_refine: int = 0,
         transe_layers: int = 0,
+        link_residual: bool = False,
     ):
         super().__init__()
         self.p_edge = p_edge
@@ -188,6 +281,7 @@ class GraphSSL(nn.Module):
             self.transe_scale = nn.Parameter(torch.ones(2))
         else:
             self.transe_encoder = None
+        self.link_residual = _mlp(2 * _N_RESIDUAL, d, d) if link_residual else None
 
     # ---- corruption
 
@@ -439,7 +533,10 @@ class GraphSSL(nn.Module):
             dist = diff.float().norm(dim=-1)
             dist = torch.minimum(dist, dist.transpose(1, 2))  # either direction, so the score is symmetric
             transe = self.transe_gamma - self.transe_scale * dist
-        link_loss, link_metrics = self._link_loss(z_drop, batch, drop_par, drop_conf, adj_in, transe)
+        z_link = z_drop
+        if self.link_residual is not None:
+            z_link = z_drop + self.link_residual(residual_pair_features(batch, adj_in).to(z_drop.dtype))
+        link_loss, link_metrics = self._link_loss(z_link, batch, drop_par, drop_conf, adj_in, transe)
         w_node, w_pair, w_link = self.loss_weights
         loss = w_node * node_loss + w_pair * pair_loss + w_link * link_loss
         metrics = {
