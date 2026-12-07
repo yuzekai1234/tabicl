@@ -19,11 +19,12 @@ pairwise relations between observed nodes computed on the *full* DAG (paths may 
 
 Feature layout:
 
-- SCM node vector (17): ``[hosts Y, log(1 + #columns) / log(101), share of categorical columns, is root,
-  mean of the 13 merge/function dims of the incoming step edges]``;
+- SCM node vector (19): ``[hosts Y, log(1 + #columns) / log(101), share of categorical columns, is root,
+  mean of the 13 merge/function dims of the incoming step edges, log(1 + #parents) and log(1 + #children) in the
+  full DAG / log(32)]``;
 - step edge vector of a DAG edge a -> b (14): ``[merge one-hot (5), function multi-hot (8), usage]``;
-- projected edge vector (16): ``[mean of the 13 step dims over paths, bottleneck usage, shortest hop count,
-  log(1 + number of paths / common latent ancestors)]``;
+- projected edge vector (16): ``[13 step dims summed along a path and averaged over paths, bottleneck usage,
+  shortest hop count, log(1 + number of paths / common latent ancestors)]``;
 - column vector (12): ``[is Y, log(cat_size) / log(200), one-hot converter mode (3 numerical + 7 categorical)]``.
 """
 
@@ -35,7 +36,17 @@ import numpy as np
 
 # Bump whenever the meaning or layout of an encoded field changes; encodings of different versions must not be mixed.
 # v1: column-level projected graph with == edges. v2: two-level (SCM nodes + columns) with SSL pair targets.
-ENCODING_VERSION = 2
+# v3: the 13 merge/function dims of projected edges are summed along each path (how often each type occurs) instead
+#     of averaged, then averaged over paths; a mean along the path dilutes the types of long paths.
+# v4: SCM node vector gains the number of parents and children in the full DAG (node attributes like "is root"),
+#     so a node can tell how many inputs its function takes even when an edge is missing.
+# v5: also how many of those parents / children are observed nodes. On the full graph these equal the number of
+#     direct (1-hop) projected edges, so they add no information there; they let the dropped-edge task tell a missing
+#     direct edge from a latent parent that expands into several projected edges.
+# v6: node width (dimension of the node's matrix in the SCM) and the widths of its observed parents / children as
+#     power sums (sum of w, w^2, w^3). A child's input slices fix its parents' widths, so these are node attributes
+#     too; subtracting the visible neighbours' widths tells which width a missing neighbour has.
+ENCODING_VERSION = 6
 
 NUM_CONV_MODES = ["id", "kumar", "act"]
 CAT_CONV_MODES = [
@@ -54,13 +65,19 @@ N_MERGE, N_FUNC = len(MERGE_TYPES), len(FUNCTION_TYPES)
 N_MECH = N_MERGE + N_FUNC  # 13 merge + function dims
 STEP_DIM = N_MECH + 1  # 14
 EDGE_DIM = N_MECH + 3  # 16
-NODE_DIM = 4 + N_MECH  # 17
+N_WIDTH_POWERS = 3
+NODE_DIM = 4 + N_MECH + 5 + 2 * N_WIDTH_POWERS  # 28
 COL_DIM = 2 + len(NUM_CONV_MODES) + len(CAT_CONV_MODES)  # 12
 
 # slices of the SCM node vector, also used as reconstruction targets
 NODE_IS_Y, NODE_N_COLS, NODE_CAT_SHARE, NODE_IS_ROOT = 0, 1, 2, 3
 NODE_MERGE = slice(4, 4 + N_MERGE)
-NODE_FUNC = slice(4 + N_MERGE, NODE_DIM)
+NODE_FUNC = slice(4 + N_MERGE, 4 + N_MECH)
+NODE_N_PARENTS, NODE_N_CHILDREN = 4 + N_MECH, 5 + N_MECH
+NODE_N_OBS_PARENTS, NODE_N_OBS_CHILDREN = 6 + N_MECH, 7 + N_MECH
+NODE_WIDTH = 8 + N_MECH
+NODE_OBS_PARENT_WIDTHS = slice(9 + N_MECH, 9 + N_MECH + N_WIDTH_POWERS)
+NODE_OBS_CHILD_WIDTHS = slice(9 + N_MECH + N_WIDTH_POWERS, 9 + N_MECH + 2 * N_WIDTH_POWERS)
 
 EDGE_TYPES = ["->", "<-", "<->"]
 ET_PARENT, ET_CHILD, ET_CONF = range(3)
@@ -72,6 +89,8 @@ REL_A_ANC, REL_B_ANC, REL_CONF, REL_INDEP = range(4)
 # categorical columns have at most 200 values and a table at most 100 features + Y, so both logs lie in [0, 1]
 _LOG_MAX_CAT = np.log(200.0)
 _LOG_MAX_COLS = np.log(101.0)
+_LOG_MAX_NODES = np.log(32.0)  # a graph has at most 32 nodes
+_WIDTH_SCALE = 32.0
 
 
 # ---- column vectors
@@ -148,15 +167,16 @@ def _latent_paths(
     """Statistics of all directed paths from ``start`` whose intermediate nodes are pure latent.
 
     Paths stop at the first observed node they reach. Nodes are in topological order (parents have smaller
-    indices), so one forward sweep is exact. Path counts are tracked per path length so that the per-path mean of
-    the 13 step dims can be averaged over paths without enumerating them (their number can be exponential).
+    indices), so one forward sweep is exact. Path counts and summed step vectors are propagated together, so the
+    13 step dims can be summed per path and averaged over paths without enumerating them (their number can be
+    exponential).
 
     Returns
     -------
     n_paths : (n,) float64
         Number of such paths ending at each node.
-    mean_sum : (n, 13) float64
-        Sum over these paths of the mean step vector along the path.
+    path_sum : (n, 13) float64
+        Sum over these paths of the step vectors summed along each path.
     widest : (n,) float64
         Max over paths of the min step usage along the path (bottleneck usage), -1 if unreachable.
     shortest : (n,) float64
@@ -181,12 +201,11 @@ def _latent_paths(
         vec[ws, 1:] += vec[v, :-1][None] + cnt[v, :-1][None, :, None] * t[:, None, :N_MECH]
         widest[ws] = np.maximum(widest[ws], np.minimum(widest[v], t[:, -1]))
         shortest[ws] = np.minimum(shortest[ws], shortest[v] + 1)
-    lengths = np.arange(1, n + 1)
     n_paths = cnt[:, 1:].sum(axis=1)
-    mean_sum = (vec[:, 1:] / lengths[None, :, None]).sum(axis=1)
-    n_paths[start], mean_sum[start] = 0.0, 0.0
+    path_sum = vec[:, 1:].sum(axis=1)
+    n_paths[start], path_sum[start] = 0.0, 0.0
     widest[start], shortest[start] = -1.0, np.inf
-    return n_paths, mean_sum, widest, shortest
+    return n_paths, path_sum, widest, shortest
 
 
 def _projected_edges(
@@ -201,9 +220,9 @@ def _projected_edges(
 
     # -> edges: pure latent paths between observed nodes
     for s in np.flatnonzero(observed):
-        n_paths, mean_sum, widest, shortest = _latent_paths(s, children, step, observed)
+        n_paths, path_sum, widest, shortest = _latent_paths(s, children, step, observed)
         for t in np.flatnonzero(observed & (n_paths > 0)):
-            attr = np.concatenate([mean_sum[t] / n_paths[t], [widest[t], shortest[t], np.log1p(n_paths[t])]])
+            attr = np.concatenate([path_sum[t] / n_paths[t], [widest[t], shortest[t], np.log1p(n_paths[t])]])
             edges.append((host_of_node[s], host_of_node[t]))
             types.append(ET_PARENT)
             attrs.append(attr)
@@ -211,13 +230,14 @@ def _projected_edges(
     # <-> edges: every pure latent node c contributes to all pairs of observed nodes it reaches
     conf: Dict[Tuple[int, int], List[np.ndarray]] = {}
     for c in np.flatnonzero(~observed & fitted):
-        n_paths, mean_sum, widest, shortest = _latent_paths(c, children, step, observed)
+        n_paths, path_sum, widest, shortest = _latent_paths(c, children, step, observed)
         reached = np.flatnonzero(observed & (n_paths > 0))
         for k, a in enumerate(reached):
             for b in reached[k + 1 :]:
-                # pool the paths of both segments for the step dims; the channel is as strong as its weaker segment
-                mean = (mean_sum[a] + mean_sum[b]) / (n_paths[a] + n_paths[b])
-                stats = np.concatenate([mean, [min(widest[a], widest[b]), shortest[a] + shortest[b]]])
+                # a confounding path is c ~> a plus c ~> b, so the per-path sums of the two segments add up; the
+                # channel is as strong as its weaker segment
+                mech = path_sum[a] / n_paths[a] + path_sum[b] / n_paths[b]
+                stats = np.concatenate([mech, [min(widest[a], widest[b]), shortest[a] + shortest[b]]])
                 conf.setdefault((host_of_node[a], host_of_node[b]), []).append(stats)
     for (ha, hb), per_c in conf.items():
         per_c = np.stack(per_c)
@@ -357,7 +377,22 @@ def encode_graph_record(record: Dict[str, Any], confounder_agg: str = "max") -> 
     node_s[:, NODE_N_COLS] = np.log1p(n_cols) / _LOG_MAX_COLS
     node_s[:, NODE_CAT_SHARE] = n_cat / n_cols
     node_s[:, NODE_IS_ROOT] = [not nodes[a]["parents"] for a in host_node]
-    node_s[:, 4:] = in_mean[host_node]
+    node_s[:, 4 : 4 + N_MECH] = in_mean[host_node]
+    # degrees in the full DAG (pruned children never computed are not counted)
+    node_s[:, NODE_N_PARENTS] = [np.log1p(len(nodes[a]["parents"])) / _LOG_MAX_NODES for a in host_node]
+    node_s[:, NODE_N_CHILDREN] = [np.log1p(len(children_arr[a])) / _LOG_MAX_NODES for a in host_node]
+    node_s[:, NODE_N_OBS_PARENTS] = [np.log1p(observed[nodes[a]["parents"]].sum()) / _LOG_MAX_NODES for a in host_node]
+    node_s[:, NODE_N_OBS_CHILDREN] = [np.log1p(observed[children_arr[a]].sum()) / _LOG_MAX_NODES for a in host_node]
+    width = np.array([node.get("width", 0) for node in nodes], dtype=np.float64) / _WIDTH_SCALE
+    powers = np.arange(1, N_WIDTH_POWERS + 1)
+
+    def _width_sums(idx: np.ndarray) -> np.ndarray:
+        w = width[idx[observed[idx]]]
+        return (w[:, None] ** powers).sum(axis=0)
+
+    node_s[:, NODE_WIDTH] = width[host_node]
+    node_s[:, NODE_OBS_PARENT_WIDTHS] = [_width_sums(np.array(nodes[a]["parents"], dtype=np.int64)) for a in host_node]
+    node_s[:, NODE_OBS_CHILD_WIDTHS] = [_width_sums(children_arr[a]) for a in host_node]
 
     edges, types, attrs = _projected_edges(children_arr, step, observed, fitted, host_of_node, confounder_agg)
 

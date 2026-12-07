@@ -369,6 +369,73 @@ def build_parser():
     parser.add_argument("--only_load_model", default=False, type=str2bool, help="Whether to only load model weights")
 
     ###########################################################################
+    ###### Graph injection (research, docs/delevopment/Inject.md) ############
+    ###########################################################################
+    parser.add_argument(
+        "--graph_dir",
+        default=None,
+        type=str,
+        help="Directory of GNN representations exported by `scripts/train_gnn.py export --pair_repr` for the "
+        "batches of --prior_dir (same file names). Required by --graph_inject_col / --graph_inject_rel.",
+    )
+    parser.add_argument(
+        "--graph_inject_col",
+        default=False,
+        type=str2bool,
+        help="Add per-column graph information (GNN node representation, column vector, relation to Y) to the "
+        "column summaries of TF_col.",
+    )
+    parser.add_argument(
+        "--graph_inject_rel",
+        default=False,
+        type=str2bool,
+        help="Add a per-head bias derived from the GNN pair representations of the columns to the TF_row attention.",
+    )
+    parser.add_argument(
+        "--graph_shuffle",
+        default=False,
+        type=str2bool,
+        help="Control run: permute which column gets which graph information within every table, so the injected "
+        "information no longer matches the data.",
+    )
+    parser.add_argument("--graph_dim", default=128, type=int, help="Size of the exported GNN representations")
+    parser.add_argument(
+        "--graph_col_v2",
+        default=False,
+        type=str2bool,
+        help="Upgrade TF_col graph injection: query-side inducing-point FiLM, ColEmbedding exit residual, "
+        "y_h-contextualized same_y, and per-table random Haar-orthogonal SCM node IDs.",
+    )
+    parser.add_argument(
+        "--graph_rel_v2",
+        default=False,
+        type=str2bool,
+        help="Upgrade TF_row graph injection: max + mean column-pair pooling, per-block head weights, and "
+        "CLS <-> token attention biases across all TF_row blocks (including the final CLS readout block).",
+    )
+    parser.add_argument(
+        "--graph_order_cols",
+        default=False,
+        type=str2bool,
+        help="Reorder valid columns per table before ColEmbedding so columns hosted by the same SCM node become "
+        "contiguous (keeping cluster order uniform for RoPE).",
+    )
+    parser.add_argument(
+        "--graph_lr",
+        default=None,
+        type=float,
+        help="Dedicated learning rate for graph_injector parameters in a separate AdamW group (use_muon=False). "
+        "If None, graph_injector shares --lr and the main optimizer group.",
+    )
+    parser.add_argument(
+        "--graph_freeze_steps",
+        default=0,
+        type=int,
+        help="Number of initial training steps during which only graph_injector updates while the TabICL backbone "
+        "stays frozen.",
+    )
+
+    ###########################################################################
     ###### Graph prior (graph_scm) config #####################################
     ###########################################################################
     # Adds the graph_scm PriorConfig options (e.g. --graph_noise, --filter_unpredictable_graphs,

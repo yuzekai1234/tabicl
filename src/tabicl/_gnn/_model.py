@@ -90,6 +90,56 @@ class DirGINELayer(nn.Module):
         return self.norm(h + self.mlp((1 + self.eps) * h + m))
 
 
+class NBFLayer(nn.Module):
+    """One layer of the source-conditioned (NBFNet-style) pair decoder.
+
+    Messages are multiplicative, ``s_u * W_r e_uv``, which composes edge information along a path the way a
+    generalized Bellman-Ford iteration does; sum and max aggregation are both kept (max helps shortest-path-like
+    quantities), and the source marker ``boundary`` is re-injected in every layer so it is not washed out.
+
+    Parameters
+    ----------
+    d : int
+        Hidden size.
+
+    n_rel : int, default=1
+        Number of edge types (1 for symmetric edges).
+    """
+
+    def __init__(self, d: int, n_rel: int = 1):
+        super().__init__()
+        self.edge_proj = nn.ModuleList(nn.Linear(d, d) for _ in range(n_rel))
+        self.update = _mlp(3 * d, d, 2 * d)
+        self.norm = nn.LayerNorm(d)
+
+    def forward(self, s: torch.Tensor, e: torch.Tensor, adj: torch.Tensor, boundary: torch.Tensor) -> torch.Tensor:
+        """
+        Parameters
+        ----------
+        s : Tensor of shape (S, H, d)
+            Node states, one graph copy per source.
+
+        e : Tensor of shape (S, R, H, H, d)
+            Edge embeddings, ``[s, r, target, source]``.
+
+        adj : Tensor of shape (S, R, H, H), bool
+
+        boundary : Tensor of shape (S, H, d)
+            Source marker (query vector at the source, zero elsewhere).
+
+        Returns
+        -------
+        Tensor of shape (S, H, d)
+        """
+        w = torch.stack([proj(e[:, r]) for r, proj in enumerate(self.edge_proj)], dim=1)
+        msg = s[:, None, None, :, :] * w  # message from every source node u to every target v
+        mask = adj[..., None]
+        m_sum = (msg * mask.to(msg.dtype)).sum(dim=(1, 3))
+        m_max = msg.masked_fill(~mask, float("-inf")).amax(dim=(1, 3))
+        m_max = torch.where(torch.isfinite(m_max), m_max, torch.zeros_like(m_max))  # nodes without neighbors
+        return self.norm(s + self.update(torch.cat([s + boundary, m_sum, m_max], dim=-1)))
+
+
 def symmetrize_edges(adj: torch.Tensor, edge_attr: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """Symmetric edge pairs: one edge type, direction carried only by the features (GNN.md, symmetric variant).
 
@@ -155,7 +205,9 @@ class DirGINE(nn.Module):
             return self.edge_mlp(edge_attr)
         return self.edge_mlp(expand_edge_direction(edge_attr))
 
-    def forward(self, node_s: torch.Tensor, adj: torch.Tensor, edge_attr: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, node_s: torch.Tensor, adj: torch.Tensor, edge_attr: torch.Tensor, return_edges: bool = False
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Parameters
         ----------
@@ -168,10 +220,20 @@ class DirGINE(nn.Module):
         edge_attr : Tensor of shape (B, 3, H, H, 16)
             Projected edge vectors.
 
+        return_edges : bool, default=False
+            Also return the edge embeddings and the adjacency the layers used (reused by the path decoder of the
+            SSL).
+
         Returns
         -------
-        Tensor of shape (B, H, d)
+        h : Tensor of shape (B, H, d)
             SCM node representations.
+
+        e : Tensor of shape (B, R, H, H, d)
+            Edge embeddings, only if ``return_edges`` (R = 1 for symmetric edges, 3 for typed edges).
+
+        adj : Tensor of shape (B, R, H, H), bool
+            Adjacency used by the layers, only if ``return_edges``.
         """
         if self.edge_mode == "symmetric":
             adj, edge_attr = symmetrize_edges(adj, edge_attr)
@@ -179,4 +241,4 @@ class DirGINE(nn.Module):
         e = self.embed_edges(edge_attr)
         for layer in self.layers:
             h = layer(h, e, adj)
-        return h
+        return (h, e, adj) if return_edges else h

@@ -27,6 +27,7 @@ from tabicl._model.attention import HAS_FLASH_ATTN3, set_flash_attn3_enabled
 from tabicl.prior._dataset import PriorDataset
 from tabicl.prior._genload import LoadPriorDataset, seed_worker
 from tabicl.prior.graph_lib._config import PriorConfig
+from tabicl.train._graph_batch import build_graph_batch
 from tabicl.train._optim import get_scheduler
 from tabicl.train._muon import Muon
 from tabicl.train._train_config import build_parser
@@ -246,6 +247,25 @@ class Trainer:
             "zero_init": self.config.zero_init,
             "recompute": self.config.recompute,
         }
+        # graph injection (research option); the keys are only added when it is on, so checkpoints of plain runs
+        # keep the upstream config
+        self.use_graph = self.config.graph_inject_col or self.config.graph_inject_rel or self.config.graph_order_cols
+        if self.use_graph:
+            if self.config.graph_dir is None or self.config.prior_dir is None:
+                raise ValueError("Graph injection needs --prior_dir and the matching --graph_dir.")
+            if self.config.ignore_d is False:
+                raise ValueError("Graph injection does not support --ignore_d False.")
+            self.model_config.update(
+                graph_inject_col=self.config.graph_inject_col,
+                graph_inject_rel=self.config.graph_inject_rel,
+                graph_dim=self.config.graph_dim,
+            )
+            if self.config.graph_col_v2:
+                self.model_config["graph_col_v2"] = True
+            if self.config.graph_rel_v2:
+                self.model_config["graph_rel_v2"] = True
+            if self.config.graph_order_cols:
+                self.model_config["graph_order_cols"] = True
 
         model = TabICL(**self.model_config)
         model.to(device=self.config.device)
@@ -319,6 +339,7 @@ class Trainer:
                 start_from=self.config.load_prior_start,
                 delete_after_load=self.config.delete_after_load,
                 device=self.config.prior_device,
+                graph_dir=self.config.graph_dir if self.use_graph else None,
             )
 
         if self.master_process:
@@ -352,11 +373,30 @@ class Trainer:
     def configure_optimizer(self):
         """Configure optimizer and scheduler."""
 
+        injector = getattr(self.raw_model, "graph_injector", None)
+        split_graph_opt = self.config.graph_lr is not None and injector is not None
+        if split_graph_opt:
+            injector_ids = {id(p) for p in injector.parameters()}
+            backbone_params = [p for p in self.raw_model.parameters() if p.requires_grad and id(p) not in injector_ids]
+            injector_params = [p for p in injector.parameters() if p.requires_grad]
+        else:
+            backbone_params = [p for p in self.raw_model.parameters() if p.requires_grad]
+            injector_params = []
+
         if self.config.muon:
             if self.master_process:
-                print("Using Muon optimizer.")
+                if injector_params:
+                    print(
+                        f"Using Muon (lr={self.config.lr}) for backbone and AdamW (lr={self.config.graph_lr}) "
+                        f"for graph_injector ({sum(p.numel() for p in injector_params)} params)."
+                    )
+                else:
+                    print("Using Muon optimizer.")
+            param_groups = [dict(params=backbone_params, lr=self.config.lr, use_muon=True)]
+            if injector_params:
+                param_groups.append(dict(params=injector_params, lr=self.config.graph_lr, use_muon=False))
             self.optimizer = Muon(
-                param_groups=[dict(params=list(self.raw_model.parameters()), use_muon=True)],
+                param_groups=param_groups,
                 lr=self.config.lr,
                 weight_decay=self.config.weight_decay,
                 matched_adamw_rms=0.2,
@@ -368,8 +408,11 @@ class Trainer:
                 use_cautious_wd=self.config.use_cautious_wd,
             )
         else:
+            param_groups = [dict(params=backbone_params, lr=self.config.lr)]
+            if injector_params:
+                param_groups.append(dict(params=injector_params, lr=self.config.graph_lr))
             self.optimizer = optim.AdamW(
-                params=self.raw_model.parameters(),
+                params=param_groups,
                 lr=self.config.lr,
                 betas=(self.config.beta1, self.config.beta2),
                 weight_decay=self.config.weight_decay,
@@ -473,7 +516,16 @@ class Trainer:
         if "state_dict" not in checkpoint:
             raise ValueError("Checkpoint does not contain model state")
 
-        self.raw_model.load_state_dict(checkpoint["state_dict"])
+        if self.use_graph and self.config.only_load_model:
+            # continuing a baseline without graph injection: only the (zero-initialized) injector may be missing
+            missing, unexpected = self.raw_model.load_state_dict(checkpoint["state_dict"], strict=False)
+            bad = [k for k in missing if not k.startswith("graph_injector.")] + list(unexpected)
+            if bad:
+                raise RuntimeError(f"Checkpoint does not match the model: {bad[:10]}")
+            if missing and self.master_process:
+                print(f"Graph injector not in checkpoint, keeping its initialization ({len(missing)} tensors)")
+        else:
+            self.raw_model.load_state_dict(checkpoint["state_dict"])
 
         # Optionally load optimizer and scheduler state
         if self.config.only_load_model:
@@ -595,7 +647,10 @@ class Trainer:
             # Logging to SwanLab
             if self.wandb_run is not None:
                 # Add learning rate to results
-                results["lr"] = self.scheduler.get_last_lr()[0]
+                lrs = self.scheduler.get_last_lr()
+                results["lr"] = lrs[0]
+                if len(lrs) > 1:
+                    results["graph_lr"] = lrs[1]
                 log_dict = dict(results)
                 log_dict[LOG_STEP_X_KEY] = math.log10(self.curr_step)  # curr_step >= 1 here
                 for key in LOG_STEP_METRICS:
@@ -706,9 +761,20 @@ class Trainer:
         dict
             Result dictionary with 'ce' and 'accuracy' keys.
         """
-        micro_X, micro_y, micro_d, micro_seq_len, micro_train_size = micro_batch
+        micro_X, micro_y, micro_d, micro_seq_len, micro_train_size = micro_batch[:5]
         seq_len, train_size = self.validate_micro_batch(micro_seq_len, micro_train_size)
         micro_X, micro_y = self.align_micro_batch(micro_X, micro_y, micro_d, seq_len)
+
+        model_kwargs = {}
+        if self.use_graph:
+            model_kwargs["graph"] = build_graph_batch(
+                micro_batch[5],
+                micro_d,
+                n_cols=micro_X.shape[-1],
+                with_pairs=self.config.graph_inject_rel,
+                shuffle=self.config.graph_shuffle,
+                device=self.config.device,
+            )
 
         # Move to device
         micro_X = micro_X.to(self.config.device)
@@ -731,14 +797,14 @@ class Trainer:
             if self.regression:
                 # (B, test_size, num_quantiles) predicted quantiles at levels
                 # linspace(0, 1, num_quantiles + 2)[1:-1] (matches inference / QuantileDistribution)
-                pred = self.model(micro_X, y_train, model_d)
+                pred = self.model(micro_X, y_train, model_d, **model_kwargs)
                 alphas = torch.linspace(
                     0.0, 1.0, self.config.num_quantiles + 2, device=pred.device, dtype=pred.dtype
                 )[1:-1].view(1, 1, -1)
                 errors = y_test.unsqueeze(-1) - pred
                 loss = torch.maximum(alphas * errors, (alphas - 1) * errors).mean()
             else:
-                pred = self.model(micro_X, y_train, model_d)  # (B, test_size, max_classes)
+                pred = self.model(micro_X, y_train, model_d, **model_kwargs)  # (B, test_size, max_classes)
                 pred = pred.flatten(end_dim=-2)
                 true = y_test.long().flatten()
                 loss = F.cross_entropy(pred, true)
@@ -785,12 +851,19 @@ class Trainer:
         self.model.train()
         self.optimizer.zero_grad(set_to_none=True)
 
+        # Graph information (graph injection) is a list of per-dataset dicts after the five tensors
+        graphs = batch[5] if len(batch) > 5 else None
+        batch = batch[:5]
+
         # Pad nested tensors to the same size
         batch = [t.to_padded_tensor(padding=0.0) if t.is_nested else t for t in batch]
 
         # Split the batch into micro-batches along the first dimension
         num_micro_batches = math.ceil(self.config.batch_size / self.config.micro_batch_size)
         micro_batches = [torch.split(t, self.config.micro_batch_size, dim=0) for t in batch]
+        if graphs is not None:
+            m = self.config.micro_batch_size
+            micro_batches.append([graphs[i : i + m] for i in range(0, len(graphs), m)])
         micro_batches = list(zip(*micro_batches))
 
         results = {"pinball": 0.0} if self.regression else {"ce": 0.0, "accuracy": 0.0}
@@ -815,6 +888,14 @@ class Trainer:
                 f"({failure_ratio:.1%}) of micro-batches failed due to OOM at step {self.curr_step}. "
                 f"Please check configuration to reduce memory consumption."
             )
+
+        # Optional warmup phase where only graph_injector updates while the pretrained backbone stays untouched
+        injector = getattr(self.raw_model, "graph_injector", None)
+        if self.config.graph_freeze_steps > 0 and self.curr_step < self.config.graph_freeze_steps and injector is not None:
+            injector_ids = {id(p) for p in injector.parameters()}
+            for p in self.raw_model.parameters():
+                if id(p) not in injector_ids:
+                    p.grad = None
 
         # Clip the gradient
         if self.config.gradient_clipping > 0:

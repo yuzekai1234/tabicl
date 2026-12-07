@@ -149,3 +149,4 @@ src_private/
 
 # one-off helper scripts (see CLAUDE.md), not tracked
 /_tmp_scripts/
+/AGENTS.md
