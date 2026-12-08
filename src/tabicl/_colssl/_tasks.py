@@ -11,7 +11,8 @@ Label values (``-1`` / NaN = no label):
 - ``merge`` (C2): index into ``MERGE_TYPES``;
 - ``conv`` (C4 / Y1): index into ``CONVERTERS``;
 - ``hop`` (R1 / C1): ``0`` same SCM node, ``1 .. K-1`` that many hops, ``K`` = at least K hops, ``K + 1``
-  disconnected (shortest undirected path on the column-level graph, latent vertices counted);
+  disconnected (shortest undirected path on the column-level graph, latent vertices counted). Label files store
+  raw distances; ``bin_hops`` maps them to these classes at load time;
 - ``strength`` (R2a / C1b): share of the downstream column's variation driven by the other column, in [0, 1];
 - ``func`` (R2b): index into ``FUNC_TYPES``.
 """
@@ -25,20 +26,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-MERGE_TYPES = ("concat", "sum", "product", "max", "logsumexp")
-CONVERTERS = (
-    "num_id",
-    "num_kumar",
-    "num_act",
-    "cat_neighbor_id",
-    "cat_neighbor_disc",
-    "cat_neighbor_func",
-    "cat_neighbor_int",
-    "cat_softmax_id",
-    "cat_softmax_disc",
-    "cat_softmax_int",
-)
-FUNC_TYPES = ("mlp", "tree", "disc", "lin", "quad", "gp", "em", "prod")
+from tabicl.prior.graph_lib._col_graph import CONVERTERS, FUNC_TYPES, HOP_DISCONNECTED, MERGE_TYPES
 
 
 @dataclass(frozen=True)
@@ -74,12 +62,12 @@ class TaskSpec:
     y_id: Optional[str]
 
 
-def default_tasks(hop_k: int = 4, keys: Optional[List[str]] = None) -> List[TaskSpec]:
+def default_tasks(hop_k: int = 3, keys: Optional[List[str]] = None) -> List[TaskSpec]:
     """The task list of col_ssl_tasks.csv.
 
     Parameters
     ----------
-    hop_k : int, default=4
+    hop_k : int, default=3
         Hop distances of at least ``hop_k`` share one class (R1 / C1 have ``hop_k + 2`` classes).
 
     keys : list of str, optional
@@ -98,6 +86,14 @@ def default_tasks(hop_k: int = 4, keys: Optional[List[str]] = None) -> List[Task
             raise ValueError(f"Unknown SSL tasks: {sorted(unknown)}")
         tasks = [t for t in tasks if t.key in keys]
     return tasks
+
+
+def bin_hops(hop: Tensor, hop_k: int) -> Tensor:
+    """Raw hop distances -> classes ``0 .. K-1``, ``K`` (at least K hops), ``K + 1`` (disconnected); -1 stays."""
+    out = hop.clone()
+    out[(hop >= hop_k) & (hop != HOP_DISCONNECTED)] = hop_k
+    out[hop == HOP_DISCONNECTED] = hop_k + 1
+    return out
 
 
 def _task_parts(spec: TaskSpec, logits: Tensor, target: Tensor) -> Iterator[Tuple[str, Tensor, Tensor]]:

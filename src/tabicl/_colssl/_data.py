@@ -1,18 +1,20 @@
 """Column-SSL data: prior batch files paired with SSL label files, cut into augmented micro batches.
 
-Label files (written by the label export script) live in their own directory under the same names as the prior
+Label files (``scripts/export_col_ssl_labels.py``) live in their own directory under the same names as the prior
 batch files (``batch_XXXXXX.pt``). Each holds a list with one dict per dataset, in the order of the batch file, over
 N = d + 1 entries: the d feature columns in the order TabICL sees them, then Y (the convention of the graph exports):
 
-    merge     (N,)   int64    C2: merge type of the column's SCM node, -1 = no label
-    conv      (N,)   int64    C4 / Y1: the column's own converter, -1 = no label
-    hop       (N, N) int64    R1 / C1: hop class on the column-level graph, symmetric, diagonal -1
+    merge     (N,)   int      C2: merge type of the column's SCM node, -1 = no label
+    conv      (N,)   int      C4 / Y1: the column's own converter, -1 = no label
+    hop       (N, N) int      R1 / C1: raw hop distance on the column-level graph (0 = same SCM node,
+                              HOP_DISCONNECTED = no path), symmetric, diagonal -1; binned into classes at load time
     strength  (N, N) float32  R2a / C1b: share of the downstream column's variation driven by the other, symmetric,
                               NaN where neither column's node function reads the other directly
-    func      (N, N) int64    R2b: function type on the direct link, symmetric, -1 = no direct link
+    func      (N, N) int      R2b: function type on the direct link, symmetric, -1 = no direct link
 
-Class indices are those of ``_tasks.py``. Pair labels are symmetric because all targets are direction-free. A key
-that is missing everywhere drops the task; a key missing for some datasets leaves them unlabelled.
+Class indices and constants are those of ``tabicl.prior.graph_lib._col_graph``. Pair labels are symmetric because all
+targets are direction-free. A key that is missing everywhere drops the task; a key missing for some datasets leaves
+them unlabelled.
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ from torch import Tensor
 from torch.utils.data import IterableDataset, get_worker_info
 
 from tabicl.prior._genload import sparse2dense
+
+from ._tasks import bin_hops
 
 
 # ---- files
@@ -182,6 +186,7 @@ def make_micro_batch(
     min_rows: Optional[int] = None,
     permute_cols: bool = True,
     generator: Optional[torch.Generator] = None,
+    hop_k: int = 3,
 ) -> Tuple[Tensor, Tensor, Tensor, Dict[str, Tensor]]:
     """Training rows of a micro batch with row subsampling and column permutation, plus its targets.
 
@@ -217,6 +222,9 @@ def make_micro_batch(
     generator : torch.Generator, optional
         For a reproducible augmentation (evaluation).
 
+    hop_k : int, default=3
+        Raw hop distances are binned into ``hop_k + 2`` classes (``bin_hops``).
+
     Returns
     -------
     X : Tensor of shape (B, n, H)
@@ -251,4 +259,6 @@ def make_micro_batch(
     X = X.gather(2, perm[:, None, :].expand(-1, X.shape[1], -1))
 
     targets = collate_labels(labels, d, perm, H, keys)
+    if "hop" in targets:
+        targets["hop"] = bin_hops(targets["hop"], hop_k)
     return X.contiguous(), y.contiguous(), d, targets

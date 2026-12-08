@@ -2,7 +2,7 @@
 
 from ._data import SSLBatchFiles, collate_labels, list_batch_files, load_prior_file, make_micro_batch, micro_batch_indices
 from ._model import ColSSL, ColumnEncoder, load_col_ssl
-from ._tasks import CONVERTERS, FUNC_TYPES, MERGE_TYPES, SSLMetrics, TaskSpec, default_tasks, ssl_loss
+from ._tasks import CONVERTERS, FUNC_TYPES, MERGE_TYPES, SSLMetrics, TaskSpec, bin_hops, default_tasks, ssl_loss
 
 __all__ = [
     "ColSSL",
@@ -11,6 +11,7 @@ __all__ = [
     "TaskSpec",
     "default_tasks",
     "ssl_loss",
+    "bin_hops",
     "SSLMetrics",
     "MERGE_TYPES",
     "CONVERTERS",

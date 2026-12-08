@@ -102,6 +102,7 @@ def _micro_batches(batch: dict, args: argparse.Namespace, keys: List[str], gener
             min_rows=args.min_rows,
             permute_cols=args.permute_cols,
             generator=generator,
+            hop_k=args.hop_k,
         )
 
 
@@ -312,7 +313,12 @@ def main() -> None:
     p.add_argument("--init_ckpt", default=str(DEFAULT_INIT), help="TabICL checkpoint for TF_col / TF_row, or 'none'")
     # tasks
     p.add_argument("--tasks", nargs="+", default=None, help="Task keys to train (merge conv hop strength func)")
-    p.add_argument("--hop_k", type=int, default=4, help="Hop classes: 0 .. K-1, >= K, disconnected")
+    p.add_argument(
+        "--hop_k",
+        type=int,
+        default=3,
+        help="Hop classes: 0 .. K-1, >= K, disconnected (>= 4 hops is ~0.2%% of pairs on the stage-1 val prior)",
+    )
     p.add_argument("--loss_weights", nargs="+", default=None, help="Per CSV task, e.g. R1=2 C4=0.5 (default 1)")
     # encoder
     p.add_argument("--row_rope", type=_str2bool, default=True, help="Keep TF_row's RoPE over column positions")
