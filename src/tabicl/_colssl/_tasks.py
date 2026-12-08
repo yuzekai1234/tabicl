@@ -1,0 +1,241 @@
+"""SSL tasks of the column encoder (docs/delevopment/col_ssl_tasks.csv): task specs, loss and metrics.
+
+Targets follow the encoder's token layout: token 0 is Y, tokens 1..d the feature columns. A task is defined on
+tokens (``col``) or unordered token pairs (``pair``). The part of a task that involves Y is its own CSV task (C4 on Y
+is Y1, R1 with Y is C1, R2a with Y is C1b), so every CSV task is normalized by its own number of labelled samples and
+the CSV tasks are summed with equal (or user-given) weights; otherwise the d^2 column pairs would drown the d
+column-to-Y pairs.
+
+Label values (``-1`` / NaN = no label):
+
+- ``merge`` (C2): index into ``MERGE_TYPES``;
+- ``conv`` (C4 / Y1): index into ``CONVERTERS``;
+- ``hop`` (R1 / C1): ``0`` same SCM node, ``1 .. K-1`` that many hops, ``K`` = at least K hops, ``K + 1``
+  disconnected (shortest undirected path on the column-level graph, latent vertices counted);
+- ``strength`` (R2a / C1b): share of the downstream column's variation driven by the other column, in [0, 1];
+- ``func`` (R2b): index into ``FUNC_TYPES``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Dict, Iterator, List, Optional, Tuple
+
+import torch
+import torch.nn.functional as F
+from torch import Tensor
+
+MERGE_TYPES = ("concat", "sum", "product", "max", "logsumexp")
+CONVERTERS = (
+    "num_id",
+    "num_kumar",
+    "num_act",
+    "cat_neighbor_id",
+    "cat_neighbor_disc",
+    "cat_neighbor_func",
+    "cat_neighbor_int",
+    "cat_softmax_id",
+    "cat_softmax_disc",
+    "cat_softmax_int",
+)
+FUNC_TYPES = ("mlp", "tree", "disc", "lin", "quad", "gp", "em", "prod")
+
+
+@dataclass(frozen=True)
+class TaskSpec:
+    """One SSL task.
+
+    Parameters
+    ----------
+    key : str
+        Key of the task in the label dicts and in the model's logits.
+
+    level : str
+        ``"col"`` (one target per token) or ``"pair"`` (one target per unordered token pair).
+
+    kind : str
+        ``"cls"`` (cross-entropy over ``n_out`` classes) or ``"reg"`` (target in [0, 1], ``n_out = 1``).
+
+    n_out : int
+        Number of classes, or 1 for regression.
+
+    feat_id : str or None
+        CSV id of the part on feature columns / feature-column pairs (None: not trained).
+
+    y_id : str or None
+        CSV id of the part on Y / pairs with Y (None: not trained).
+    """
+
+    key: str
+    level: str
+    kind: str
+    n_out: int
+    feat_id: Optional[str]
+    y_id: Optional[str]
+
+
+def default_tasks(hop_k: int = 4, keys: Optional[List[str]] = None) -> List[TaskSpec]:
+    """The task list of col_ssl_tasks.csv.
+
+    Parameters
+    ----------
+    hop_k : int, default=4
+        Hop distances of at least ``hop_k`` share one class (R1 / C1 have ``hop_k + 2`` classes).
+
+    keys : list of str, optional
+        Keep only these tasks (by ``TaskSpec.key``).
+    """
+    tasks = [
+        TaskSpec("merge", "col", "cls", len(MERGE_TYPES), "C2", None),
+        TaskSpec("conv", "col", "cls", len(CONVERTERS), "C4", "Y1"),
+        TaskSpec("hop", "pair", "cls", hop_k + 2, "R1", "C1"),
+        TaskSpec("strength", "pair", "reg", 1, "R2a", "C1b"),
+        TaskSpec("func", "pair", "cls", len(FUNC_TYPES), "R2b", None),
+    ]
+    if keys is not None:
+        unknown = set(keys) - {t.key for t in tasks}
+        if unknown:
+            raise ValueError(f"Unknown SSL tasks: {sorted(unknown)}")
+        tasks = [t for t in tasks if t.key in keys]
+    return tasks
+
+
+def _task_parts(spec: TaskSpec, logits: Tensor, target: Tensor) -> Iterator[Tuple[str, Tensor, Tensor]]:
+    """Yields ``(csv_id, logits, target)`` of the labelled samples of the feature part and of the Y part.
+
+    Pairs are taken once (i < j); padded tokens carry no label and drop out with the unlabelled ones.
+    """
+    if spec.level == "col":
+        parts = [(spec.feat_id, logits[:, 1:], target[:, 1:]), (spec.y_id, logits[:, 0], target[:, 0])]
+    else:
+        N = target.shape[1]
+        iu = torch.triu_indices(N - 1, N - 1, offset=1, device=target.device) + 1
+        parts = [
+            (spec.feat_id, logits[:, iu[0], iu[1]], target[:, iu[0], iu[1]]),
+            (spec.y_id, logits[:, 0, 1:], target[:, 0, 1:]),
+        ]
+    for csv_id, lg, tg in parts:
+        if csv_id is None:
+            continue
+        lg, tg = lg.reshape(-1, lg.shape[-1]), tg.reshape(-1)
+        valid = ~torch.isnan(tg) if spec.kind == "reg" else tg >= 0
+        yield csv_id, lg[valid], tg[valid]
+
+
+def ssl_loss(
+    logits: Dict[str, Tensor],
+    targets: Dict[str, Tensor],
+    tasks: List[TaskSpec],
+    weights: Optional[Dict[str, float]] = None,
+) -> Tuple[Tensor, Dict[str, float]]:
+    """Sum over CSV tasks of the per-task mean loss.
+
+    Classification uses cross-entropy; the strength regression uses binary cross-entropy with the soft target in
+    [0, 1] (a bounded regression loss with better gradients than MSE near 0 and 1).
+
+    Parameters
+    ----------
+    logits : dict of Tensor
+        Model outputs per task key.
+
+    targets : dict of Tensor
+        Padded targets per task key (see ``tabicl._colssl._data.collate_labels``); missing keys skip the task.
+
+    tasks : list of TaskSpec
+
+    weights : dict, optional
+        Weight per CSV id (default 1).
+
+    Returns
+    -------
+    loss : Tensor
+
+    stats : dict of float
+        ``<csv_id>/loss``, ``<csv_id>/acc`` or ``<csv_id>/mae``, ``<csv_id>/n`` and the total ``loss``.
+    """
+    total: Optional[Tensor] = None
+    stats: Dict[str, float] = {}
+    for spec in tasks:
+        if spec.key not in targets:
+            continue
+        for csv_id, lg, tg in _task_parts(spec, logits[spec.key], targets[spec.key]):
+            if tg.numel() == 0:
+                continue
+            lg = lg.float()
+            if spec.kind == "cls":
+                loss = F.cross_entropy(lg, tg.long())
+                stats[f"{csv_id}/acc"] = (lg.argmax(-1) == tg).float().mean().item()
+            else:
+                pred = lg.squeeze(-1)
+                loss = F.binary_cross_entropy_with_logits(pred, tg.float())
+                stats[f"{csv_id}/mae"] = (pred.sigmoid() - tg).abs().mean().item()
+            stats[f"{csv_id}/loss"] = loss.item()
+            stats[f"{csv_id}/n"] = float(tg.numel())
+            w = 1.0 if weights is None else weights.get(csv_id, 1.0)
+            total = w * loss if total is None else total + w * loss
+    if total is None:
+        # no labelled sample in this micro batch: a zero loss that still reaches every head
+        total = sum(lg.sum() for lg in logits.values()) * 0.0
+    stats["loss"] = total.item()
+    return total, stats
+
+
+def _spearman(a: Tensor, b: Tensor) -> float:
+    if a.numel() < 3:
+        return float("nan")
+    ra = a.argsort().argsort().double()
+    rb = b.argsort().argsort().double()
+    ra, rb = ra - ra.mean(), rb - rb.mean()
+    return float((ra * rb).sum() / (ra.norm() * rb.norm()).clamp_min(1e-12))
+
+
+class SSLMetrics:
+    """Accumulates SSL metrics over an evaluation pass.
+
+    Classification: accuracy, balanced accuracy (mean recall over classes present), the majority-class accuracy as
+    a trivial baseline, and the number of samples. Regression: Spearman correlation and MAE.
+
+    Parameters
+    ----------
+    tasks : list of TaskSpec
+    """
+
+    def __init__(self, tasks: List[TaskSpec]) -> None:
+        self.tasks = list(tasks)
+        self.conf: Dict[str, Tensor] = {}
+        self.reg: Dict[str, List[Tuple[Tensor, Tensor]]] = {}
+
+    @torch.no_grad()
+    def update(self, logits: Dict[str, Tensor], targets: Dict[str, Tensor]) -> None:
+        for spec in self.tasks:
+            if spec.key not in targets:
+                continue
+            for csv_id, lg, tg in _task_parts(spec, logits[spec.key], targets[spec.key]):
+                if tg.numel() == 0:
+                    continue
+                if spec.kind == "cls":
+                    k = spec.n_out
+                    idx = tg.long() * k + lg.argmax(-1)
+                    conf = torch.bincount(idx, minlength=k * k).view(k, k).cpu()
+                    self.conf[csv_id] = self.conf.get(csv_id, 0) + conf
+                else:
+                    self.reg.setdefault(csv_id, []).append((lg.float().squeeze(-1).sigmoid().cpu(), tg.float().cpu()))
+
+    def compute(self) -> Dict[str, float]:
+        out: Dict[str, float] = {}
+        for csv_id, conf in self.conf.items():
+            conf = conf.double()
+            support = conf.sum(dim=1)
+            n = support.sum()
+            present = support > 0
+            out[f"{csv_id}/acc"] = float(conf.diagonal().sum() / n)
+            out[f"{csv_id}/bacc"] = float((conf.diagonal()[present] / support[present]).mean())
+            out[f"{csv_id}/major"] = float(support.max() / n)
+            out[f"{csv_id}/n"] = float(n)
+        for csv_id, rows in self.reg.items():
+            pred = torch.cat([p for p, _ in rows])
+            true = torch.cat([t for _, t in rows])
+            out[f"{csv_id}/spearman"] = _spearman(pred, true)
+            out[f"{csv_id}/mae"] = float((pred - true).abs().mean())
+            out[f"{csv_id}/n"] = float(true.numel())
+        return dict(sorted(out.items()))
