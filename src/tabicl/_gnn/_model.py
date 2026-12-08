@@ -187,17 +187,30 @@ class DirGINE(nn.Module):
         ``typed``: three edge types (``->``, ``<-``, ``<->``) with their own ``W_r`` and the 32-dim direction-swapped
         edge input. ``symmetric``: every connected pair is one pair of edges of a single type, direction and relation
         are only in the 48-dim edge features (see ``symmetrize_edges``).
+
+    node_dim : int, default=NODE_DIM
+        Size of the SCM node input vectors (smaller for the inferable view, see ``_ssl.inferable_view``).
+
+    edge_dim : int, default=EDGE_DIM
+        Size of the per-type edge input vectors before direction expansion / symmetrization.
     """
 
-    def __init__(self, d: int = 64, n_layers: int = 4, edge_mode: str = "typed"):
+    def __init__(
+        self,
+        d: int = 64,
+        n_layers: int = 4,
+        edge_mode: str = "typed",
+        node_dim: int = NODE_DIM,
+        edge_dim: int = EDGE_DIM,
+    ):
         super().__init__()
         if edge_mode not in EDGE_MODES:
             raise ValueError(f"Unknown edge_mode {edge_mode!r}")
         self.d = d
         self.edge_mode = edge_mode
         symmetric = edge_mode == "symmetric"
-        self.node_mlp = _mlp(NODE_DIM, d)
-        self.edge_mlp = _mlp((3 if symmetric else 2) * EDGE_DIM, d)
+        self.node_mlp = _mlp(node_dim, d)
+        self.edge_mlp = _mlp((3 if symmetric else 2) * edge_dim, d)
         self.layers = nn.ModuleList(DirGINELayer(d, n_rel=1 if symmetric else 3) for _ in range(n_layers))
 
     def embed_edges(self, edge_attr: torch.Tensor) -> torch.Tensor:

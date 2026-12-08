@@ -152,6 +152,10 @@ class GraphInjector(nn.Module):
 
     node_id_dim : int, default=32
         Dimension of random Haar-orthogonal SCM node IDs when ``col_v2`` or ``rel_v2`` is enabled.
+
+    y_col_x : bool, default=False
+        Also add an embedding of Y's own column vector (``graph["y_x"]``, e.g. its converter mode, i.e. how noisy the
+        label is) to every column. Y is not a column of TabICL, so without it Y's column vector is never used.
     """
 
     def __init__(
@@ -170,8 +174,10 @@ class GraphInjector(nn.Module):
         col_v2: bool = False,
         rel_v2: bool = False,
         node_id_dim: int = 32,
+        y_col_x: bool = False,
     ):
         super().__init__()
+        self.y_col_x = y_col_x
         self.embed_dim = embed_dim
         self.row_num_blocks = row_num_blocks
         self.row_nhead = row_nhead
@@ -195,6 +201,8 @@ class GraphInjector(nn.Module):
             if self._enrich_col:
                 self.same_y_node = nn.Linear(graph_dim, graph_dim)
                 self.col_node_id = nn.Linear(node_id_dim, embed_dim, bias=False)
+            if y_col_x:
+                self.col_yx = _mlp(col_dim, embed_dim)
             self.token_mlp = _mlp(self.group_size * embed_dim, embed_dim)
 
         if inject_col:
@@ -233,6 +241,8 @@ class GraphInjector(nn.Module):
         if self._enrich_col:
             node_id = _random_node_ids(graph["col_host"], self.node_id_dim)
             z = z + self.col_node_id(node_id)
+        if self.y_col_x:
+            z = z + self.col_yx(graph["y_x"].float())[:, None, :]
         z = z * mask[..., None]
         z = F.pad(z, (0, 0, 0, 1))
         tok = self.token_mlp(z[:, idx].flatten(-2))

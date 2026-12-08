@@ -400,6 +400,20 @@ def build_parser():
     )
     parser.add_argument("--graph_dim", default=128, type=int, help="Size of the exported GNN representations")
     parser.add_argument(
+        "--graph_col_dim",
+        default=12,
+        type=int,
+        help="Size of the exported column vectors col_x: 12 for the full encoding, 9 for the inferable view "
+        "(train_gnn.py --inferable).",
+    )
+    parser.add_argument(
+        "--graph_y_col_x",
+        default=False,
+        type=str2bool,
+        help="Also inject Y's own column vector (e.g. its converter mode) into every column; without it Y's col_x is "
+        "never used, because Y is not a column of TabICL.",
+    )
+    parser.add_argument(
         "--graph_col_v2",
         default=False,
         type=str2bool,

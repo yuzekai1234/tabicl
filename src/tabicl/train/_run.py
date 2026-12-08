@@ -266,6 +266,11 @@ class Trainer:
                 self.model_config["graph_rel_v2"] = True
             if self.config.graph_order_cols:
                 self.model_config["graph_order_cols"] = True
+            # only stored when they differ from the defaults, so older checkpoints keep loading with their configs
+            if self.config.graph_col_dim != 12:
+                self.model_config["graph_col_dim"] = self.config.graph_col_dim
+            if self.config.graph_y_col_x:
+                self.model_config["graph_y_col_x"] = True
 
         model = TabICL(**self.model_config)
         model.to(device=self.config.device)

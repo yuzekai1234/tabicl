@@ -9,6 +9,7 @@ Observed nodes 1, 3, 4, 5, 6 become SCM nodes 0..4 (ordered by DAG index).
 """
 
 import numpy as np
+import pytest
 import torch
 
 from tabicl._gnn import GraphSSL, collate_graphs, symmetrize_edges
@@ -25,6 +26,7 @@ from tabicl.prior.graph_lib._encoding import (
     NODE_IS_Y,
     NODE_MERGE,
     NODE_N_CHILDREN,
+    NODE_N_COLS,
     NODE_N_OBS_CHILDREN,
     NODE_N_OBS_PARENTS,
     NODE_N_PARENTS,
@@ -301,3 +303,209 @@ def test_residual_pair_features():
     loss, _ = model(collate_graphs([[encode_graph_record(_record())] * 2]))
     loss.backward()
     assert model.link_residual[0].weight.grad is not None
+
+
+def test_skeleton_distance():
+    from tabicl._gnn._ssl import skeleton_distance
+
+    und = torch.zeros(1, 4, 4, dtype=torch.bool)
+    for a, b in [(0, 1), (1, 2)]:  # path 0 - 1 - 2, node 3 isolated
+        und[0, a, b] = und[0, b, a] = True
+    d = skeleton_distance(und)[0]
+    assert d[0, 1] == 1 and d[0, 2] == d[2, 0] == 2 and d[0, 3] == 0 and (d.diagonal() == 0).all()
+
+
+def test_identifiable_view():
+    from tabicl._gnn._ssl import identifiable_view
+
+    batch = collate_graphs([[encode_graph_record(_record())]])
+    v = identifiable_view(batch)
+    kept = [NODE_IS_Y, NODE_N_COLS, NODE_CAT_SHARE]
+    others = torch.ones(v["node_s"].shape[-1], dtype=torch.bool)
+    others[kept] = False
+    assert (v["node_s"][..., others] == 0).all() and torch.equal(v["node_s"][..., kept], batch["node_s"][..., kept])
+    # one undirected edge type with no features: the 6 skeleton pairs of the symmetric test, in the <-> slot only
+    assert not v["adj"][:, ET_PARENT].any() and not v["adj"][:, ET_CHILD].any()
+    assert v["adj"][:, ET_CONF].sum() == 12 and torch.equal(v["adj"][0, ET_CONF], v["adj"][0, ET_CONF].T)
+    assert (v["edge_attr"] == 0).all()
+    # SCM 0..4 = DAG 1, 3, 4, 5, 6: dependent (0) whether causal or only confounded, the isolated root independent (1)
+    rel = v["pair_rel"][0]
+    assert rel[0, 2] == 0 and rel[0, 3] == 0 and (rel[4, :4] == 1).all() and (rel.diagonal() == -1).all()
+    assert (v["pair_anc"] == 0).all() and (v["pair_fn"] == 0).all()
+
+
+def test_identifiable_gnn_ignores_unidentifiable_inputs():
+
+    batch = collate_graphs([[encode_graph_record(_record())] * 2])
+    torch.manual_seed(0)
+    model = GraphSSL(d=16, n_layers=2, nbf_layers=2, clean_view=True, identifiable=True)
+    model.p_edge = 0.5
+    loss, metrics = model(batch)
+    assert torch.isfinite(loss) and "pair/fn_exact" not in metrics and "node/root_acc" not in metrics
+    loss.backward()
+
+    # reversing every causal edge, turning causal into confounding edges, or changing the edge vectors, the root flag
+    # and the widths must not change the representation
+    other = dict(batch)
+    adj = batch["adj"].clone()
+    adj[:, ET_PARENT], adj[:, ET_CHILD] = batch["adj"][:, ET_CHILD], batch["adj"][:, ET_PARENT]
+    adj[:, ET_CONF] |= adj[:, ET_PARENT]
+    adj[:, ET_PARENT] = adj[:, ET_CHILD] = False
+    other["adj"] = adj
+    other["edge_attr"] = torch.rand_like(batch["edge_attr"])
+    node_s = batch["node_s"].clone()
+    node_s[..., NODE_IS_ROOT] = 1 - node_s[..., NODE_IS_ROOT]
+    node_s[..., NODE_WIDTH] = torch.rand_like(node_s[..., NODE_WIDTH])
+    other["node_s"] = node_s
+    model.eval()
+    assert torch.allclose(model.embed(batch), model.embed(other))
+    assert torch.allclose(model.pair_repr_full(batch), model.pair_repr_full(other))
+
+    with pytest.raises(ValueError):
+        GraphSSL(d=16, n_layers=2, identifiable=True, link_residual=True)
+
+
+def test_identifiable_col_x():
+    from tabicl._gnn._ssl import identifiable_col_x
+    from tabicl.prior.graph_lib._encoding import CAT_CONV_MODES, NUM_CONV_MODES
+
+    cat0 = 2 + len(NUM_CONV_MODES)
+    x = torch.zeros(3, 12)
+    x[0, 1], x[0, cat0 + CAT_CONV_MODES.index("neighbor_int")] = 0.3, 1  # categorical feature
+    x[1, 2 + NUM_CONV_MODES.index("kumar")] = 1  # numerical feature
+    x[2, 0], x[2, 1], x[2, cat0 + CAT_CONV_MODES.index("softmax_disc")] = 1, 0.4, 1  # Y
+    out = identifiable_col_x(x)
+    assert torch.equal(out[:, :2], x[:, :2])
+    assert out[0, 2:].sum() == 0 and out[1, 2:].sum() == 0
+    assert out[2, cat0 + CAT_CONV_MODES.index("softmax_id")] == 1 and out[2, 2:].sum() == 1
+
+
+def test_hop_distance_directed():
+    from tabicl._gnn._ssl import hop_distance
+
+    a = torch.zeros(1, 4, 4, dtype=torch.bool)
+    for s, t in [(0, 1), (1, 2)]:  # 0 -> 1 -> 2, node 3 isolated
+        a[0, s, t] = True
+    d = hop_distance(a)[0]
+    assert d[0, 1] == 1 and d[0, 2] == 2 and d[2, 0] == 0 and d[1, 0] == 0 and d[0, 3] == 0
+
+
+def test_inferable_view():
+    from tabicl._gnn._ssl import INF_FUNC, INF_MERGE, INF_N_IN, INF_N_OUT, INF_NODE_DIM, inferable_view
+
+    batch = collate_graphs([[encode_graph_record(_record())]])
+    v = inferable_view(batch)
+    s, vs = batch["node_s"][0], v["node_s"][0]
+    assert vs.shape[-1] == INF_NODE_DIM
+    assert torch.equal(vs[:, :3], s[:, [NODE_IS_Y, NODE_N_COLS, NODE_CAT_SHARE]])
+    # degrees over -> edges of the projected graph; mechanisms only for nodes with an incoming -> edge
+    par = batch["adj"][0, ET_PARENT]
+    n_in, n_out = par.sum(-1), par.sum(-2)
+    assert torch.allclose(torch.expm1(vs[:, INF_N_IN] * np.log(32.0)), n_in.float(), atol=1e-4)
+    assert torch.allclose(torch.expm1(vs[:, INF_N_OUT] * np.log(32.0)), n_out.float(), atol=1e-4)
+    has_par = n_in > 0
+    assert (vs[~has_par][:, INF_MERGE] == 0).all() and (vs[~has_par][:, INF_FUNC] == 0).all()
+    assert torch.equal(vs[has_par][:, INF_MERGE], s[has_par][:, NODE_MERGE])
+    # the typed graph stays, each edge with the single feature "exists"
+    assert torch.equal(v["adj"], batch["adj"]) and v["edge_attr"].shape[-1] == 1
+    assert torch.equal(v["edge_attr"][..., 0] > 0, batch["adj"])
+    # 3-class symmetric relation; -> distance in the projected graph, symmetric, 0 without a -> path
+    rel = v["pair_rel"][0]
+    assert torch.equal(rel, rel.T) and rel.max() <= 2
+    d = v["pair_dir"][0]
+    assert torch.equal(d, d.T) and ((d > 0) <= (rel == 0)).all()
+    assert (v["pair_anc"] == 0).all() and (v["pair_fn"] == 0).all()
+
+
+def test_inferable_gnn_ignores_non_inferable_inputs():
+    batch = collate_graphs([[encode_graph_record(_record())] * 2])
+    torch.manual_seed(0)
+    model = GraphSSL(d=16, n_layers=2, nbf_layers=2, clean_view=True, edge_mode="symmetric", inferable=True)
+    assert model.encoder.node_mlp[0].in_features == 18 and model.encoder.edge_mlp[0].in_features == 3
+    model.p_edge = 0.5
+    loss, metrics = model(batch)
+    assert torch.isfinite(loss) and "node/merge_acc" in metrics and "node/root_acc" not in metrics
+    assert "pair/fn_exact" not in metrics
+    loss.backward()
+
+    # edge vectors, the root flag, widths and full-DAG degrees must not change the representation
+    other = dict(batch)
+    other["edge_attr"] = torch.rand_like(batch["edge_attr"])
+    node_s = batch["node_s"].clone()
+    for col in [NODE_IS_ROOT, NODE_WIDTH, NODE_N_PARENTS, NODE_N_CHILDREN, NODE_N_OBS_PARENTS, NODE_N_OBS_CHILDREN]:
+        node_s[..., col] = torch.rand_like(node_s[..., col])
+    node_s[..., NODE_OBS_PARENT_WIDTHS] = torch.rand_like(node_s[..., NODE_OBS_PARENT_WIDTHS])
+    other["node_s"] = node_s
+    model.eval()
+    assert torch.allclose(model.embed(batch), model.embed(other))
+    assert torch.allclose(model.pair_repr_full(batch), model.pair_repr_full(other))
+    # but the causal direction is inferable and does change it
+    flipped = dict(batch)
+    adj = batch["adj"].clone()
+    adj[:, ET_PARENT], adj[:, ET_CHILD] = batch["adj"][:, ET_CHILD], batch["adj"][:, ET_PARENT]
+    flipped["adj"] = adj
+    assert not torch.allclose(model.embed(batch), model.embed(flipped))
+
+    with pytest.raises(ValueError):
+        GraphSSL(d=16, n_layers=2, inferable=True, link_residual=True)
+    with pytest.raises(ValueError):
+        GraphSSL(d=16, n_layers=2, inferable=True, identifiable=True)
+
+
+def test_inferable_col_x():
+    from tabicl._gnn._ssl import INF_COL_DIM, inferable_col_x
+    from tabicl.prior.graph_lib._encoding import CAT_CONV_MODES, NUM_CONV_MODES
+
+    cat0 = 2 + len(NUM_CONV_MODES)
+    x = torch.zeros(3, 12)
+    x[0, 1], x[0, cat0 + CAT_CONV_MODES.index("neighbor_int")] = 0.3, 1  # categorical feature
+    x[1, 2 + NUM_CONV_MODES.index("kumar")] = 1  # numerical feature: its mode is dropped
+    x[2, 0], x[2, 1], x[2, cat0 + CAT_CONV_MODES.index("softmax_disc")] = 1, 0.4, 1  # Y
+    out = inferable_col_x(x)
+    assert out.shape == (3, INF_COL_DIM) and torch.equal(out[:, :2], x[:, :2])
+    assert out[0, 2 + CAT_CONV_MODES.index("neighbor_int")] == 1 and out[1, 2:].sum() == 0
+    assert out[2, 2 + CAT_CONV_MODES.index("softmax_disc")] == 1 and out[2, 2:].sum() == 1
+
+
+def test_injector_col_dim_and_y_col_x():
+    from tabicl._model.graph_inject import GraphInjector, token_columns
+    from tabicl.train._graph_batch import build_graph_batch
+
+    torch.manual_seed(0)
+    D, n_nodes, d_feat = 8, 3, 5
+    rows = [
+        {
+            "node_h": torch.randn(n_nodes, D).half(),
+            "pair_z": torch.randn(n_nodes, n_nodes, D).half(),
+            "col_host": torch.tensor([0, 0, 1, 2, 1, 2]),
+            "col_x": torch.rand(d_feat + 1, 9),
+        }
+        for _ in range(2)
+    ]
+    graph = build_graph_batch(rows, torch.tensor([d_feat, d_feat]), n_cols=6, with_pairs=True)
+    assert graph["y_x"].shape == (2, 9) and torch.equal(graph["y_x"][0], rows[0]["col_x"][d_feat])
+    inj = GraphInjector(
+        embed_dim=16,
+        col_num_blocks=2,
+        row_nhead=2,
+        feature_group="same",
+        feature_group_size=3,
+        num_cls=2,
+        inject_col=True,
+        inject_rel=True,
+        graph_dim=D,
+        col_dim=9,
+        col_v2=True,
+        rel_v2=True,
+        y_col_x=True,
+    )
+    summaries, ind_films, col_residual, attn_bias = inj(graph, n_cols=6)
+    assert len(ind_films) == 2 and len(attn_bias) == 3
+    # Y's column vector reaches the column tokens
+    idx = token_columns(6, "same", 3)
+    torch.manual_seed(1)
+    tok, _ = inj._token_repr(graph, idx)
+    other = dict(graph, y_x=graph["y_x"] + 1)
+    torch.manual_seed(1)
+    tok2, _ = inj._token_repr(other, idx)
+    assert not torch.allclose(tok, tok2)

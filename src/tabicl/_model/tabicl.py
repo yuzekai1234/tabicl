@@ -171,6 +171,12 @@ class TabICL(nn.Module):
     graph_order_cols : bool, default=False
         Research option: reorder columns before ``ColEmbedding`` so columns hosted by the same SCM node are
         contiguous (packing sibling observations into the same feature group).
+
+    graph_col_dim : int, default=12
+        Size of the exported column vectors (``col_x``): 12 for the full encoding, 9 for the inferable view.
+
+    graph_y_col_x : bool, default=False
+        Research option: also inject Y's own column vector into every column (see ``GraphInjector``).
     """
 
     def __init__(
@@ -227,6 +233,8 @@ class TabICL(nn.Module):
         graph_col_v2: bool = False,
         graph_rel_v2: bool = False,
         graph_order_cols: bool = False,
+        graph_col_dim: int = 12,
+        graph_y_col_x: bool = False,
     ):
         super().__init__()
         icl_dim = embed_dim * row_num_cls  # CLS tokens are concatenated for ICL
@@ -337,9 +345,11 @@ class TabICL(nn.Module):
                 inject_col=graph_inject_col,
                 inject_rel=graph_inject_rel,
                 graph_dim=graph_dim,
+                col_dim=graph_col_dim,
                 row_num_blocks=row_num_blocks,
                 col_v2=graph_col_v2,
                 rel_v2=graph_rel_v2,
+                y_col_x=graph_y_col_x,
             )
         else:
             self.graph_injector = None

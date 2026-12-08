@@ -31,6 +31,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from tabicl._gnn import EncodedGraphFiles, GraphSSL, collate_graphs
+from tabicl._gnn._ssl import identifiable_col_x, inferable_col_x
 from tabicl.prior.graph_lib._encoding import ENCODING_VERSION
 
 DATA_ROOT = Path("/data/yzk/tableicl")
@@ -101,8 +102,10 @@ def train(args: argparse.Namespace) -> None:
         link_refine=args.link_refine,
         link_residual=args.link_residual,
         transe_layers=args.transe_layers,
+        identifiable=args.identifiable,
+        inferable=args.inferable,
     ).to(device)
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    opt =torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     total = args.epochs * len(train_loader)
     print(f"{len(train_set)} train files ({len(train_set) * 64} graphs), {total} steps, "
           f"{sum(p.numel() for p in model.parameters()) / 1e3:.0f}k parameters", flush=True)
@@ -163,9 +166,14 @@ def export(args: argparse.Namespace) -> None:
         link_refine=targs.get("link_refine", 0),
         link_residual=targs.get("link_residual", False),
         transe_layers=targs.get("transe_layers", 0),
+        identifiable=targs.get("identifiable", False),
+        inferable=targs.get("inferable", False),
     ).to(device)
     model.load_state_dict(ckpt["model"])
     model.eval()
+    # the injector adds MLP_col(col_x) to every column, so a reduced-view run must not export the full column vectors;
+    # the inferable view exports its own 9-dim layout (inject with --graph_col_dim 9)
+    col_fn = identifiable_col_x if model.identifiable else inferable_col_x if model.inferable else (lambda x: x)
 
     if args.pair_repr and model.nbf_layers is None:
         print("warning: the run has no NBF decoder, pair_z is built from the two node vectors only", flush=True)
@@ -191,7 +199,7 @@ def export(args: argparse.Namespace) -> None:
             row = {
                 "node_h": h[b, :n].half(),
                 "col_host": torch.from_numpy(e["col_host"].astype(np.int64)),
-                "col_x": torch.from_numpy(e["col_x"]),
+                "col_x": col_fn(torch.from_numpy(e["col_x"])),
             }
             if z is not None:
                 row["pair_z"] = z[b, :n, :n].half()
@@ -244,6 +252,12 @@ if __name__ == "__main__":
     p.add_argument("--link_residual", action="store_true",
                    help="feed the dropped-edge head the direct parents / children (count, widths) each node misses")
     p.add_argument("--amp",action="store_true", help="bf16 autocast (the NBF decoder holds one graph copy per source)")
+    p.add_argument("--identifiable", action="store_true",
+                   help="ablation X-4: only table-identifiable inputs / targets (skeleton, is-Y, column counts; "
+                   "dependence and skeleton distance); the export then also trims col_x")
+    p.add_argument("--inferable", action="store_true",
+                   help="ablation X-5: identifiable plus statistically inferable information (node mechanisms, "
+                   "direction, causal vs. confounding) with its own input layout; the export writes 9-dim col_x")
     p = sub.add_parser("export")
     p.add_argument("--ckpt", type=Path, required=True)
     p.add_argument("--src", type=Path, required=True, help="encoded dir (graph_enc/v<version>/<prior dir>)")

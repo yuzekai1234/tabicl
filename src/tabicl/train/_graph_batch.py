@@ -46,9 +46,9 @@ def build_graph_batch(
     Returns
     -------
     dict of Tensor
-        ``col_mask`` (B, H) bool, ``col_h`` (B, H, D), ``col_x`` (B, H, 12), ``y_rel`` (B, H, D), ``y_same`` (B, H)
-        bool, ``y_h`` (B, D) (GNN representation of Y's SCM node), ``col_host`` (B, H) long (SCM node index of every
-        column), and with pairs ``pair_z`` (B, H, H, D), ``pair_same`` (B, H, H) bool. Representations stay fp16.
+        ``col_mask`` (B, H) bool, ``col_h`` (B, H, D), ``col_x`` (B, H, col_dim), ``y_rel`` (B, H, D), ``y_same``
+        (B, H) bool, ``y_h`` (B, D) (GNN representation of Y's SCM node), ``y_x`` (B, col_dim) (Y's column vector),
+        ``col_host`` (B, H) long (SCM node index of every column), and with pairs ``pair_z`` (B, H, H, D), ``pair_same`` (B, H, H) bool. Representations stay fp16.
     """
     B, H = len(rows), n_cols
     D = rows[0]["node_h"].shape[-1]
@@ -60,6 +60,7 @@ def build_graph_batch(
         "y_rel": torch.zeros(B, H, D, dtype=torch.float16),
         "y_same": torch.zeros(B, H, dtype=torch.bool),
         "y_h": torch.zeros(B, D, dtype=torch.float16),
+        "y_x": torch.zeros(B, col_dim),
         "col_host": torch.zeros(B, H, dtype=torch.long),
     }
     if with_pairs:
@@ -82,6 +83,7 @@ def build_graph_batch(
         out["col_x"][b, :n_feat] = col_x
         out["y_same"][b, :n_feat] = host == y_host
         out["y_h"][b] = node_h[y_host]
+        out["y_x"][b] = row["col_x"].cpu()[n_feat]
         out["col_host"][b, :n_feat] = host
         if "pair_z" in row:
             pair_z = row["pair_z"].cpu()

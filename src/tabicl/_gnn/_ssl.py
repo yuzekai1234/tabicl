@@ -13,6 +13,11 @@ The pair targets do not use the causal direction: TabICL only sees the joint dis
 "a causes b" and "b causes a" are not distinguishable, so the representation should not spend capacity on it. A pair
 is connected by a causal path (in either direction), only confounded, or independent; distances and path functions
 are taken over the direction in which a path exists, and the pair decoder is symmetric in its two nodes.
+
+With ``identifiable=True`` (ablation X-4 of docs/delevopment/scm_info_exploration.csv) the GNN sees and predicts only
+what can in principle be inferred from the observational joint distribution of the columns, see ``identifiable_view``.
+With ``inferable=True`` (ablation X-5) it also gets what leaves a clear statistical trace in the columns, such as node
+mechanisms and causal direction, with its own input layout, see ``inferable_view``.
 """
 
 from __future__ import annotations
@@ -40,7 +45,11 @@ from tabicl.prior.graph_lib._encoding import (
     NODE_OBS_CHILD_WIDTHS,
     NODE_OBS_PARENT_WIDTHS,
     NODE_WIDTH,
+    CAT_CONV_MODES,
+    NODE_IS_Y,
+    NUM_CONV_MODES,
     REL_B_ANC,
+    REL_INDEP,
     _LOG_MAX_NODES,
     _WIDTH_SCALE,
 )
@@ -49,6 +58,8 @@ from ._model import DirGINE, NBFLayer, _mlp
 
 # undirected relation of a node pair, merged from the directed REL_TYPES of the encoding
 PAIR_REL_TYPES = ["causal_path", "confounded_only", "independent"]
+# identifiable mode: causal path vs. confounding is not identifiable, only (in)dependence is
+ID_PAIR_REL_TYPES = ["dependent", "independent"]
 
 # hop counts are classified into buckets; longer distances share the last bucket
 N_DIST_BUCKETS = 6  # length of the shortest causal path in either direction: 1, 2, ..., 5, >= 6
@@ -172,6 +183,166 @@ def symmetric_pair_targets(batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor
     return sym_rel, dist, fn
 
 
+# ---- identifiable-only view (ablation X-4)
+
+
+def hop_distance(adj: torch.Tensor) -> torch.Tensor:
+    """Shortest hop count from every node to every other node, shape (B, H, H) long (0 if unreachable or equal).
+
+    ``adj[b, s, t]`` (B, H, H) bool is an edge from ``s`` to ``t``; a symmetric ``adj`` is an undirected graph.
+    Breadth-first search for all sources at once by boolean matrix products.
+    """
+    B, H, _ = adj.shape
+    a = adj.float()
+    reached = torch.eye(H, dtype=torch.bool, device=adj.device).expand(B, H, H).clone()
+    frontier = reached.clone()
+    dist = torch.zeros(B, H, H, dtype=torch.long, device=adj.device)
+    for k in range(1, H):
+        frontier = ((frontier.float() @ a) > 0) & ~reached
+        if not frontier.any():
+            break
+        dist[frontier] = k
+        reached |= frontier
+    return dist
+
+
+skeleton_distance = hop_distance  # undirected use in the identifiable view
+
+
+@torch.no_grad()
+def identifiable_view(batch: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+    """The batch with everything a table-only model could never infer removed (rows E-1..E-17 of
+    docs/delevopment/scm_info_exploration.csv).
+
+    Kept, all identifiable from the joint distribution of the columns:
+
+    - node vector: only whether the node hosts Y, how many columns it hosts and their categorical share (which columns
+      share a node shows as very strong dependence; dtypes are observed). Dropped: root flag, merge / function types,
+      DAG degrees, widths (E-5..E-8);
+    - edges: only the undirected skeleton of the projected graph, one edge type and no edge features. Dropped: ``->``
+      vs ``<->`` and the direction slots (E-10, E-11), latent hop counts and path counts (E-12), path mechanisms
+      (E-13), bottleneck usage (E-14);
+    - pair targets: dependent vs. independent (E-15) instead of causal path / confounded only / independent, and the
+      hop distance in the skeleton instead of the shortest causal path through latent nodes; no common-ancestor
+      distance and no path functions. The dropped-edge task only asks whether an edge exists.
+
+    Known gap: unshielded colliders (v-structures) are identifiable too but are not given, so pairs connected only
+    through a collider look dependent from the skeleton alone.
+    """
+    node_s = torch.zeros_like(batch["node_s"])
+    keep = [NODE_IS_Y, NODE_N_COLS, NODE_CAT_SHARE]
+    node_s[..., keep] = batch["node_s"][..., keep]
+    adj = batch["adj"]
+    und = adj[:, ET_PARENT] | adj[:, ET_PARENT].transpose(1, 2) | adj[:, ET_CONF]
+    # every skeleton edge goes into the symmetric <-> slot, so the encoder cannot tell causal from confounding edges
+    adj_id = torch.zeros_like(adj)
+    adj_id[:, ET_CONF] = und
+    rel = batch["pair_rel"]
+    rel_id = torch.where(rel < 0, rel, (rel == REL_INDEP).to(rel.dtype))
+    return {
+        **batch,
+        "node_s": node_s,
+        "adj": adj_id,
+        "edge_attr": torch.zeros_like(batch["edge_attr"]),
+        "pair_rel": rel_id,
+        "pair_dir": skeleton_distance(und),
+        "pair_anc": torch.zeros_like(batch["pair_anc"]),
+        "pair_fn": torch.zeros_like(batch["pair_fn"]),
+    }
+
+
+def identifiable_col_x(col_x: torch.Tensor) -> torch.Tensor:
+    """Column vectors (..., 12) reduced to their identifiable part (E-3, E-4).
+
+    Keeps whether the column is Y and its number of categories (which also tells numerical from categorical). The
+    converter modes of feature columns are dropped: their sub-modes only change what a node passes to its children.
+    For Y only whether it is a neighbor (hard boundary) or softmax (noisy) converter is kept, since that is its label
+    noise level, written into the ``neighbor_id`` / ``softmax_id`` slot.
+    """
+    out = torch.zeros_like(col_x)
+    out[..., :2] = col_x[..., :2]
+    cat0 = 2 + len(NUM_CONV_MODES)
+    neighbor = [cat0 + i for i, m in enumerate(CAT_CONV_MODES) if m.startswith("neighbor")]
+    softmax = [cat0 + i for i, m in enumerate(CAT_CONV_MODES) if m.startswith("softmax")]
+    is_y = col_x[..., 0] > 0.5
+    out[..., cat0 + CAT_CONV_MODES.index("neighbor_id")] = (is_y & (col_x[..., neighbor].sum(-1) > 0)).to(out.dtype)
+    out[..., cat0 + CAT_CONV_MODES.index("softmax_id")] = (is_y & (col_x[..., softmax].sum(-1) > 0)).to(out.dtype)
+    return out
+
+
+# ---- inferable view (ablation X-5): identifiable plus statistically inferable information
+
+# SCM node vector of the inferable view (18): [hosts Y, #columns, categorical share, merge (5), function (8),
+# log(1 + ->-in-degree) / log(32), log(1 + ->-out-degree) / log(32)], degrees in the projected graph
+INF_NODE_DIM = 3 + N_MECH + 2
+INF_MERGE = slice(3, 3 + N_MERGE)
+INF_FUNC = slice(3 + N_MERGE, 3 + N_MECH)
+INF_N_IN, INF_N_OUT = 3 + N_MECH, 4 + N_MECH
+# per-type edge input: only that the edge exists (type and direction come from the channel)
+INF_EDGE_DIM = 1
+# column vector of the inferable view (9): [is Y, log(cat_size) / log(200), categorical converter mode (7)]
+INF_COL_DIM = 2 + len(CAT_CONV_MODES)
+
+
+@torch.no_grad()
+def inferable_view(batch: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+    """The batch reduced to information that is identifiable or leaves a clear statistical trace in the columns
+    (tiers A + B of the identifiability column of docs/delevopment/scm_info_exploration.csv).
+
+    The stage-1 prior adds no noise, so a non-root node is a deterministic function of its parents: function shapes
+    and the asymmetry of many-to-one functions are visible in the data. Kept, with its own input layout (no zero
+    padding of the full encoding):
+
+    - node vector (``INF_NODE_DIM``): hosts Y, #columns, categorical share, the node's merge and function types, and
+      its in- / out-degree over ``->`` edges of the projected graph. Merge / function are zeroed for nodes without an
+      incoming ``->`` edge: a node whose only parents are pure latent cannot be told from a root (its mechanism acts
+      on unobserved inputs), so keeping them would leak the true root flag;
+    - edges: the typed projected graph (``->``, ``<-``, ``<->``, so direction and causal vs. confounding), each edge
+      only with the feature "exists". Mechanisms along latent paths, bottleneck usage, latent hop and path counts are
+      dropped; the mechanism of a direct edge is already the child's node mechanism;
+    - pair targets: causal path / confounded only / independent, and the length of the shortest ``->`` path between
+      the two observed nodes in the projected graph (latent hops not counted). No common-ancestor distance, no path
+      functions.
+
+    Dropped: widths and their power sums, full-DAG degrees and the true root flag, everything about pure latent
+    nodes, and ``link_residual``.
+    """
+    adj = batch["adj"]
+    par = adj[:, ET_PARENT]  # [b, target, source]: source -> target
+    n_in, n_out = par.sum(-1), par.sum(-2)
+    s = batch["node_s"]
+    node_s = s.new_zeros(*s.shape[:2], INF_NODE_DIM)
+    node_s[..., :3] = s[..., [NODE_IS_Y, NODE_N_COLS, NODE_CAT_SHARE]]
+    has_par = (n_in > 0).to(s.dtype)[..., None]
+    node_s[..., INF_MERGE] = s[..., NODE_MERGE] * has_par
+    node_s[..., INF_FUNC] = s[..., NODE_FUNC] * has_par
+    node_s[..., INF_N_IN] = torch.log1p(n_in.to(s.dtype)) / _LOG_MAX_NODES
+    node_s[..., INF_N_OUT] = torch.log1p(n_out.to(s.dtype)) / _LOG_MAX_NODES
+    rel, _, _ = symmetric_pair_targets(batch)
+    d = hop_distance(par.transpose(1, 2))  # [b, a, b']: shortest -> path from a to b'
+    return {
+        **batch,
+        "node_s": node_s,
+        "edge_attr": adj[..., None].to(batch["edge_attr"].dtype),
+        "pair_rel": rel,
+        "pair_dir": torch.maximum(d, d.transpose(1, 2)),
+        "pair_anc": torch.zeros_like(batch["pair_anc"]),
+        "pair_fn": torch.zeros_like(batch["pair_fn"]),
+    }
+
+
+def inferable_col_x(col_x: torch.Tensor) -> torch.Tensor:
+    """Column vectors (..., 12) reduced to the inferable view (..., ``INF_COL_DIM``).
+
+    Keeps whether the column is Y, its number of categories and the categorical converter mode: neighbor (hard
+    boundary) vs. softmax (sampled) is the noise level of the column, and the sub-mode decides whether children see
+    the category or the continuous values behind it. The numerical mode (id vs. Kumaraswamy warping of what children
+    see) is dropped, it cannot be told from the nonlinearity of the children's functions.
+    """
+    cat0 = 2 + len(NUM_CONV_MODES)
+    return torch.cat([col_x[..., :2], col_x[..., cat0:]], dim=-1)
+
+
 class GraphSSL(nn.Module):
     """Dir-GINE encoder together with the edge dropping and the heads of the self-supervised tasks.
 
@@ -230,6 +401,17 @@ class GraphSSL(nn.Module):
         Add an embedding of ``residual_pair_features`` (which pairs could be a missing direct edge by the counts and
         widths each node misses) to the pair representation of the dropped-edge head. The counting is exact arithmetic
         on the input that message passing over log-scaled counts does not learn reliably.
+
+    identifiable : bool, default=False
+        Train and embed on ``identifiable_view`` of every batch: only information a table-only model could infer
+        enters the encoder and the targets (ablation X-4). Incompatible with ``link_residual``, whose counts and
+        widths are not identifiable. Kept for the run trained with it (gnn_r9_id_ep2); it reuses the full input
+        layout with the dropped fields zeroed.
+
+    inferable : bool, default=False
+        Train and embed on ``inferable_view`` of every batch: identifiable plus statistically inferable information
+        (ablation X-5), with its own smaller node / edge input layout. Exclusive with ``identifiable`` and
+        ``link_residual``.
     """
 
     def __init__(
@@ -247,14 +429,23 @@ class GraphSSL(nn.Module):
         link_refine: int = 0,
         transe_layers: int = 0,
         link_residual: bool = False,
+        identifiable: bool = False,
+        inferable: bool = False,
     ):
         super().__init__()
+        if (identifiable or inferable) and link_residual:
+            raise ValueError("link_residual reads node counts and widths, which the reduced views remove")
+        if identifiable and inferable:
+            raise ValueError("identifiable and inferable are exclusive views")
+        self.identifiable = identifiable
+        self.inferable = inferable
         self.p_edge = p_edge
         self.clean_view = clean_view
         self.loss_weights = loss_weights
         self.hard_negatives = hard_negatives
         self.p_edge_jitter = p_edge_jitter
-        self.encoder = DirGINE(d, n_layers, edge_mode=edge_mode)
+        dims = dict(node_dim=INF_NODE_DIM, edge_dim=INF_EDGE_DIM) if inferable else {}
+        self.encoder = DirGINE(d, n_layers, edge_mode=edge_mode, **dims)
         if nbf_layers > 0:
             n_rel = 1 if edge_mode == "symmetric" else 3
             self.nbf_query = nn.Parameter(torch.randn(d) * 0.1)  # marks the source node
@@ -265,7 +456,7 @@ class GraphSSL(nn.Module):
             pair_in = 3 * d
         self.node_head = _mlp(d, _NODE_HEAD_DIM)
         self.pair_mlp = _mlp(pair_in, d, 2 * d)
-        self.rel_head = nn.Linear(d, len(PAIR_REL_TYPES))
+        self.rel_head = nn.Linear(d, len(ID_PAIR_REL_TYPES if identifiable else PAIR_REL_TYPES))
         self.dist_head = nn.Linear(d, N_DIST_BUCKETS)
         self.anc_head = nn.Linear(d, N_ANC_BUCKETS)
         self.fn_head = nn.Linear(d, N_MECH)
@@ -275,7 +466,7 @@ class GraphSSL(nn.Module):
         # ends get from all other pairs (symmetric in the two ends)
         self.link_refine = nn.ModuleList(_mlp(d + 6, 2, d) for _ in range(link_refine))
         if transe_layers > 0:
-            self.transe_encoder = DirGINE(d, transe_layers, edge_mode=edge_mode)
+            self.transe_encoder = DirGINE(d, transe_layers, edge_mode=edge_mode, **dims)
             self.transe_rel = nn.Parameter(torch.randn(2, d) * 0.1)  # causal edge, confounding edge
             self.transe_gamma = nn.Parameter(torch.zeros(2))
             self.transe_scale = nn.Parameter(torch.ones(2))
@@ -308,8 +499,29 @@ class GraphSSL(nn.Module):
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
         """Reconstruction of every valid node's own vector (whether Y is hosted is an input, so it is not a target)."""
         o, s = out[node_mask], node_s[node_mask]
+        cols_loss = _mean_or_zero((o[:, _HEAD_COLS] - s[:, [NODE_N_COLS, NODE_CAT_SHARE]]).pow(2))
+        if self.identifiable:
+            # root / merge / function are not identifiable (E-5, E-6); only the column counts are left
+            return cols_loss, {"node/cols_mse": cols_loss.item()}
+        if self.inferable:
+            # inferable layout: no root flag; merge / function only where they are given (nodes with a -> parent)
+            has_mech = s[:, INF_MERGE].sum(-1) > 0
+            merge_target = s[has_mech, INF_MERGE].argmax(-1)
+            func_target = (s[has_mech, INF_FUNC] > 0).float()
+            loss = cols_loss
+            if has_mech.any():
+                loss = loss + F.cross_entropy(o[has_mech, _HEAD_MERGE], merge_target)
+                loss = loss + F.binary_cross_entropy_with_logits(o[has_mech, _HEAD_FUNC], func_target)
+            metrics = {
+                "node/cols_mse": cols_loss.item(),
+                "node/merge_acc": _acc(o[has_mech, _HEAD_MERGE], merge_target),
+                "node/func_bit_acc": ((o[has_mech, _HEAD_FUNC] > 0) == (func_target > 0.5)).float().mean().item()
+                if has_mech.any()
+                else float("nan"),
+            }
+            return loss, metrics
         loss = F.binary_cross_entropy_with_logits(o[:, _HEAD_ROOT], s[:, NODE_IS_ROOT])
-        loss = loss + _mean_or_zero((o[:, _HEAD_COLS] - s[:, [NODE_N_COLS, NODE_CAT_SHARE]]).pow(2))
+        loss = loss + cols_loss
         non_root = s[:, NODE_IS_ROOT] < 0.5
         merge_target = s[non_root, NODE_MERGE].argmax(-1)
         func_target = (s[non_root, NODE_FUNC] > 0).float()
@@ -371,42 +583,56 @@ class GraphSSL(nn.Module):
         return (rel >= 0) & upper
 
     def _pair_loss(self, z: torch.Tensor, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, Dict[str, float]]:
-        """Relation, path distance, common-ancestor distance and path functions, all defined on the full graph."""
-        rel, dist, fn = symmetric_pair_targets(batch)
+        """Relation, path distance, common-ancestor distance and path functions, all defined on the full graph.
+
+        In identifiable mode (``batch`` already passed through ``identifiable_view``): dependent / independent and the
+        skeleton hop distance only; the common-ancestor and path-function targets are empty there and skipped. In
+        inferable mode (``inferable_view``): causal path / confounded only / independent and the ``->`` hop distance
+        between observed nodes, also without common-ancestor and path-function targets.
+        """
+        if self.identifiable or self.inferable:
+            rel, dist, fn = batch["pair_rel"], batch["pair_dir"], None
+        else:
+            rel, dist, fn = symmetric_pair_targets(batch)
+        n_rel = self.rel_head.out_features
         valid = self._valid_pairs(batch)
         upper = torch.triu(torch.ones_like(valid[0]), diagonal=1)
 
-        counts = torch.bincount(rel[valid], minlength=len(PAIR_REL_TYPES)).float()
-        weight = counts.sum() / (len(PAIR_REL_TYPES) * counts.clamp(min=1))  # inverse frequency
+        counts = torch.bincount(rel[valid], minlength=n_rel).float()
+        weight = counts.sum() / (n_rel * counts.clamp(min=1))  # inverse frequency
         rel_logits = self.rel_head(z[valid])
         loss = F.cross_entropy(rel_logits, rel[valid], weight=weight) if valid.any() else z.sum() * 0
 
         path = (dist > 0) & upper
         dist_target = dist[path].clamp(max=N_DIST_BUCKETS) - 1
         dist_logits = self.dist_head(z[path])
-        fn_logits = self.fn_head(z[path])
-        fn_target = fn[path]
-        anc = (batch["pair_anc"] > 0) & upper
-        anc_target = batch["pair_anc"][anc].clamp(max=N_ANC_BUCKETS + 1) - 2
-        anc_logits = self.anc_head(z[anc])
         if path.any():
             loss = loss + F.cross_entropy(dist_logits, dist_target)
-            loss = loss + F.binary_cross_entropy_with_logits(fn_logits, fn_target)
-        if anc.any():
-            loss = loss + F.cross_entropy(anc_logits, anc_target)
+        nan = float("nan")
+        metrics = {"pair/dist_acc": _acc(dist_logits, dist_target)}
+        if fn is not None:
+            fn_logits = self.fn_head(z[path])
+            fn_target = fn[path]
+            anc = (batch["pair_anc"] > 0) & upper
+            anc_target = batch["pair_anc"][anc].clamp(max=N_ANC_BUCKETS + 1) - 2
+            anc_logits = self.anc_head(z[anc])
+            if path.any():
+                loss = loss + F.binary_cross_entropy_with_logits(fn_logits, fn_target)
+            if anc.any():
+                loss = loss + F.cross_entropy(anc_logits, anc_target)
+            fn_correct = (fn_logits > 0) == (fn_target > 0.5)
+            metrics |= {
+                "pair/anc_acc": _acc(anc_logits, anc_target),
+                "pair/fn_bit_acc": fn_correct.float().mean().item() if path.any() else nan,
+                "pair/fn_exact": fn_correct.all(-1).float().mean().item() if path.any() else nan,
+            }
 
         rel_pred = rel_logits.argmax(-1)
-        per_class = [(rel_pred[rel[valid] == c] == c).float().mean() for c in range(len(PAIR_REL_TYPES))]
+        per_class = [(rel_pred[rel[valid] == c] == c).float().mean() for c in range(n_rel)]
         per_class = [a.item() for a in per_class if not torch.isnan(a)]
-        fn_correct = (fn_logits > 0) == (fn_target > 0.5)
-        nan = float("nan")
-        metrics = {
+        metrics |= {
             "pair/rel_acc": _acc(rel_logits, rel[valid]),
             "pair/rel_balanced_acc": sum(per_class) / max(len(per_class), 1),
-            "pair/dist_acc": _acc(dist_logits, dist_target),
-            "pair/anc_acc": _acc(anc_logits, anc_target),
-            "pair/fn_bit_acc": fn_correct.float().mean().item() if path.any() else nan,
-            "pair/fn_exact": fn_correct.all(-1).float().mean().item() if path.any() else nan,
         }
         return loss, metrics
 
@@ -480,7 +706,10 @@ class GraphSSL(nn.Module):
         gone_causal = pos & ~kept & (link_target[:, 0] > 0.5)
         gone_conf = pos & ~kept & (link_target[:, 1] > 0.5)
         # direct DAG edge (shortest latent path of 1 hop) vs. a causal edge mediated by latent nodes
-        direct = adj[:, ET_PARENT] & (batch["edge_attr"][:, ET_PARENT, ..., N_MECH + 1] < 1.5)
+        if batch["edge_attr"].shape[-1] > N_MECH + 1:
+            direct = adj[:, ET_PARENT] & (batch["edge_attr"][:, ET_PARENT, ..., N_MECH + 1] < 1.5)
+        else:  # inferable view: hop counts are not part of the input, the direct / mediated split is not reported
+            direct = torch.zeros_like(adj[:, ET_PARENT])
         gone_direct = gone_causal & (direct | direct.transpose(1, 2))[cand]
         metrics = {
             "link/exist_acc": _rate(torch.ones_like(pos), exist_right),
@@ -515,6 +744,7 @@ class GraphSSL(nn.Module):
         With ``clean_view`` the encoder runs twice: the node and pair targets, which are defined on the full graph,
         are learned on the uncorrupted graph, and only the dropped-edge prediction uses the corrupted one.
         """
+        batch = self._view(batch)
         adj_in, drop_par, drop_conf = self._drop_edges(batch["adj"])
         h, e, adj_used = self.encoder(batch["node_s"], adj_in, batch["edge_attr"], return_edges=True)
         z_drop = self.pair_repr(h, e, adj_used, batch["node_mask"])
@@ -550,10 +780,19 @@ class GraphSSL(nn.Module):
     @torch.no_grad()
     def pair_repr_full(self, batch: Dict[str, torch.Tensor]) -> torch.Tensor:
         """Pair representations of the uncorrupted graphs (used by the analysis), shape (B, H, H, d)."""
+        batch = self._view(batch)
         h, e, adj = self.encoder(batch["node_s"], batch["adj"], batch["edge_attr"], return_edges=True)
         return self.pair_repr(h, e, adj, batch["node_mask"])
 
     @torch.no_grad()
     def embed(self, batch: Dict[str, torch.Tensor]) -> torch.Tensor:
         """SCM node representations of the uncorrupted graphs, shape (B, H, d)."""
+        batch = self._view(batch)
         return self.encoder(batch["node_s"], batch["adj"], batch["edge_attr"])
+
+    def _view(self, batch: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
+        if self.identifiable:
+            return identifiable_view(batch)
+        if self.inferable:
+            return inferable_view(batch)
+        return batch
