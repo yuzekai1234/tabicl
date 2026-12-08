@@ -77,7 +77,7 @@ class ColumnEncoder(nn.Module):
     set_nhead : int, default=8
 
     pair_rank : int, default=32
-        Rank r of the row-pooled pair statistic ``B_ij``.
+        Rank r of the row-pooled pair statistic ``B_ij``; 0 drops ``B_ij`` (ablation).
 
     pair_dim : int, default=128
         Size of the pair representation ``r_ij``.
@@ -205,8 +205,9 @@ class ColumnEncoder(nn.Module):
         )
         self.set_out_ln = nn.LayerNorm(set_dim, bias=not bias_free_ln)
 
-        # Pair readout
-        self.pair_proj = nn.Linear(embed_dim, pair_rank, bias=False)
+        # Pair readout (pair_rank = 0: ablation without the row-pooled statistic B_ij)
+        self.pair_rank = pair_rank
+        self.pair_proj = nn.Linear(embed_dim, pair_rank, bias=False) if pair_rank > 0 else None
         self.pair_mlp = nn.Sequential(
             nn.Linear(2 * set_dim + pair_rank, 2 * pair_dim),
             nn.GELU(),
@@ -361,15 +362,17 @@ class ColumnEncoder(nn.Module):
         # Pair statistic B_ij: correlation over rows of r learned projections of the two tokens. Hop distance and
         # direct-effect strength are about how strongly two columns depend on each other; h_i and h_j are pooled
         # separately, so their joint behaviour over the same rows is easier to read from this second-order term.
-        with torch.autocast(device_type=X.device.type, enabled=False):
-            a = self.pair_proj(u.float())  # (B, n, N, r)
-            a = a - a.mean(dim=1, keepdim=True)
-            cov = torch.einsum("btir,btjr->bijr", a, a) / n  # (B, N, N, r)
-            std = (a.square().mean(dim=1) + 1e-6).sqrt()  # (B, N, r); constant columns give B_ij ~ 0
-            corr = cov / (std[:, :, None] * std[:, None, :])
-
         hi, hj = h[:, :, None], h[:, None, :]
-        feat = torch.cat([hi + hj, hi * hj, corr.to(h.dtype)], dim=-1)  # symmetric in (i, j)
+        feats = [hi + hj, hi * hj]  # symmetric in (i, j)
+        if self.pair_proj is not None:
+            with torch.autocast(device_type=X.device.type, enabled=False):
+                a = self.pair_proj(u.float())  # (B, n, N, r)
+                a = a - a.mean(dim=1, keepdim=True)
+                cov = torch.einsum("btir,btjr->bijr", a, a) / n  # (B, N, N, r)
+                std = (a.square().mean(dim=1) + 1e-6).sqrt()  # (B, N, r); constant columns give B_ij ~ 0
+                corr = cov / (std[:, :, None] * std[:, None, :])
+            feats.append(corr.to(h.dtype))
+        feat = torch.cat(feats, dim=-1)
         r = self.pair_out_ln(self.pair_mlp(feat))  # (B, N, N, pair_dim)
 
         return {"h": h, "r": r, "token_mask": token_valid}
@@ -413,6 +416,20 @@ class ColSSL(nn.Module):
         out = self.encoder(X, y, d)
         logits = {t.key: self.heads[t.key](out["h"] if t.level == "col" else out["r"]) for t in self.tasks}
         return out, logits
+
+    def freeze_backbone(self) -> int:
+        """Freezes the modules copied from TabICL and the Y-token type vector, so only the readout trains.
+
+        With every TF_row input frozen, autograd keeps no TF_col / TF_row activations, which also makes the forward
+        cheaper. Returns the number of frozen parameters.
+        """
+        prefixes = tuple("encoder." + p for p in PRETRAINED_PREFIXES) + ("encoder.y_type",)
+        n = 0
+        for name, p in self.named_parameters():
+            if name.startswith(prefixes):
+                p.requires_grad_(False)
+                n += p.numel()
+        return n
 
     def param_groups(self, lr: float, backbone_lr: Optional[float], weight_decay: float) -> List[dict]:
         """AdamW parameter groups: pretrained TF_col / TF_row at ``backbone_lr``, everything else at ``lr``.

@@ -41,6 +41,7 @@ from tabicl._colssl import (
     load_col_ssl,
     make_micro_batch,
     micro_batch_indices,
+    passthrough,
     ssl_loss,
 )
 
@@ -132,7 +133,10 @@ def _evaluate(
     bins = {f"d{lo + 1}-{hi}" if hi < 10**9 else f"d>{lo}": (lo, hi) for lo, hi in zip(edges[:-1], edges[1:])}
     metrics = {"all": SSLMetrics(model.tasks)} | ({name: SSLMetrics(model.tasks) for name in bins} if d_bins else {})
     losses = []
-    for batch in DataLoader(SSLBatchFiles(files, shuffle=False), batch_size=None, num_workers=args.num_workers):
+    loader = DataLoader(
+        SSLBatchFiles(files, shuffle=False), batch_size=None, num_workers=args.num_workers, collate_fn=passthrough
+    )
+    for batch in loader:
         for X, y, d, targets in _micro_batches(batch, eval_args, keys, generator):
             X, y, d, targets = _to_device(X, y, d, targets, device)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=args.amp):
@@ -167,8 +171,12 @@ def train(args: argparse.Namespace) -> None:
     ckpt_dir = args.ckpt_dir or DATA_ROOT / "checkpoints" / "col_ssl" / args.name
     ckpt_dir.mkdir(parents=True, exist_ok=True)
 
-    train_files = list_batch_files(args.prior_dir, _label_dir(args.prior_dir, args.label_dir), args.max_train_files)
+    train_files = list_batch_files(args.prior_dir, _label_dir(args.prior_dir, args.label_dir))[args.train_file_start :]
+    if args.max_train_files:
+        train_files = train_files[: args.max_train_files]
     val_files = list_batch_files(args.val_prior_dir, _label_dir(args.val_prior_dir, args.val_label_dir), args.val_max_files)
+    # files the encoder trains on, evaluated like val: the gap to val measures how much the encoder memorizes
+    train_eval_files = train_files[: args.train_eval_files]
     train_set = SSLBatchFiles(train_files, shuffle=True, seed=args.seed)
 
     tasks = default_tasks(hop_k=args.hop_k, keys=args.tasks)
@@ -187,6 +195,10 @@ def train(args: argparse.Namespace) -> None:
     else:
         encoder, backbone_lr = ColumnEncoder.from_tabicl_checkpoint(args.init_ckpt, **enc_kwargs), args.backbone_lr
     model = ColSSL(encoder, tasks).to(device)
+    if args.freeze_backbone:
+        if backbone_lr is None:
+            raise SystemExit("--freeze_backbone needs a pretrained --init_ckpt")
+        print(f"froze {model.freeze_backbone() / 1e6:.2f}M TF_col / TF_row parameters", flush=True)
     opt = torch.optim.AdamW(model.param_groups(args.lr, backbone_lr, args.weight_decay), betas=(0.9, 0.95))
 
     steps_per_epoch = len(train_files) // args.files_per_step
@@ -201,9 +213,10 @@ def train(args: argparse.Namespace) -> None:
         opt.load_state_dict(ckpt["optimizer"])
         step = ckpt["step"]
         print(f"resuming {args.name} at step {step}", flush=True)
-    n_params = sum(p.numel() for p in model.parameters())
+    n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(
-        f"{len(train_files)} train files, {len(val_files)} val files, {total} steps, {n_params / 1e6:.2f}M parameters, "
+        f"{len(train_files)} train files ({train_files[0][0].name} ..), {len(val_files)} val files, {total} steps, "
+        f"{n_params / 1e6:.2f}M trainable parameters, "
         f"tasks {[t.feat_id or t.y_id for t in tasks]}",
         flush=True,
     )
@@ -227,6 +240,7 @@ def train(args: argparse.Namespace) -> None:
             batch_size=None,
             num_workers=args.num_workers,
             prefetch_factor=4 if args.num_workers > 0 else None,
+            collate_fn=passthrough,
         )
         skip = step - epoch * steps_per_epoch  # files already used in this epoch before a resume
         file_iter = iter(loader)
@@ -265,6 +279,11 @@ def train(args: argparse.Namespace) -> None:
                 _print_metrics("  val", m)
                 if run is not None:
                     swanlab.log({f"val/{k}": v for k, v in m.items()}, step=step)
+                if train_eval_files:
+                    m = _evaluate(model, train_eval_files, args, device)
+                    _print_metrics("  train files", m)
+                    if run is not None:
+                        swanlab.log({f"train_eval/{k}": v for k, v in m.items()}, step=step)
                 save()
             elif step % args.save_every == 0:
                 save()
@@ -307,8 +326,15 @@ def main() -> None:
     p.add_argument("--label_dir", type=Path, default=None, help="Default: col_ssl_labels/<prior dir name>")
     p.add_argument("--val_prior_dir", type=Path, default=DEFAULT_VAL)
     p.add_argument("--val_label_dir", type=Path, default=None)
+    p.add_argument(
+        "--train_file_start",
+        type=int,
+        default=0,
+        help="Skip the first prior files (e.g. 3000: from-scratch 3000-step injection runs train on files 0-2999)",
+    )
     p.add_argument("--max_train_files", type=int, default=None)
     p.add_argument("--val_max_files", type=int, default=20)
+    p.add_argument("--train_eval_files", type=int, default=20, help="Training files also evaluated at every eval")
     p.add_argument("--ckpt_dir", type=Path, default=None, help="Default: checkpoints/col_ssl/<name>")
     p.add_argument("--init_ckpt", default=str(DEFAULT_INIT), help="TabICL checkpoint for TF_col / TF_row, or 'none'")
     # tasks
@@ -324,7 +350,8 @@ def main() -> None:
     p.add_argument("--row_rope", type=_str2bool, default=True, help="Keep TF_row's RoPE over column positions")
     p.add_argument("--set_num_blocks", type=int, default=3)
     p.add_argument("--set_dim", type=int, default=256)
-    p.add_argument("--pair_rank", type=int, default=32)
+    p.add_argument("--pair_rank", type=int, default=32, help="Rank of the row-pooled pair statistic, 0 = none")
+    p.add_argument("--freeze_backbone", type=_str2bool, default=False, help="Freeze TF_col / TF_row from --init_ckpt")
     p.add_argument("--pair_dim", type=int, default=128)
     p.add_argument("--recompute", type=_str2bool, default=False)
     # data and augmentation

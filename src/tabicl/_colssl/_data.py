@@ -67,7 +67,10 @@ def load_prior_file(path: Path) -> Dict[str, Tensor]:
 class SSLBatchFiles(IterableDataset):
     """Yields one prior batch file with its labels at a time, in a shuffled order per epoch.
 
-    Use with ``DataLoader(batch_size=None)``; workers read disjoint files. Call ``set_epoch`` before every epoch.
+    Use with ``DataLoader(batch_size=None, collate_fn=passthrough)``; workers read disjoint files. Call ``set_epoch``
+    before every epoch. Labels are yielded as numpy arrays: a worker sends every tensor through its own shared-memory
+    file descriptor, and the ~64 x 4 small label tensors per file exhaust the default limit of 1024 open files, while
+    numpy arrays are simply pickled. ``passthrough`` keeps the default collate from turning them back into tensors.
 
     Parameters
     ----------
@@ -105,8 +108,13 @@ class SSLBatchFiles(IterableDataset):
             labels = torch.load(label_file, map_location="cpu", weights_only=True)
             if len(labels) != len(batch["d"]):
                 raise ValueError(f"{label_file} has {len(labels)} datasets, {prior_file} has {len(batch['d'])}")
-            batch["labels"] = labels
+            batch["labels"] = [{k: v.numpy() for k, v in row.items()} for row in labels]
             yield batch
+
+
+def passthrough(item):
+    """DataLoader ``collate_fn`` that returns the item unchanged (see ``SSLBatchFiles``)."""
+    return item
 
 
 # ---- micro batches
@@ -156,6 +164,7 @@ def collate_labels(
         sample = next((row[key] for row in labels if key in row), None)
         if sample is None:
             continue
+        sample = torch.as_tensor(sample)
         is_pair, is_float = sample.dim() == 2, sample.is_floating_point()
         shape = (B, N, N) if is_pair else (B, N)
         t = torch.full(shape, float("nan"), dtype=torch.float32) if is_float else torch.full(shape, -1, dtype=torch.long)
@@ -163,7 +172,7 @@ def collate_labels(
             if key not in row:
                 continue
             n_feat = int(d[b])
-            lab = row[key]
+            lab = torch.as_tensor(row[key])  # numpy from SSLBatchFiles or tensors
             if lab.shape[0] != n_feat + 1:
                 raise ValueError(f"label '{key}' of dataset {b} covers {lab.shape[0] - 1} features, table has {n_feat}")
             order = torch.cat([torch.tensor([n_feat]), perm[b, :n_feat]])  # Y first
