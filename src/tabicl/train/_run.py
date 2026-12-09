@@ -272,7 +272,22 @@ class Trainer:
             if self.config.graph_y_col_x:
                 self.model_config["graph_y_col_x"] = True
 
+        # column-SSL injection (research option): frozen column encoder inside the model, computed on the fly
+        self.use_colssl = self.config.colssl_ckpt is not None
+        colssl_ckpt = None
+        if self.use_colssl:
+            if self.config.graph_inject_col or self.config.graph_inject_rel or self.config.graph_order_cols:
+                raise ValueError("--colssl_ckpt cannot be combined with --graph_inject_col / _rel / --graph_order_cols.")
+            colssl_ckpt = torch.load(self.config.colssl_ckpt, map_location="cpu", weights_only=False)
+            self.model_config.update(
+                colssl_encoder={**colssl_ckpt["encoder_config"], "recompute": False},
+                colssl_max_rows=self.config.colssl_max_rows,
+            )
+
         model = TabICL(**self.model_config)
+        if self.use_colssl:
+            self._load_colssl_encoder(model, colssl_ckpt)
+            model.colssl_shuffle = self.config.graph_shuffle
         model.to(device=self.config.device)
 
         if self.master_process:
@@ -497,6 +512,26 @@ class Trainer:
             print(f"Error parsing checkpoint filenames: {e}")
             return None
 
+    def _load_colssl_encoder(self, model: TabICL, colssl_ckpt: dict) -> None:
+        """Loads the frozen column encoder: the SSL-trained weights, or for --colssl_untrained only the TabICL
+        weights it started from (column-set transformer and pair readout stay randomly initialized)."""
+        encoder = model.col_encoder
+        if self.config.colssl_untrained:
+            init_ckpt = colssl_ckpt.get("args", {}).get("init_ckpt")
+            if not init_ckpt or str(init_ckpt).lower() == "none":
+                raise ValueError(f"{self.config.colssl_ckpt} was trained from scratch; --colssl_untrained needs an init_ckpt")
+            state = torch.load(init_ckpt, map_location="cpu", weights_only=True)["state_dict"]
+            encoder.load_tabicl_weights(state)
+            source = f"untrained (TabICL weights of {init_ckpt})"
+        else:
+            prefix = "encoder."
+            state = {k[len(prefix) :]: v for k, v in colssl_ckpt["state_dict"].items() if k.startswith(prefix)}
+            encoder.load_state_dict(state)
+            source = f"SSL step {colssl_ckpt.get('step')}"
+        if self.master_process:
+            n = sum(p.numel() for p in encoder.parameters())
+            print(f"Column encoder from {self.config.colssl_ckpt}: {source}, {n} frozen parameters")
+
     def load_checkpoint(self):
         """Load model and training state from checkpoint.
 
@@ -521,10 +556,11 @@ class Trainer:
         if "state_dict" not in checkpoint:
             raise ValueError("Checkpoint does not contain model state")
 
-        if self.use_graph and self.config.only_load_model:
-            # continuing a baseline without graph injection: only the (zero-initialized) injector may be missing
+        if (self.use_graph or self.use_colssl) and self.config.only_load_model:
+            # continuing a baseline without graph injection: only the (zero-initialized) injector may be missing, and
+            # the column encoder, which keeps the weights loaded from --colssl_ckpt
             missing, unexpected = self.raw_model.load_state_dict(checkpoint["state_dict"], strict=False)
-            bad = [k for k in missing if not k.startswith("graph_injector.")] + list(unexpected)
+            bad = [k for k in missing if not k.startswith(("graph_injector.", "col_encoder."))] + list(unexpected)
             if bad:
                 raise RuntimeError(f"Checkpoint does not match the model: {bad[:10]}")
             if missing and self.master_process:
@@ -785,6 +821,8 @@ class Trainer:
         micro_X = micro_X.to(self.config.device)
         micro_y = micro_y.to(self.config.device)
         micro_d = micro_d.to(self.config.device)
+        if self.use_colssl:
+            model_kwargs["col_d"] = micro_d
 
         y_train = micro_y[:, :train_size]
         y_test = micro_y[:, train_size:]

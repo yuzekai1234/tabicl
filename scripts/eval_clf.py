@@ -112,10 +112,11 @@ def iter_talent(args):
     for _, r in meta.iterrows():
         Xtr, ytr = _load_talent(r.folder, "train")
         Xte, yte = _load_talent(r.folder, "test")
-        seed = _seed(r["name"], 0)
+        name = r.folder  # the name column is empty for 63 TALENT datasets (read as NaN)
+        seed = _seed(name, 0)
         tr = _subsample(np.arange(len(ytr)), ytr, args.max_train, seed)
         te = _subsample(np.arange(len(yte)), yte, args.max_test, seed + 1)
-        yield r["name"], 0, Xtr.iloc[tr], ytr[tr], Xte.iloc[te], yte[te]
+        yield name, 0, Xtr.iloc[tr], ytr[tr], Xte.iloc[te], yte[te]
 
 
 SUITES = {"val": iter_val, "tabarena": iter_tabarena, "talent": iter_talent}

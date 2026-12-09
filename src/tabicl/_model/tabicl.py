@@ -10,7 +10,7 @@ from .learning import ICLearning
 from .quantile_dist import QuantileToDistribution
 from .kv_cache import TabICLCache
 from .inference_config import InferenceConfig
-from .graph_inject import GraphInjector, order_columns_by_node
+from .graph_inject import ColInjector, GraphInjector, order_columns_by_node
 
 
 class TabICL(nn.Module):
@@ -177,6 +177,16 @@ class TabICL(nn.Module):
 
     graph_y_col_x : bool, default=False
         Research option: also inject Y's own column vector into every column (see ``GraphInjector``).
+
+    colssl_encoder : dict, optional
+        Research option: config of a frozen self-supervised column encoder (``tabicl._colssl.ColumnEncoder``). The
+        training forward then computes column and column-pair representations from the training rows of every
+        table and injects them with ``ColInjector``; it requires ``col_d``. The encoder weights are part of the
+        state dict but never trained (``requires_grad=False``). Exclusive with ``graph_inject_col/rel``.
+
+    colssl_max_rows : int, default=512
+        The encoder reads at most this many training rows (the first ones; prior rows are i.i.d.), as in its
+        self-supervised training.
     """
 
     def __init__(
@@ -235,6 +245,8 @@ class TabICL(nn.Module):
         graph_order_cols: bool = False,
         graph_col_dim: int = 12,
         graph_y_col_x: bool = False,
+        colssl_encoder: Optional[dict] = None,
+        colssl_max_rows: int = 512,
     ):
         super().__init__()
         icl_dim = embed_dim * row_num_cls  # CLS tokens are concatenated for ICL
@@ -354,6 +366,31 @@ class TabICL(nn.Module):
         else:
             self.graph_injector = None
 
+        # Column-SSL injection: the frozen encoder lives inside the model, so checkpoints are self-contained and the
+        # representations always follow the column order the model sees (no export / alignment)
+        self.colssl_max_rows = colssl_max_rows
+        self.colssl_shuffle = False  # control: set by the trainer / evaluation, not part of the config
+        if colssl_encoder is not None:
+            if graph_inject_col or graph_inject_rel or graph_order_cols:
+                raise ValueError("colssl_encoder cannot be combined with the graph_* injection options.")
+            from tabicl._colssl._model import ColumnEncoder  # lazy: tabicl._colssl imports tabicl._model
+
+            self.col_encoder = ColumnEncoder(**colssl_encoder)
+            self.col_encoder.requires_grad_(False)
+            self.graph_injector = ColInjector(
+                embed_dim=embed_dim,
+                col_num_blocks=col_num_blocks,
+                row_nhead=row_nhead,
+                feature_group=col_feature_group,
+                feature_group_size=col_feature_group_size,
+                num_cls=row_num_cls,
+                row_num_blocks=row_num_blocks,
+                col_dim=self.col_encoder.set_dim,
+                pair_dim=self.col_encoder.pair_dim,
+            )
+        else:
+            self.col_encoder = None
+
         # KV cache for efficient inference
         self._cache: Optional[TabICLCache] = None
 
@@ -366,6 +403,49 @@ class TabICL(nn.Module):
         """Clear the stored cache."""
         self._cache = None
 
+    @torch.no_grad()
+    def _colssl_inputs(self, X: Tensor, y_train: Tensor, col_d: Tensor) -> Dict[str, Tensor]:
+        """Column and column-pair representations of the frozen column encoder for ``ColInjector``.
+
+        Parameters
+        ----------
+        X : Tensor of shape (B, T, H)
+            Training rows first.
+
+        y_train : Tensor of shape (B, train_size)
+
+        col_d : Tensor of shape (B,)
+            Number of real feature columns of every table.
+
+        Returns
+        -------
+        dict of Tensor
+            ``col_mask`` (B, H), ``col_h`` (B, H, set_dim), ``y_rel`` (B, H, pair_dim), ``pair_z`` (B, H, H, pair_dim).
+        """
+        B, _, H = X.shape
+        n = min(y_train.shape[1], self.colssl_max_rows)  # test rows never reach the encoder
+        # the encoder's own Y token is a max_classes one-hot: fold the classes of larger tables (inference only; the
+        # backbone keeps the original labels and its hierarchical many-class path)
+        y_enc = y_train[:, :n] % self.max_classes
+        out = self.col_encoder(X[:, :n], y_enc, col_d)
+        h, r = out["h"], out["r"]  # token 0 = Y, tokens 1..H = columns
+        cols = {
+            "col_mask": torch.arange(H, device=X.device)[None, :] < col_d[:, None],
+            "col_h": h[:, 1:],
+            "y_rel": r[:, 1:, 0],
+            "pair_z": r[:, 1:, 1:],
+        }
+        if self.colssl_shuffle:
+            # control: every table's representations go to randomly permuted columns (pairs follow), padding stays
+            keys = torch.rand(B, H, device=X.device)
+            keys = torch.where(cols["col_mask"], keys, 2.0 + torch.arange(H, device=X.device, dtype=keys.dtype))
+            perm = keys.argsort(dim=1)
+            for k in ("col_h", "y_rel"):
+                cols[k] = cols[k].gather(1, perm[..., None].expand_as(cols[k]))
+            p = cols["pair_z"].gather(1, perm[:, :, None, None].expand_as(cols["pair_z"]))
+            cols["pair_z"] = p.gather(2, perm[:, None, :, None].expand_as(p))
+        return cols
+
     def _train_forward(
         self,
         X: Tensor,
@@ -373,6 +453,7 @@ class TabICL(nn.Module):
         d: Optional[Tensor] = None,
         embed_with_test: bool = False,
         graph: Optional[Dict[str, Tensor]] = None,
+        col_d: Optional[Tensor] = None,
     ) -> Tensor:
         """Column-wise embedding -> row-wise interaction -> dataset-wise in-context learning for training.
 
@@ -400,6 +481,10 @@ class TabICL(nn.Module):
             Per-column SCM graph information padded to H columns (see ``GraphInjector.forward``). Required if and
             only if the model was built with graph injection.
 
+        col_d : Optional[Tensor], default=None
+            Number of real feature columns per table, required with ``colssl_encoder`` (``d`` itself is None in the
+            v2 recipe, which treats padded columns as data).
+
         Returns
         -------
         Tensor
@@ -425,6 +510,11 @@ class TabICL(nn.Module):
                 X, graph = order_columns_by_node(X, graph)
             if self.graph_injector is not None:
                 summaries, ind_films, col_residual, attn_bias = self.graph_injector(graph, H)
+        if self.col_encoder is not None:
+            if col_d is None:
+                raise ValueError("A model with colssl_encoder needs col_d (the number of features per table).")
+            cols = self._colssl_inputs(X, y_train, col_d)
+            summaries, ind_films, col_residual, attn_bias = self.graph_injector(cols, H)
 
         # Column-wise embedding -> Row-wise interaction
         representations = self.row_interactor(
@@ -443,6 +533,56 @@ class TabICL(nn.Module):
 
         # Dataset-wise in-context learning
         return self.icl_predictor(representations, y_train=y_train)
+
+    @torch.no_grad()
+    def _colssl_representations(
+        self, X: Tensor, y_train: Tensor, embed_with_test: bool, inference_config: InferenceConfig
+    ) -> Tensor:
+        """Row representations of a column-SSL injected model at inference (real tables, no padded columns).
+
+        The InferenceManagers of ColEmbedding / RowInteraction carry no injection terms, so the column and row stages
+        run their training-style forward with the ColInjector outputs, one table (ensemble member) at a time and
+        TF_row in row chunks whose broadcast attention bias stays around 2^28 elements. Feature shuffles need no
+        special handling: every ensemble member is a full table whose columns the encoder sees in that order.
+
+        Parameters
+        ----------
+        X : Tensor of shape (B, T, H)
+
+        y_train : Tensor of shape (B, train_size)
+
+        embed_with_test : bool
+
+        inference_config : InferenceConfig
+            Only ``COL_CONFIG.use_amp`` is used (autocast as in the regular inference managers).
+
+        Returns
+        -------
+        Tensor
+            Row representations of shape (B, T, C*E).
+        """
+        B, T, H = X.shape
+        use_amp = dict(inference_config.COL_CONFIG).get("use_amp", True) and X.device.type != "cpu"
+        col_d = torch.full((1,), H, device=X.device)
+        row_chunk = max(1, 2**28 // (self.row_nhead * (H + self.row_num_cls) ** 2))  # bias (rows, nhead, H+C, H+C)
+        reps = []
+        with torch.autocast(device_type=X.device.type, enabled=use_amp):
+            for b in range(B):
+                Xb, yb = X[b : b + 1], y_train[b : b + 1]
+                _, ind_films, col_residual, attn_bias = self.graph_injector(self._colssl_inputs(Xb, yb, col_d), H)
+                emb = self.col_embedder._train_forward(
+                    Xb, yb, None, embed_with_test, None, ind_films, col_residual
+                )  # (1, T, G+C, E)
+                reps.append(
+                    torch.cat(
+                        [
+                            self.row_interactor._train_forward(emb[:, t : t + row_chunk], None, attn_bias)
+                            for t in range(0, T, row_chunk)
+                        ],
+                        dim=1,
+                    )
+                )
+        return torch.cat(reps)
 
     def _inference_forward(
         self,
@@ -505,16 +645,19 @@ class TabICL(nn.Module):
             inference_config = InferenceConfig()
 
         # Column-wise embedding -> Row-wise interaction
-        representations = self.row_interactor(
-            self.col_embedder(
-                X,
-                y_train=y_train,
-                embed_with_test=embed_with_test,
-                feature_shuffles=feature_shuffles,
-                mgr_config=inference_config.COL_CONFIG,
-            ),
-            mgr_config=inference_config.ROW_CONFIG,
-        )
+        if self.col_encoder is not None:
+            representations = self._colssl_representations(X, y_train, embed_with_test, inference_config)
+        else:
+            representations = self.row_interactor(
+                self.col_embedder(
+                    X,
+                    y_train=y_train,
+                    embed_with_test=embed_with_test,
+                    feature_shuffles=feature_shuffles,
+                    mgr_config=inference_config.COL_CONFIG,
+                ),
+                mgr_config=inference_config.ROW_CONFIG,
+            )
 
         # Dataset-wise in-context learning
         out = self.icl_predictor(
@@ -538,6 +681,7 @@ class TabICL(nn.Module):
         softmax_temperature: float = 0.9,
         inference_config: Optional[InferenceConfig] = None,
         graph: Optional[Dict[str, Tensor]] = None,
+        col_d: Optional[Tensor] = None,
     ) -> Tensor:
         """Column-wise embedding -> row-wise interaction -> dataset-wise in-context learning.
 
@@ -579,6 +723,10 @@ class TabICL(nn.Module):
             Per-column SCM graph information for graph injection (research option). Supported only in training
             mode; evaluate such a model with the training forward under ``torch.no_grad()``.
 
+        col_d : Optional[Tensor], default=None
+            Number of real feature columns per table for column-SSL injection (research option, training forward;
+            inference tables have no padded columns and need none).
+
         Returns
         -------
         Tensor
@@ -598,7 +746,7 @@ class TabICL(nn.Module):
         """
 
         if self.training:
-            out = self._train_forward(X, y_train, d=d, embed_with_test=embed_with_test, graph=graph)
+            out = self._train_forward(X, y_train, d=d, embed_with_test=embed_with_test, graph=graph, col_d=col_d)
         else:
             if graph is not None or self.uses_graph:
                 raise NotImplementedError("Graph injection is only supported in the training forward.")

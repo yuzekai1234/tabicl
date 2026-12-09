@@ -21,11 +21,18 @@
 #   - STEPS=3000 (was 2000): extends the cosine horizon so effective updates continue past step 1000.
 #   - Optional ORDER_COLS=True (--graph_order_cols) and GRAPH_FREEZE_STEPS (--graph_freeze_steps).
 #
+# Column-SSL injection (COLSSL_CKPT=<scripts/train_col_ssl.py checkpoint>): instead of exported GNN representations,
+# a frozen column encoder inside the model computes column / column-pair representations from the training rows on
+# the fly and ColInjector feeds them into the same v2 entry points (no GRAPH_DIR). MODE=inject / shuffle / base as
+# above, plus MODE=untrained: same encoder with only its TabICL init weights (control for the SSL training itself).
+#
 # Usage:
 #   MODE=inject NUM_GPUS=4 bash scripts/train_v2_clf_stage1_inject.sh
 #   MODE=inject ORDER_COLS=True NUM_GPUS=4 bash scripts/train_v2_clf_stage1_inject.sh
 #   MODE=inject GRAPH_RUN=labels_v1 GRAPH_DIM=24 NUM_GPUS=8 bash scripts/train_v2_clf_stage1_inject.sh
 #   MODE=inject FROM_SCRATCH=True STEPS=10000 LR=8e-4 GRAPH_LR=8e-4 NUM_GPUS=4 bash scripts/train_v2_clf_stage1_inject.sh
+#   MODE=inject COLSSL_CKPT=$DATA_ROOT/checkpoints/col_ssl/colssl_e1_init10k/last.ckpt FROM_SCRATCH=True LR=8e-4 \
+#       GRAPH_LR=8e-4 NUM_GPUS=4 bash scripts/train_v2_clf_stage1_inject.sh
 
 MODE=${MODE:-inject}
 NUM_GPUS=${NUM_GPUS:-4}
@@ -50,24 +57,42 @@ GRAPH_COL_DIM=${GRAPH_COL_DIM:-12}
 Y_COL_X=${Y_COL_X:-False}
 GRAPH_DIR=$DATA_ROOT/gnn_emb/$GRAPH_RUN/clf_stage1_10k_gp16_graphs
 BASE_CKPT=$DATA_ROOT/checkpoints/tabiclv2-clf/stage1_gp16/step-10000.ckpt
+COLSSL_CKPT=${COLSSL_CKPT:-}                               # set: column-SSL injection instead of GRAPH_RUN
+COLSSL_MAX_ROWS=${COLSSL_MAX_ROWS:-512}
 
 TAG="v2"
 if [[ $ORDER_COLS == True ]]; then TAG="${TAG}_ord"; fi
 if [[ $FROM_SCRATCH == True ]]; then TAG="${TAG}_scratch"; fi
-if [[ $GRAPH_RUN != gnn_r9_res_ep10 ]]; then TAG="${TAG}_${GRAPH_RUN}"; fi
-if [[ $Y_COL_X == True ]]; then TAG="${TAG}_ycol"; fi
+if [[ -n $COLSSL_CKPT ]]; then
+    TAG="${TAG}_$(basename $(dirname $COLSSL_CKPT))"       # e.g. v2_scratch_colssl_e1_init10k
+else
+    if [[ $GRAPH_RUN != gnn_r9_res_ep10 ]]; then TAG="${TAG}_${GRAPH_RUN}"; fi
+    if [[ $Y_COL_X == True ]]; then TAG="${TAG}_ycol"; fi
+fi
 RUN_NAME=${RUN_NAME:-stage1_${TAG}_${MODE}_s${STEPS}}
 # new dir per run: the trainer resumes from the latest step-*.ckpt in checkpoint_dir
 CKPT_DIR=${CKPT_DIR:-$DATA_ROOT/checkpoints/tabiclv2-clf/inject/$RUN_NAME}
 
 COMMON_GRAPH="--graph_dir $GRAPH_DIR --graph_dim $GRAPH_DIM --graph_col_dim $GRAPH_COL_DIM --graph_y_col_x $Y_COL_X --graph_col_v2 $COL_V2 --graph_rel_v2 $REL_V2 --graph_order_cols $ORDER_COLS --graph_lr $GRAPH_LR --graph_freeze_steps $GRAPH_FREEZE_STEPS"
-case $MODE in
-    inject)  GRAPH_ARGS="$COMMON_GRAPH --graph_inject_col True --graph_inject_rel True" ;;
-    shuffle) GRAPH_ARGS="$COMMON_GRAPH --graph_inject_col True --graph_inject_rel True --graph_shuffle True" ;;
-    order)   GRAPH_ARGS="--graph_dir $GRAPH_DIR --graph_order_cols True" ;;
-    base)    GRAPH_ARGS="" ;;
-    *) echo "Unknown MODE=$MODE (inject / shuffle / order / base)" >&2; exit 1 ;;
-esac
+COMMON_COLSSL="--colssl_ckpt $COLSSL_CKPT --colssl_max_rows $COLSSL_MAX_ROWS --graph_lr $GRAPH_LR --graph_freeze_steps $GRAPH_FREEZE_STEPS"
+if [[ -n $COLSSL_CKPT ]]; then
+    if [[ ! -f $COLSSL_CKPT ]]; then echo "Column-SSL checkpoint $COLSSL_CKPT not found" >&2; exit 1; fi
+    case $MODE in
+        inject)    GRAPH_ARGS="$COMMON_COLSSL" ;;
+        shuffle)   GRAPH_ARGS="$COMMON_COLSSL --graph_shuffle True" ;;
+        untrained) GRAPH_ARGS="$COMMON_COLSSL --colssl_untrained True" ;;
+        base)      GRAPH_ARGS="" ;;
+        *) echo "Unknown MODE=$MODE with COLSSL_CKPT (inject / shuffle / untrained / base)" >&2; exit 1 ;;
+    esac
+else
+    case $MODE in
+        inject)  GRAPH_ARGS="$COMMON_GRAPH --graph_inject_col True --graph_inject_rel True" ;;
+        shuffle) GRAPH_ARGS="$COMMON_GRAPH --graph_inject_col True --graph_inject_rel True --graph_shuffle True" ;;
+        order)   GRAPH_ARGS="--graph_dir $GRAPH_DIR --graph_order_cols True" ;;
+        base)    GRAPH_ARGS="" ;;
+        *) echo "Unknown MODE=$MODE (inject / shuffle / order / base)" >&2; exit 1 ;;
+    esac
+fi
 
 BATCH_SIZE=64
 GP_SIZE=16                                                 # must match batch_size_per_gp of PRIOR_DIR

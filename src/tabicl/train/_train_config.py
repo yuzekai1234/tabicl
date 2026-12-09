@@ -448,6 +448,29 @@ def build_parser():
         help="Number of initial training steps during which only graph_injector updates while the TabICL backbone "
         "stays frozen.",
     )
+    parser.add_argument(
+        "--colssl_ckpt",
+        default=None,
+        type=str,
+        help="Column-SSL injection: checkpoint of scripts/train_col_ssl.py. Its encoder is frozen inside the model, "
+        "computes column / column-pair representations from the training rows of every table on the fly and feeds "
+        "them to ColInjector (no --graph_dir needed). Exclusive with --graph_inject_col / --graph_inject_rel; "
+        "--graph_shuffle, --graph_lr and --graph_freeze_steps apply to it.",
+    )
+    parser.add_argument(
+        "--colssl_untrained",
+        default=False,
+        type=str2bool,
+        help="Control for --colssl_ckpt: same encoder architecture, but only the TabICL weights it was initialized "
+        "from (its init_ckpt) are loaded; the column-set transformer and pair readout keep a random initialization, "
+        "so the self-supervised training is the only difference.",
+    )
+    parser.add_argument(
+        "--colssl_max_rows",
+        default=512,
+        type=int,
+        help="The column encoder reads at most this many training rows per table (as in its SSL training).",
+    )
 
     ###########################################################################
     ###### Graph prior (graph_scm) config #####################################

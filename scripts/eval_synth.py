@@ -4,6 +4,7 @@ Real benchmarks have no SCM, so models with graph injection (docs/delevopment/In
 batches of the stage 1 prior, with the GNN representations exported for the same batches. Every dataset is
 evaluated exactly as in training (training forward under no_grad, no ensembling, CE over all max_classes logits),
 which also sidesteps feature shuffling. Results are appended per batch file to a CSV, so a run can be resumed.
+Models with column-SSL injection (``--colssl_ckpt``) carry their frozen column encoder and need no graph_dir.
 
 Usage (on the server):
   python scripts/eval_synth.py run --split val --name base_s2000 \
@@ -52,6 +53,8 @@ def cmd_run(args: argparse.Namespace) -> None:
     torch.manual_seed(0)  # fixed permutation for --shuffle
     model, config = _load_model(args.ckpt, args.device)
     use_graph = model.uses_graph
+    use_colssl = model.col_encoder is not None  # column-SSL injection: computed on the fly, needs no graph_dir
+    model.colssl_shuffle = use_colssl and args.shuffle
     prior_dir = PRIOR_DIRS[args.split]
     graph_dir = args.graph_dir or DATA_ROOT / "gnn_emb" / GNN_RUN / prior_dir.name
     n_files = len(list(prior_dir.glob("batch_*.pt")))  # graph records next to them are .pkl
@@ -64,7 +67,10 @@ def cmd_run(args: argparse.Namespace) -> None:
     os.makedirs(args.out_dir, exist_ok=True)
     out = f"{args.out_dir}/{args.split}__{args.name}.csv"
     done = set(pd.read_csv(out)["file"]) if os.path.exists(out) else set()
-    print(f"{args.name}: {n_files} files of {prior_dir.name}, graph={use_graph}, {len(done)} done", flush=True)
+    print(
+        f"{args.name}: {n_files} files of {prior_dir.name}, graph={use_graph}, colssl={use_colssl}, {len(done)} done",
+        flush=True,
+    )
 
     for f in range(n_files):
         batch = next(loader)
@@ -90,6 +96,8 @@ def cmd_run(args: argparse.Namespace) -> None:
                     shuffle=args.shuffle,
                     device=args.device,
                 )
+            if use_colssl:
+                kwargs["col_d"] = d[sl].to(args.device)
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=args.amp):
                 logits = model(mx, my[:, :train_size], None, **kwargs).float()  # (B, test_size, max_classes)
             y_test = my[:, train_size:].long()
