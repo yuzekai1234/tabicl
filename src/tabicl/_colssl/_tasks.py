@@ -14,7 +14,10 @@ Label values (``-1`` / NaN = no label):
   disconnected (shortest undirected path on the column-level graph, latent vertices counted). Label files store
   raw distances; ``bin_hops`` maps them to these classes at load time;
 - ``strength`` (R2a / C1b): share of the downstream column's variation driven by the other column, in [0, 1];
-- ``func`` (R2b): index into ``FUNC_TYPES``.
+- ``func`` (R2b): index into ``FUNC_TYPES``;
+- ``value`` (C5): single-column predictive value (L(∅) - L({i})) / L(∅), about [0, 1] (counting estimate on extra
+  rows of the same SCM, ``scripts/gen_col_value_prior.py``; slightly negative values are estimation noise);
+- ``synergy`` (R3): ([L({i}) - L({i,j})] - [L(∅) - L({j})]) / L(∅) in [-1, 1], > 0 complementary, < 0 redundant.
 """
 
 from __future__ import annotations
@@ -42,7 +45,7 @@ class TaskSpec:
         ``"col"`` (one target per token) or ``"pair"`` (one target per unordered token pair).
 
     kind : str
-        ``"cls"`` (cross-entropy over ``n_out`` classes) or ``"reg"`` (target in [0, 1], ``n_out = 1``).
+        ``"cls"`` (cross-entropy over ``n_out`` classes) or ``"reg"`` (target in [lo, hi], ``n_out = 1``).
 
     n_out : int
         Number of classes, or 1 for regression.
@@ -52,6 +55,10 @@ class TaskSpec:
 
     y_id : str or None
         CSV id of the part on Y / pairs with Y (None: not trained).
+
+    lo, hi : float, default=0.0, 1.0
+        Range of a regression target; the head predicts ``lo + sigmoid(logit) * (hi - lo)`` and the target is
+        clipped to the range for the loss. Defaults keep checkpoints written before these fields loadable.
     """
 
     key: str
@@ -60,6 +67,16 @@ class TaskSpec:
     n_out: int
     feat_id: Optional[str]
     y_id: Optional[str]
+    lo: float = 0.0
+    hi: float = 1.0
+
+    def to_unit(self, target: Tensor) -> Tensor:
+        """Regression target mapped to [0, 1] (the BCE target)."""
+        return ((target - self.lo) / (self.hi - self.lo)).clamp(0.0, 1.0)
+
+    def from_logit(self, logit: Tensor) -> Tensor:
+        """Regression prediction on the target scale."""
+        return self.lo + logit.sigmoid() * (self.hi - self.lo)
 
 
 def default_tasks(hop_k: int = 3, keys: Optional[List[str]] = None) -> List[TaskSpec]:
@@ -79,6 +96,8 @@ def default_tasks(hop_k: int = 3, keys: Optional[List[str]] = None) -> List[Task
         TaskSpec("hop", "pair", "cls", hop_k + 2, "R1", "C1"),
         TaskSpec("strength", "pair", "reg", 1, "R2a", "C1b"),
         TaskSpec("func", "pair", "cls", len(FUNC_TYPES), "R2b", None),
+        TaskSpec("value", "col", "reg", 1, "C5", None),
+        TaskSpec("synergy", "pair", "reg", 1, "R3", None, lo=-1.0, hi=1.0),
     ]
     if keys is not None:
         unknown = set(keys) - {t.key for t in tasks}
@@ -126,8 +145,8 @@ def ssl_loss(
 ) -> Tuple[Tensor, Dict[str, float]]:
     """Sum over CSV tasks of the per-task mean loss.
 
-    Classification uses cross-entropy; the strength regression uses binary cross-entropy with the soft target in
-    [0, 1] (a bounded regression loss with better gradients than MSE near 0 and 1).
+    Classification uses cross-entropy; regression uses binary cross-entropy with the target mapped to [0, 1]
+    (``TaskSpec.to_unit``; a bounded regression loss with better gradients than MSE near the ends).
 
     Parameters
     ----------
@@ -163,8 +182,8 @@ def ssl_loss(
                 stats[f"{csv_id}/acc"] = (lg.argmax(-1) == tg).float().mean().item()
             else:
                 pred = lg.squeeze(-1)
-                loss = F.binary_cross_entropy_with_logits(pred, tg.float())
-                stats[f"{csv_id}/mae"] = (pred.sigmoid() - tg).abs().mean().item()
+                loss = F.binary_cross_entropy_with_logits(pred, spec.to_unit(tg.float()))
+                stats[f"{csv_id}/mae"] = (spec.from_logit(pred) - tg).abs().mean().item()
             stats[f"{csv_id}/loss"] = loss.item()
             stats[f"{csv_id}/n"] = float(tg.numel())
             w = 1.0 if weights is None else weights.get(csv_id, 1.0)
@@ -215,7 +234,8 @@ class SSLMetrics:
                     conf = torch.bincount(idx, minlength=k * k).view(k, k).cpu()
                     self.conf[csv_id] = self.conf.get(csv_id, 0) + conf
                 else:
-                    self.reg.setdefault(csv_id, []).append((lg.float().squeeze(-1).sigmoid().cpu(), tg.float().cpu()))
+                    pred = spec.from_logit(lg.float().squeeze(-1))
+                    self.reg.setdefault(csv_id, []).append((pred.cpu(), tg.float().cpu()))
 
     def compute(self) -> Dict[str, float]:
         out: Dict[str, float] = {}

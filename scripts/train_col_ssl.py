@@ -36,6 +36,7 @@ from tabicl._colssl import (
     ColumnEncoder,
     SSLBatchFiles,
     SSLMetrics,
+    TaskSpec,
     default_tasks,
     list_batch_files,
     load_col_ssl,
@@ -179,7 +180,15 @@ def train(args: argparse.Namespace) -> None:
     train_eval_files = train_files[: args.train_eval_files]
     train_set = SSLBatchFiles(train_files, shuffle=True, seed=args.seed)
 
+    last = ckpt_dir / "last.ckpt"
+    resume = torch.load(last, map_location="cpu", weights_only=False) if last.exists() else None
     tasks = default_tasks(hop_k=args.hop_k, keys=args.tasks)
+    if resume is not None:
+        # a resumed run keeps the task list (and so the heads) it was started with; default_tasks may have grown since
+        saved = [TaskSpec(**t) for t in resume["tasks"]]
+        if args.tasks is not None and [t.key for t in tasks] != [t.key for t in saved]:
+            raise SystemExit(f"--tasks {args.tasks} differs from the tasks of {last}: {[t.key for t in saved]}")
+        tasks = saved
     keys = [t.key for t in tasks]
     weights = _parse_weights(args.loss_weights)
     enc_kwargs = dict(
@@ -206,12 +215,11 @@ def train(args: argparse.Namespace) -> None:
         raise SystemExit(f"{len(train_files)} train files < --files_per_step {args.files_per_step}")
     total = args.epochs * steps_per_epoch
     step = 0
-    last = ckpt_dir / "last.ckpt"
-    if last.exists():
-        ckpt = torch.load(last, map_location="cpu", weights_only=False)
-        model.load_state_dict(ckpt["state_dict"])
-        opt.load_state_dict(ckpt["optimizer"])
-        step = ckpt["step"]
+    if resume is not None:
+        model.load_state_dict(resume["state_dict"])
+        opt.load_state_dict(resume["optimizer"])
+        step = resume["step"]
+        del resume
         print(f"resuming {args.name} at step {step}", flush=True)
     n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(
@@ -338,7 +346,9 @@ def main() -> None:
     p.add_argument("--ckpt_dir", type=Path, default=None, help="Default: checkpoints/col_ssl/<name>")
     p.add_argument("--init_ckpt", default=str(DEFAULT_INIT), help="TabICL checkpoint for TF_col / TF_row, or 'none'")
     # tasks
-    p.add_argument("--tasks", nargs="+", default=None, help="Task keys to train (merge conv hop strength func)")
+    p.add_argument(
+        "--tasks", nargs="+", default=None, help="Task keys to train (merge conv hop strength func value synergy)"
+    )
     p.add_argument(
         "--hop_k",
         type=int,

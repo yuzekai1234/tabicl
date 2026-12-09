@@ -12,6 +12,8 @@
 #   RUN=E2  random init, everything at 1e-3 (does the pretrained backbone help?)
 #   RUN=E3  init from step-10000 with TF_col / TF_row frozen (does SSL need to adapt the backbone?)
 #   RUN=E4  as E1 without the row-pooled pair statistic B_ij (--pair_rank 0)
+#   RUN=V1  as E1 on the value-label prior (scripts/gen_col_value_prior.py): adds C5 / R3, counted on extra rows of
+#           each table's SCM; separate prior, so all its files are used (no injection run reads them)
 #
 # Usage:
 #   RUN=E1 GPU=0 bash scripts/train_col_ssl.sh
@@ -34,7 +36,11 @@ case $RUN in
     E2) NAME=colssl_e2_scratch; RUN_ARGS="--init_ckpt none" ;;
     E3) NAME=colssl_e3_frozen;  RUN_ARGS="--init_ckpt $INIT_CKPT --freeze_backbone True" ;;
     E4) NAME=colssl_e4_nopair;  RUN_ARGS="--init_ckpt $INIT_CKPT --pair_rank 0" ;;
-    *) echo "Unknown RUN=$RUN (E1 / E2 / E3 / E4)" >&2; exit 1 ;;
+    V1) NAME=colssl_v1_value;   RUN_ARGS="--init_ckpt $INIT_CKPT"
+        PRIOR_DIR=$DATA_ROOT/prior/clf_stage1_value_gp16
+        VAL_PRIOR_DIR=$DATA_ROOT/prior/clf_stage1_value_val_gp16
+        TRAIN_FILE_START=0 ;;
+    *) echo "Unknown RUN=$RUN (E1 / E2 / E3 / E4 / V1)" >&2; exit 1 ;;
 esac
 NAME=${NAME}${SUFFIX}
 

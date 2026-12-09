@@ -11,6 +11,10 @@ N = d + 1 entries: the d feature columns in the order TabICL sees them, then Y (
     strength  (N, N) float32  R2a / C1b: share of the downstream column's variation driven by the other, symmetric,
                               NaN where neither column's node function reads the other directly
     func      (N, N) int      R2b: function type on the direct link, symmetric, -1 = no direct link
+    value     (N,)   float32  C5: single-column predictive value, NaN for Y (only priors made by
+                              scripts/gen_col_value_prior.py, which counts it on extra rows of the same SCM)
+    synergy   (N, N) float32  R3: complement (> 0) / redundancy (< 0) of a feature pair, symmetric, NaN where not
+                              computed (a sample of pairs per table)
 
 Class indices and constants are those of ``tabicl.prior.graph_lib._col_graph``. Pair labels are symmetric because all
 targets are direction-free. A key that is missing everywhere drops the task; a key missing for some datasets leaves
