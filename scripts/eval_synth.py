@@ -4,7 +4,8 @@ Real benchmarks have no SCM, so models with graph injection (docs/delevopment/In
 batches of the stage 1 prior, with the GNN representations exported for the same batches. Every dataset is
 evaluated exactly as in training (training forward under no_grad, no ensembling, CE over all max_classes logits),
 which also sidesteps feature shuffling. Results are appended per batch file to a CSV, so a run can be resumed.
-Models with column-SSL injection (``--colssl_ckpt``) carry their frozen column encoder and need no graph_dir.
+Models with column-SSL injection (``--colssl_ckpt``) carry their frozen column encoder. SCM truth models use
+label sidecars from the selected prior split.
 
 Usage (on the server):
   python scripts/eval_synth.py run --split val --name base_s2000 \
@@ -23,6 +24,7 @@ import pandas as pd
 import torch
 import torch.nn.functional as F
 
+from tabicl._colssl import build_truth_batch
 from tabicl._model.tabicl import TabICL
 from tabicl.prior._genload import LoadPriorDataset
 from tabicl.train._graph_batch import build_graph_batch
@@ -31,6 +33,8 @@ DATA_ROOT = Path("/data/yzk/tableicl")
 PRIOR_DIRS = {
     "val": DATA_ROOT / "prior" / "clf_stage1_val_gp16_graphs",
     "test": DATA_ROOT / "prior" / "clf_stage1_test_gp16_graphs",
+    "value_val": DATA_ROOT / "prior" / "clf_stage1_value_val_gp16",
+    "value_test": DATA_ROOT / "prior" / "clf_stage1_value_test_gp16",
 }
 GNN_RUN = "gnn_r9_res_ep10"
 RESULTS = "/data/yzk/tabicl/results/eval_synth"
@@ -54,21 +58,32 @@ def cmd_run(args: argparse.Namespace) -> None:
     model, config = _load_model(args.ckpt, args.device)
     use_graph = model.uses_graph
     use_colssl = model.col_encoder is not None  # column-SSL injection: computed on the fly, needs no graph_dir
-    model.colssl_shuffle = use_colssl and args.shuffle
+    truth_config = model.colssl_truth
+    model.colssl_shuffle = (use_colssl or truth_config is not None) and args.shuffle
     prior_dir = PRIOR_DIRS[args.split]
     graph_dir = args.graph_dir or DATA_ROOT / "gnn_emb" / GNN_RUN / prior_dir.name
-    n_files = len(list(prior_dir.glob("batch_*.pt")))  # graph records next to them are .pkl
+    label_dir = args.colssl_label_dir or DATA_ROOT / "col_ssl_labels" / prior_dir.name
+    # Value priors also contain batch_XXXXXX_value.pt.
+    n_files = sum(path.stem[6:].isdigit() for path in prior_dir.glob("batch_*.pt"))
+    if n_files == 0:
+        raise FileNotFoundError(f"No prior batches found in {prior_dir}.")
     if args.max_files is not None:
         n_files = min(n_files, args.max_files)
     loader = LoadPriorDataset(
-        prior_dir, batch_size=64, max_batches=n_files, timeout=0, graph_dir=graph_dir if use_graph else None
+        prior_dir,
+        batch_size=64,
+        max_batches=n_files,
+        timeout=0,
+        graph_dir=graph_dir if use_graph else None,
+        colssl_label_dir=label_dir if truth_config is not None else None,
     )
 
     os.makedirs(args.out_dir, exist_ok=True)
     out = f"{args.out_dir}/{args.split}__{args.name}.csv"
     done = set(pd.read_csv(out)["file"]) if os.path.exists(out) else set()
     print(
-        f"{args.name}: {n_files} files of {prior_dir.name}, graph={use_graph}, colssl={use_colssl}, {len(done)} done",
+        f"{args.name}: {n_files} files of {prior_dir.name}, graph={use_graph}, colssl={use_colssl}, "
+        f"truth={truth_config is not None}, {len(done)} done",
         flush=True,
     )
 
@@ -77,7 +92,6 @@ def cmd_run(args: argparse.Namespace) -> None:
         if f in done:
             continue
         X, y, d, seq_lens, train_sizes = [t.to_padded_tensor(padding=0.0) if t.is_nested else t for t in batch[:5]]
-        graphs = batch[5] if use_graph else None
         rows = []
         for s in range(0, len(d), args.micro):
             sl = slice(s, s + args.micro)
@@ -89,7 +103,7 @@ def cmd_run(args: argparse.Namespace) -> None:
             kwargs = {}
             if use_graph:
                 kwargs["graph"] = build_graph_batch(
-                    graphs[sl],
+                    batch[5][sl],
                     d[sl],
                     n_cols=mx.shape[-1],
                     with_pairs=config.get("graph_inject_rel", False),
@@ -98,6 +112,10 @@ def cmd_run(args: argparse.Namespace) -> None:
                 )
             if use_colssl:
                 kwargs["col_d"] = d[sl].to(args.device)
+            if truth_config is not None:
+                kwargs["truth"] = build_truth_batch(
+                    batch[5][sl], d[sl], mx.shape[-1], truth_config["tasks"], device=args.device
+                )
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=args.amp):
                 logits = model(mx, my[:, :train_size], None, **kwargs).float()  # (B, test_size, max_classes)
             y_test = my[:, train_size:].long()
@@ -154,7 +172,8 @@ def main() -> None:
     r.add_argument("--device", default="cuda:0")
     r.add_argument("--micro", type=int, default=16, help="datasets per forward; must divide batch_size_per_gp")
     r.add_argument("--graph_dir", type=Path, default=None, help=f"default: gnn_emb/{GNN_RUN}/<prior dir>")
-    r.add_argument("--shuffle", action="store_true", help="permute the graph information across columns")
+    r.add_argument("--colssl_label_dir", type=Path, default=None, help="default: col_ssl_labels/<prior dir>")
+    r.add_argument("--shuffle", action="store_true", help="permute the injected information across columns")
     r.add_argument("--max_files", type=int, default=None, help="only the first batch files (smoke tests)")
     r.add_argument("--amp", type=lambda s: s.lower() == "true", default=True, help="bf16 autocast (as in training)")
     r.add_argument("--out_dir", default=RESULTS)

@@ -472,6 +472,21 @@ def build_parser():
         help="The column encoder reads at most this many training rows per table (as in its SSL training).",
     )
 
+    parser.add_argument(
+        "--colssl_truth_tasks",
+        nargs="+",
+        default=None,
+        metavar="TASK",
+        help="Inject SCM truth labels for selected tasks (C1 R1 C2 C4 Y1 R2b C5 R3). "
+        "Requires --prior_dir and is exclusive with --colssl_ckpt and graph injection.",
+    )
+    parser.add_argument(
+        "--colssl_label_dir",
+        default=None,
+        help="Directory of paired SCM truth labels, named like the prior batches. "
+        "Default: /data/yzk/tableicl/col_ssl_labels/<prior dir name>.",
+    )
+
     ###########################################################################
     ###### Graph prior (graph_scm) config #####################################
     ###########################################################################

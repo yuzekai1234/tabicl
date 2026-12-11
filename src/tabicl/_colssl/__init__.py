@@ -12,7 +12,12 @@ from ._data import (
 from ._model import ColSSL, ColumnEncoder, load_col_ssl
 from ._tasks import CONVERTERS, FUNC_TYPES, MERGE_TYPES, SSLMetrics, TaskSpec, bin_hops, default_tasks, ssl_loss
 
+from ._truth import TRUTH_TASKS, build_truth_batch, truth_dims
+
 __all__ = [
+    "TRUTH_TASKS",
+    "build_truth_batch",
+    "truth_dims",
     "ColSSL",
     "ColumnEncoder",
     "load_col_ssl",

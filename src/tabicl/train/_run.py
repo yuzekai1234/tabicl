@@ -5,6 +5,7 @@ import timeit
 import warnings
 import functools
 from contextlib import nullcontext
+from pathlib import Path
 
 import math
 import numpy as np
@@ -22,6 +23,7 @@ from torch.distributed import init_process_group, destroy_process_group
 from tqdm import tqdm
 import swanlab
 
+from tabicl._colssl import build_truth_batch, truth_dims
 from tabicl._model.tabicl import TabICL
 from tabicl._model.attention import HAS_FLASH_ATTN3, set_flash_attn3_enabled
 from tabicl.prior._dataset import PriorDataset
@@ -274,6 +276,21 @@ class Trainer:
 
         # column-SSL injection (research option): frozen column encoder inside the model, computed on the fly
         self.use_colssl = self.config.colssl_ckpt is not None
+        tasks = self.config.colssl_truth_tasks
+        self.use_colssl_truth = tasks is not None
+        self.colssl_label_dir = self.config.colssl_label_dir
+        if self.use_colssl_truth:
+            if self.use_colssl or self.config.colssl_untrained or self.use_graph or self.config.graph_dir is not None:
+                raise ValueError("--colssl_truth_tasks is exclusive with --colssl_ckpt and graph injection.")
+            if self.config.prior_dir is None:
+                raise ValueError("--colssl_truth_tasks requires a saved --prior_dir.")
+            if self.colssl_label_dir is None:
+                self.colssl_label_dir = Path("/data/yzk/tableicl/col_ssl_labels") / Path(self.config.prior_dir).name
+            col_dim, pair_dim = truth_dims(tasks)
+            self.model_config["colssl_truth"] = dict(tasks=list(tasks), col_dim=col_dim, pair_dim=pair_dim)
+        elif self.colssl_label_dir is not None:
+            raise ValueError("--colssl_label_dir requires --colssl_truth_tasks.")
+
         colssl_ckpt = None
         if self.use_colssl:
             if self.config.graph_inject_col or self.config.graph_inject_rel or self.config.graph_order_cols:
@@ -287,6 +304,7 @@ class Trainer:
         model = TabICL(**self.model_config)
         if self.use_colssl:
             self._load_colssl_encoder(model, colssl_ckpt)
+        if self.use_colssl or self.use_colssl_truth:
             model.colssl_shuffle = self.config.graph_shuffle
         model.to(device=self.config.device)
 
@@ -360,6 +378,7 @@ class Trainer:
                 delete_after_load=self.config.delete_after_load,
                 device=self.config.prior_device,
                 graph_dir=self.config.graph_dir if self.use_graph else None,
+                colssl_label_dir=self.colssl_label_dir,
             )
 
         if self.master_process:
@@ -556,7 +575,7 @@ class Trainer:
         if "state_dict" not in checkpoint:
             raise ValueError("Checkpoint does not contain model state")
 
-        if (self.use_graph or self.use_colssl) and self.config.only_load_model:
+        if (self.use_graph or self.use_colssl or self.use_colssl_truth) and self.config.only_load_model:
             # continuing a baseline without graph injection: only the (zero-initialized) injector may be missing, and
             # the column encoder, which keeps the weights loaded from --colssl_ckpt
             missing, unexpected = self.raw_model.load_state_dict(checkpoint["state_dict"], strict=False)
@@ -817,6 +836,12 @@ class Trainer:
                 device=self.config.device,
             )
 
+        if self.use_colssl_truth:
+            # X was only sliced at the right edge, so each record still describes columns [:d].
+            model_kwargs["truth"] = build_truth_batch(
+                micro_batch[5], micro_d, micro_X.shape[-1], self.config.colssl_truth_tasks, device=self.config.device
+            )
+
         # Move to device
         micro_X = micro_X.to(self.config.device)
         micro_y = micro_y.to(self.config.device)
@@ -894,8 +919,8 @@ class Trainer:
         self.model.train()
         self.optimizer.zero_grad(set_to_none=True)
 
-        # Graph information (graph injection) is a list of per-dataset dicts after the five tensors
-        graphs = batch[5] if len(batch) > 5 else None
+        # Graph or truth sidecars follow the same dataset order as the five tensors.
+        sidecar = batch[5] if len(batch) > 5 else None
         batch = batch[:5]
 
         # Pad nested tensors to the same size
@@ -904,9 +929,9 @@ class Trainer:
         # Split the batch into micro-batches along the first dimension
         num_micro_batches = math.ceil(self.config.batch_size / self.config.micro_batch_size)
         micro_batches = [torch.split(t, self.config.micro_batch_size, dim=0) for t in batch]
-        if graphs is not None:
+        if sidecar is not None:
             m = self.config.micro_batch_size
-            micro_batches.append([graphs[i : i + m] for i in range(0, len(graphs), m)])
+            micro_batches.append([sidecar[i : i + m] for i in range(0, len(sidecar), m)])
         micro_batches = list(zip(*micro_batches))
 
         results = {"pinball": 0.0} if self.regression else {"ce": 0.0, "accuracy": 0.0}

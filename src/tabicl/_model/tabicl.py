@@ -184,6 +184,9 @@ class TabICL(nn.Module):
         table and injects them with ``ColInjector``; it requires ``col_d``. The encoder weights are part of the
         state dict but never trained (``requires_grad=False``). Exclusive with ``graph_inject_col/rel``.
 
+    colssl_truth : dict, optional
+        SCM truth task IDs and their col_dim and pair_dim for ColInjector. Exclusive with colssl_encoder.
+
     colssl_max_rows : int, default=512
         The encoder reads at most this many training rows (the first ones; prior rows are i.i.d.), as in its
         self-supervised training.
@@ -247,6 +250,7 @@ class TabICL(nn.Module):
         graph_y_col_x: bool = False,
         colssl_encoder: Optional[dict] = None,
         colssl_max_rows: int = 512,
+        colssl_truth: Optional[dict] = None,
     ):
         super().__init__()
         icl_dim = embed_dim * row_num_cls  # CLS tokens are concatenated for ICL
@@ -370,13 +374,29 @@ class TabICL(nn.Module):
         # representations always follow the column order the model sees (no export / alignment)
         self.colssl_max_rows = colssl_max_rows
         self.colssl_shuffle = False  # control: set by the trainer / evaluation, not part of the config
-        if colssl_encoder is not None:
-            if graph_inject_col or graph_inject_rel or graph_order_cols:
-                raise ValueError("colssl_encoder cannot be combined with the graph_* injection options.")
-            from tabicl._colssl._model import ColumnEncoder  # lazy: tabicl._colssl imports tabicl._model
+        self.colssl_truth = colssl_truth
+        self.col_encoder = None
+        if colssl_truth is not None and colssl_encoder is not None:
+            raise ValueError("colssl_truth and colssl_encoder are mutually exclusive.")
+        if colssl_truth is not None or colssl_encoder is not None:
+            if self.uses_graph:
+                raise ValueError("Column-SSL injection cannot be combined with graph injection.")
+            if colssl_encoder is not None:
+                from tabicl._colssl._model import ColumnEncoder  # lazy: tabicl._colssl imports tabicl._model
 
-            self.col_encoder = ColumnEncoder(**colssl_encoder)
-            self.col_encoder.requires_grad_(False)
+                self.col_encoder = ColumnEncoder(**colssl_encoder)
+                self.col_encoder.requires_grad_(False)
+                col_dim, pair_dim = self.col_encoder.set_dim, self.col_encoder.pair_dim
+            else:
+                from tabicl._colssl import TRUTH_TASKS, truth_dims
+
+                tasks = colssl_truth["tasks"]
+                col_dim, pair_dim = truth_dims(tasks)
+                if (colssl_truth["col_dim"], colssl_truth["pair_dim"]) != (col_dim, pair_dim):
+                    raise ValueError("colssl_truth dimensions do not match its tasks.")
+                slots = {TRUTH_TASKS[task][0] for task in tasks}
+                self._truth_has_pair = "pair_z" in slots
+                self._truth_has_column = bool(slots & {"col_h", "y_rel"})
             self.graph_injector = ColInjector(
                 embed_dim=embed_dim,
                 col_num_blocks=col_num_blocks,
@@ -385,11 +405,9 @@ class TabICL(nn.Module):
                 feature_group_size=col_feature_group_size,
                 num_cls=row_num_cls,
                 row_num_blocks=row_num_blocks,
-                col_dim=self.col_encoder.set_dim,
-                pair_dim=self.col_encoder.pair_dim,
+                col_dim=col_dim,
+                pair_dim=pair_dim,
             )
-        else:
-            self.col_encoder = None
 
         # KV cache for efficient inference
         self._cache: Optional[TabICLCache] = None
@@ -422,7 +440,7 @@ class TabICL(nn.Module):
         dict of Tensor
             ``col_mask`` (B, H), ``col_h`` (B, H, set_dim), ``y_rel`` (B, H, pair_dim), ``pair_z`` (B, H, H, pair_dim).
         """
-        B, _, H = X.shape
+        _, _, H = X.shape
         n = min(y_train.shape[1], self.colssl_max_rows)  # test rows never reach the encoder
         # the encoder's own Y token is a max_classes one-hot: fold the classes of larger tables (inference only; the
         # backbone keeps the original labels and its hierarchical many-class path)
@@ -435,10 +453,16 @@ class TabICL(nn.Module):
             "y_rel": r[:, 1:, 0],
             "pair_z": r[:, 1:, 1:],
         }
+        return self._shuffle_colssl_inputs(cols)
+
+    def _shuffle_colssl_inputs(self, cols: Dict[str, Tensor]) -> Dict[str, Tensor]:
         if self.colssl_shuffle:
+            cols = cols.copy()
+            B, H = cols["col_mask"].shape
+            device = cols["col_mask"].device
             # control: every table's representations go to randomly permuted columns (pairs follow), padding stays
-            keys = torch.rand(B, H, device=X.device)
-            keys = torch.where(cols["col_mask"], keys, 2.0 + torch.arange(H, device=X.device, dtype=keys.dtype))
+            keys = torch.rand(B, H, device=device)
+            keys = torch.where(cols["col_mask"], keys, 2.0 + torch.arange(H, device=device, dtype=keys.dtype))
             perm = keys.argsort(dim=1)
             for k in ("col_h", "y_rel"):
                 cols[k] = cols[k].gather(1, perm[..., None].expand_as(cols[k]))
@@ -454,6 +478,7 @@ class TabICL(nn.Module):
         embed_with_test: bool = False,
         graph: Optional[Dict[str, Tensor]] = None,
         col_d: Optional[Tensor] = None,
+        truth: Optional[Dict[str, Tensor]] = None,
     ) -> Tensor:
         """Column-wise embedding -> row-wise interaction -> dataset-wise in-context learning for training.
 
@@ -485,6 +510,9 @@ class TabICL(nn.Module):
             Number of real feature columns per table, required with ``colssl_encoder`` (``d`` itself is None in the
             v2 recipe, which treats padded columns as data).
 
+        truth : dict of Tensor, optional
+            Packed SCM labels from build_truth_batch, required with colssl_truth.
+
         Returns
         -------
         Tensor
@@ -515,6 +543,26 @@ class TabICL(nn.Module):
                 raise ValueError("A model with colssl_encoder needs col_d (the number of features per table).")
             cols = self._colssl_inputs(X, y_train, col_d)
             summaries, ind_films, col_residual, attn_bias = self.graph_injector(cols, H)
+
+        if (truth is not None) != (self.colssl_truth is not None):
+            raise ValueError("truth must be given if and only if the model was built with colssl_truth.")
+        if truth is not None:
+            cols = self._shuffle_colssl_inputs(truth)
+            _, ind_films, col_residual, attn_bias = self.graph_injector(cols, H)
+            # Biased projections can learn a constant from a zero input. Keep absent paths
+            # at zero while retaining the autograd connections used by DDP.
+            if not self._truth_has_column:
+                ind_films = [film * 0 for film in ind_films]
+                col_residual = col_residual * 0
+            if not (self._truth_has_column and self._truth_has_pair):
+                num_cls = self.graph_injector.num_cls
+                gated_bias = []
+                for bias in attn_bias:
+                    feature_rows = torch.arange(bias.shape[-2], device=bias.device) >= num_cls
+                    feature_cols = torch.arange(bias.shape[-1], device=bias.device) >= num_cls
+                    pair = feature_rows[:, None] & feature_cols
+                    gated_bias.append(bias * (pair if self._truth_has_pair else ~pair))
+                attn_bias = gated_bias
 
         # Column-wise embedding -> Row-wise interaction
         representations = self.row_interactor(
@@ -682,6 +730,7 @@ class TabICL(nn.Module):
         inference_config: Optional[InferenceConfig] = None,
         graph: Optional[Dict[str, Tensor]] = None,
         col_d: Optional[Tensor] = None,
+        truth: Optional[Dict[str, Tensor]] = None,
     ) -> Tensor:
         """Column-wise embedding -> row-wise interaction -> dataset-wise in-context learning.
 
@@ -727,6 +776,9 @@ class TabICL(nn.Module):
             Number of real feature columns per table for column-SSL injection (research option, training forward;
             inference tables have no padded columns and need none).
 
+        truth : dict of Tensor, optional
+            Packed SCM labels for the training forward of a model configured with colssl_truth.
+
         Returns
         -------
         Tensor
@@ -746,8 +798,12 @@ class TabICL(nn.Module):
         """
 
         if self.training:
-            out = self._train_forward(X, y_train, d=d, embed_with_test=embed_with_test, graph=graph, col_d=col_d)
+            out = self._train_forward(
+                X, y_train, d=d, embed_with_test=embed_with_test, graph=graph, col_d=col_d, truth=truth
+            )
         else:
+            if truth is not None or self.colssl_truth is not None:
+                raise NotImplementedError("SCM truth injection requires the training forward with labels.")
             if graph is not None or self.uses_graph:
                 raise NotImplementedError("Graph injection is only supported in the training forward.")
             out = self._inference_forward(
@@ -941,6 +997,8 @@ class TabICL(nn.Module):
             if use_cache=True but X_test is None or no cache exists.
         """
 
+        if self.colssl_truth is not None:
+            raise NotImplementedError("SCM truth injection requires the training forward with labels.")
         if cache is not None:
             use_cache = True
             store_cache = False

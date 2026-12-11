@@ -239,6 +239,9 @@ class LoadPriorDataset(IterableDataset):
         Directory of per-batch graph information exported by ``scripts/train_gnn.py export`` (files named like the
         prior batches, one dict per dataset). If given, every item gains a sixth element: the list of these dicts for
         the returned datasets, in the same order.
+
+    colssl_label_dir : str or Path, optional
+        Directory of per-batch SCM truth labels. Uses the same sixth element as graph_dir; the two are exclusive.
     """
 
     def __init__(
@@ -253,6 +256,7 @@ class LoadPriorDataset(IterableDataset):
         delete_after_load=False,
         device="cpu",
         graph_dir=None,
+        colssl_label_dir=None,
     ):
         super().__init__()
         self.data_dir = Path(data_dir)
@@ -264,7 +268,10 @@ class LoadPriorDataset(IterableDataset):
         self.timeout = timeout
         self.delete_after_load = delete_after_load
         self.device = device
+        if graph_dir is not None and colssl_label_dir is not None:
+            raise ValueError("graph_dir and colssl_label_dir are mutually exclusive.")
         self.graph_dir = None if graph_dir is None else Path(graph_dir)
+        self.colssl_label_dir = None if colssl_label_dir is None else Path(colssl_label_dir)
 
         # Load metadata if available
         self.metadata = None
@@ -295,7 +302,7 @@ class LoadPriorDataset(IterableDataset):
         -------
         tuple
             A tuple containing X, y, d, seq_lens, train_sizes, the size of the batch and the graph information
-            (list of per-dataset dicts, or None without ``graph_dir``)
+            (list of per-dataset graph or truth dicts, or None without a sidecar directory)
         """
         batch_file = self.data_dir / f"batch_{self.current_idx:06d}.pt"
 
@@ -324,11 +331,13 @@ class LoadPriorDataset(IterableDataset):
             X = sparse2dense(X, d.repeat_interleave(seq_lens[0]), dtype=torch.float32).view(batch_size, seq_lens[0], -1)
 
         graphs = None
-        if self.graph_dir is not None:
-            graph_file = self.graph_dir / batch_file.name
-            graphs = torch.load(graph_file, map_location=self.device, weights_only=True)
+        sidecar_dir = self.colssl_label_dir if self.colssl_label_dir is not None else self.graph_dir
+        if sidecar_dir is not None:
+            sidecar_file = sidecar_dir / batch_file.name
+            sidecar_device = "cpu" if self.colssl_label_dir is not None else self.device
+            graphs = torch.load(sidecar_file, map_location=sidecar_device, weights_only=True)
             if len(graphs) != batch_size:
-                raise ValueError(f"{graph_file} has {len(graphs)} datasets, {batch_file} has {batch_size}")
+                raise ValueError(f"{sidecar_file} has {len(graphs)} datasets, {batch_file} has {batch_size}")
 
         # Delete file if requested
         if self.delete_after_load and batch_file.exists():
@@ -409,6 +418,8 @@ class LoadPriorDataset(IterableDataset):
                         self.buffer_graphs = self.buffer_graphs + graphs
                     self.buffer_size += file_batch_size
             except Exception as e:
+                if self.colssl_label_dir is not None:
+                    raise
                 # If we can't load more files, use what we have
                 print(f"Warning: Could not load more files: {str(e)}")
                 break

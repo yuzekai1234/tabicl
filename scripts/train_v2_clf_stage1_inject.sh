@@ -2,13 +2,14 @@
 # Graph injection upper-bound experiment v2 (docs/delevopment/Inject.md), CLASSIFIER.
 #
 # Continues the stage 1 baseline (train_v2_clf_stage1.sh, stage1_gp16/step-10000) for STEPS more steps on the same
-# prior (or trains from scratch when FROM_SCRATCH=True), in one of four modes that share everything else:
+# prior (or trains from scratch when FROM_SCRATCH=True), in modes that share the training recipe:
 #
 #   MODE=inject   v2 column information into TF_col + v2 column/CLS relations into TF_row
 #   MODE=shuffle  same, but the graph information is permuted across the columns of every table (control: rules
 #                 out gains from the extra parameters and higher injector LR alone)
 #   MODE=order    no vector injection, only permute valid columns so same-node columns become contiguous (control
 #                 for ORDER_COLS=True: isolates feature-grouping alignment from GNN representation injection)
+#   MODE=truth    inject selected exported SCM labels through ColInjector to measure a per-task upper bound
 #   MODE=base     no injection (control: rules out gains from the extra training steps alone)
 #
 # Deviations from the v1 injection recipe:
@@ -47,7 +48,8 @@ FROM_SCRATCH=${FROM_SCRATCH:-False}
 WANDB_LOG=${WANDB_LOG:-True}                               # False for smoke tests
 DATA_ROOT=/data/yzk/tableicl
 CODE_ROOT=/data/yzk/tabicl
-PRIOR_DIR=$DATA_ROOT/prior/clf_stage1_10k_gp16_graphs
+DEFAULT_PRIOR_DIR=$DATA_ROOT/prior/clf_stage1_10k_gp16_graphs
+PRIOR_DIR=${PRIOR_DIR:-$DEFAULT_PRIOR_DIR}
 # GRAPH_RUN=labels_v1 GRAPH_DIM=24: raw structural labels (scripts/export_graph_labels.py) instead of GNN representations
 GRAPH_RUN=${GRAPH_RUN:-gnn_r9_res_ep10}
 GRAPH_DIM=${GRAPH_DIM:-128}
@@ -59,6 +61,26 @@ GRAPH_DIR=$DATA_ROOT/gnn_emb/$GRAPH_RUN/clf_stage1_10k_gp16_graphs
 BASE_CKPT=$DATA_ROOT/checkpoints/tabiclv2-clf/stage1_gp16/step-10000.ckpt
 COLSSL_CKPT=${COLSSL_CKPT:-}                               # set: column-SSL injection instead of GRAPH_RUN
 COLSSL_MAX_ROWS=${COLSSL_MAX_ROWS:-512}
+TRUTH_TASKS=${TRUTH_TASKS:-}                               # e.g. "C1" or "R1 R2b"
+COLSSL_LABEL_DIR=${COLSSL_LABEL_DIR:-}                     # defaults to col_ssl_labels/<prior dir name>
+
+TRUTH_ARGS=()
+if [[ $MODE == truth ]]; then
+    read -r -a TASKS <<< "$TRUTH_TASKS"
+    if [[ ${#TASKS[@]} == 0 || -n $COLSSL_CKPT || $ORDER_COLS == True ]]; then
+        echo "MODE=truth requires TRUTH_TASKS and is exclusive with COLSSL_CKPT and ORDER_COLS=True" >&2
+        exit 1
+    fi
+    for task in "${TASKS[@]}"; do
+        case $task in
+            C1|R1|C2|C4|Y1|R2b|C5|R3) ;;
+            *) echo "Unknown truth task $task" >&2; exit 1 ;;
+        esac
+    done
+    TRUTH_ARGS=(--colssl_truth_tasks "${TASKS[@]}")
+    if [[ -n $COLSSL_LABEL_DIR ]]; then TRUTH_ARGS+=(--colssl_label_dir "$COLSSL_LABEL_DIR"); fi
+    TASK_TAG=$(IFS=_; echo "${TASKS[*]}")
+fi
 
 TAG="v2"
 if [[ $ORDER_COLS == True ]]; then TAG="${TAG}_ord"; fi
@@ -69,13 +91,22 @@ else
     if [[ $GRAPH_RUN != gnn_r9_res_ep10 ]]; then TAG="${TAG}_${GRAPH_RUN}"; fi
     if [[ $Y_COL_X == True ]]; then TAG="${TAG}_ycol"; fi
 fi
-RUN_NAME=${RUN_NAME:-stage1_${TAG}_${MODE}_s${STEPS}}
+PRIOR_NAME=$(basename "$PRIOR_DIR")
+if [[ $MODE == truth || $PRIOR_DIR != "$DEFAULT_PRIOR_DIR" ]]; then
+    if [[ $PRIOR_NAME == clf_stage1_value_gp16 ]]; then PRIOR_NAME=value; fi
+    TAG="${TAG}_${PRIOR_NAME}"
+fi
+MODE_TAG=$MODE
+if [[ $MODE == truth ]]; then MODE_TAG="truth_${TASK_TAG}"; fi
+RUN_NAME=${RUN_NAME:-stage1_${TAG}_${MODE_TAG}_s${STEPS}}
 # new dir per run: the trainer resumes from the latest step-*.ckpt in checkpoint_dir
 CKPT_DIR=${CKPT_DIR:-$DATA_ROOT/checkpoints/tabiclv2-clf/inject/$RUN_NAME}
 
 COMMON_GRAPH="--graph_dir $GRAPH_DIR --graph_dim $GRAPH_DIM --graph_col_dim $GRAPH_COL_DIM --graph_y_col_x $Y_COL_X --graph_col_v2 $COL_V2 --graph_rel_v2 $REL_V2 --graph_order_cols $ORDER_COLS --graph_lr $GRAPH_LR --graph_freeze_steps $GRAPH_FREEZE_STEPS"
 COMMON_COLSSL="--colssl_ckpt $COLSSL_CKPT --colssl_max_rows $COLSSL_MAX_ROWS --graph_lr $GRAPH_LR --graph_freeze_steps $GRAPH_FREEZE_STEPS"
-if [[ -n $COLSSL_CKPT ]]; then
+if [[ $MODE == truth ]]; then
+    GRAPH_ARGS="--graph_lr $GRAPH_LR --graph_freeze_steps $GRAPH_FREEZE_STEPS"
+elif [[ -n $COLSSL_CKPT ]]; then
     if [[ ! -f $COLSSL_CKPT ]]; then echo "Column-SSL checkpoint $COLSSL_CKPT not found" >&2; exit 1; fi
     case $MODE in
         inject)    GRAPH_ARGS="$COMMON_COLSSL" ;;
@@ -105,6 +136,14 @@ fi
 if [[ $FROM_SCRATCH != True && ! -f $BASE_CKPT ]]; then
     echo "Baseline checkpoint $BASE_CKPT not found" >&2
     exit 1
+fi
+
+# Reserve a fresh directory for every truth run and every baseline on a replacement prior.
+if [[ $MODE == truth || ( $MODE == base && $PRIOR_DIR != "$DEFAULT_PRIOR_DIR" ) ]]; then
+    if ! mkdir -p -- "$(dirname "$CKPT_DIR")" || ! mkdir -- "$CKPT_DIR"; then
+        echo "Cannot reserve a fresh checkpoint directory: $CKPT_DIR" >&2
+        exit 1
+    fi
 fi
 
 # --checkpoint_path overrides auto-resume, so only pass the baseline on the first start of a continued run
@@ -176,4 +215,5 @@ torchrun --standalone --nproc_per_node=$NUM_GPUS -m tabicl.train \
             --save_temp_every 500 \
             --save_perm_every $STEPS \
             $LOAD_ARGS \
-            $GRAPH_ARGS
+            $GRAPH_ARGS \
+            "${TRUTH_ARGS[@]}"
