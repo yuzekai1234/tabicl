@@ -14,6 +14,9 @@
 #   RUN=E4  as E1 without the row-pooled pair statistic B_ij (--pair_rank 0)
 #   RUN=V1  as E1 on the value-label prior (scripts/gen_col_value_prior.py): adds C5 / R3, counted on extra rows of
 #           each table's SCM; separate prior, so all its files are used (no injection run reads them)
+#   RUN=K1  as V1 with only the tasks whose SCM-truth injection helped (C1, C5; per-task truth runs of 2026-12-10).
+#           R1 shares the hop head with C1, so it is kept in --tasks but weighted 0. Trains on value-prior files
+#           3000-6999 only: the value-prior injection runs read files 0-2999
 #
 # Usage:
 #   RUN=E1 GPU=0 bash scripts/train_col_ssl.sh
@@ -40,7 +43,11 @@ case $RUN in
         PRIOR_DIR=$DATA_ROOT/prior/clf_stage1_value_gp16
         VAL_PRIOR_DIR=$DATA_ROOT/prior/clf_stage1_value_val_gp16
         TRAIN_FILE_START=0 ;;
-    *) echo "Unknown RUN=$RUN (E1 / E2 / E3 / E4 / V1)" >&2; exit 1 ;;
+    K1) NAME=colssl_k1_c1c5;    RUN_ARGS="--init_ckpt $INIT_CKPT --tasks hop value --loss_weights R1=0"
+        PRIOR_DIR=$DATA_ROOT/prior/clf_stage1_value_gp16
+        VAL_PRIOR_DIR=$DATA_ROOT/prior/clf_stage1_value_val_gp16
+        TRAIN_FILE_START=3000 ;;
+    *) echo "Unknown RUN=$RUN (E1 / E2 / E3 / E4 / V1 / K1)" >&2; exit 1 ;;
 esac
 NAME=${NAME}${SUFFIX}
 
