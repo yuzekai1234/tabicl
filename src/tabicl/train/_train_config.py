@@ -421,6 +421,10 @@ def build_selective_parser() -> argparse.ArgumentParser:
                         help="Cycle through support budgets ceil(N/divisor), capped by active_rows.")
     anchor.add_argument("--anchor_geometry", choices=("keys", "raw"), default="keys",
                         help="Hash frozen support embeddings or raw support features for assignment.")
+    anchor.add_argument("--anchor_feature_only", type=str2bool, default=False,
+                        help="Omit explicit local class histograms and label corrections.")
+    anchor.add_argument("--anchor_relative_limit", type=float, default=0.,
+                        help="Bound the input residual relative to each anchor's norm. Zero disables clipping.")
     anchor.add_argument("--anchor_adapt_blocks", type=int, default=0,
                         help="Number of initial ICL blocks to adapt jointly with the sparse adapter.")
     anchor.add_argument("--anchor_observe", type=int, default=2,

@@ -29,6 +29,8 @@ LR=${LR:-0.00001}
 READER_LR=${READER_LR:-0.001}
 READER_WIDTH=${READER_WIDTH:-96}
 OBSERVE=${OBSERVE:-2}
+FEATURE_ONLY=${FEATURE_ONLY:-False}
+RELATIVE_LIMIT=${RELATIVE_LIMIT:-0}
 TEACHER_WEIGHT=${TEACHER_WEIGHT:-0.9}
 
 [[ $NAME =~ ^[a-zA-Z0-9_-]+$ && $GEOMETRY =~ ^(keys|raw)$ ]] || exit 2
@@ -83,6 +85,8 @@ set -o noclobber
         --reader_width "$READER_WIDTH" \
         --anchor_divisors "$DIVISORS" \
         --anchor_geometry "$GEOMETRY" \
+        --anchor_feature_only "$FEATURE_ONLY" \
+        --anchor_relative_limit "$RELATIVE_LIMIT" \
         --anchor_adapt_blocks "$BLOCKS" \
         --anchor_observe "$OBSERVE" \
         --anchor_state_weight "$MATCH" \

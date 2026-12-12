@@ -77,3 +77,15 @@ def test_empty_neighborhoods_and_controls():
         assert torch.equal(module(info, mode)[empty], info.active[empty])
     with pytest.raises(ValueError):
         module.prepare(head, rows[:, :128], y, ids, 23, raw)
+
+
+def test_relative_limit_and_removed_output_label_signal():
+    head, rows, y, ids, raw = _fixture()
+    module = AnchorAdapter(32, 16, "raw", feature_only=True, relative_limit=.10)
+    torch.nn.init.normal_(module.output.weight, std=2.)
+    data = module.prepare(head, rows[:, :128], y, ids, 19, raw[:, :128])
+    corrected = module(data)
+    assert ((corrected - data.active).norm(dim=-1) <= .10001 * data.active.norm(dim=-1)).all()
+    data.label_mean.normal_(0., 100)
+    data.scalars[..., 3:5] = torch.randn_like(data.scalars[..., 3:5])
+    torch.testing.assert_close(corrected, module(data))

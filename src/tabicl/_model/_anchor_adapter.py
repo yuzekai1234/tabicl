@@ -29,6 +29,10 @@ class AnchorAdapter(nn.Module):
         Hash target-aware support rows or preprocessed input features.
     rounds, candidate_width, fanout : int
         Number of support-only hash orders, window length and retained neighbors.
+    feature_only : bool
+        Remove the explicit class histogram and shift of the anchor label.
+    relative_limit : float
+        Bound the residual norm as a fraction of the input norm. Zero disables the bound.
     """
 
     def __init__(
@@ -39,14 +43,20 @@ class AnchorAdapter(nn.Module):
         rounds: int = 4,
         candidate_width: int = 8,
         fanout: int = 2,
+        feature_only: bool = False,
+        relative_limit: float = 0.,
     ):
         super().__init__()
         if (min(dim, width, rounds, candidate_width, fanout) < 1 or fanout > candidate_width
-                or geometry not in ("raw", "keys")):
+                or geometry not in ("raw", "keys") or not 0 <= relative_limit <= 1):
             raise ValueError("Invalid anchor adapter settings")
         self.config = dict(
             dim=dim, width=width, geometry=geometry, rounds=rounds, candidate_width=candidate_width, fanout=fanout,
         )
+        if feature_only:
+            self.config["feature_only"] = True
+        if relative_limit:
+            self.config["relative_limit"] = relative_limit
         self.features = nn.Linear(dim, width, bias=False)
         self.labels = nn.Linear(dim, width, bias=False)
         self.statistics = nn.Sequential(nn.Linear(8, width), nn.SiLU(), nn.Linear(width, width))
@@ -66,7 +76,7 @@ class AnchorAdapter(nn.Module):
             return h
         scalar = info.scalars
         feature, label = info.features, info.label_mean
-        if mode in ("count", "features"):
+        if mode in ("count", "features") or self.config.get("feature_only", False):
             # Remove label statistics other than the active row prior.
             scalar = scalar.clone()
             scalar[..., 3:5] = 0
@@ -85,6 +95,10 @@ class AnchorAdapter(nn.Module):
         # The real anchor, including its original label, always survives.
         message = gates[..., :1] * feature + gates[..., 1:] * label
         message = message + scale * self.output(hidden).float() * scalar[..., 2:3]
+        if self.config.get("relative_limit", 0.):
+            # Smooth radial clipping. The derivative at zero is the identity.
+            radius = scale * self.config["relative_limit"]
+            message = message * torch.rsqrt(1 + message.square().mean(-1, keepdim=True) / radius.square())
         message = message.masked_fill(info.counts[..., None] <= 1, 0.)
         return h + message.to(h.dtype)
 

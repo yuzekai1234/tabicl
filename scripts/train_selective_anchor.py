@@ -139,6 +139,7 @@ def _input_state(args: argparse.Namespace) -> tuple:
         raise ValueError("Too many initial blocks")
     adapter = AnchorAdapter(
         model.icl_predictor.decoder[0].in_features, args.reader_width, args.anchor_geometry,
+        feature_only=args.anchor_feature_only, relative_limit=args.anchor_relative_limit,
     )
     if "reader" in state:
         if state["reader"]["config"] != adapter.config or state["selective"]["mode"] != args.selective_mode:
