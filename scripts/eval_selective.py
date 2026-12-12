@@ -27,6 +27,7 @@ import torch
 from torch import Tensor
 
 import eval_clf as bench
+import _selective_splits as splits
 from tabicl import TabICLClassifier
 from tabicl._model import _selective as sel
 
@@ -53,7 +54,7 @@ def _clock() -> float:
 
 
 def _record_config(args: argparse.Namespace, out: Path) -> None:
-    files = [Path(__file__), Path(sel.__file__), Path(bench.__file__), args.ckpt]
+    files = [Path(__file__), Path(sel.__file__), Path(bench.__file__), Path(splits.__file__), args.ckpt]
     files.extend(sorted(Path(sel.__file__).parent.glob("_*.py")))
     info = {
         "args": vars(args),
@@ -147,7 +148,7 @@ def _predict(
 def _evaluate(args: argparse.Namespace, out: Path) -> None:
     keep = args.datasets.split(",") if args.datasets else None
     index = 0
-    for name, split, xtr, ytr, xte, yte in bench.SUITES[args.suite](args):
+    for name, split, xtr, ytr, xte, yte in splits.iter_tables(args):
         if keep and name not in keep:
             continue
         if args.first_fold and str(split) not in ("0", "r0f0"):
@@ -157,7 +158,7 @@ def _evaluate(args: argparse.Namespace, out: Path) -> None:
         if not 2 <= len(np.unique(ytr)) <= 10:
             continue
         index += 1
-        if (index - 1) % args.shards != args.shard:
+        if args.suite not in ("longdev", "talent") and (index - 1) % args.shards != args.shard:
             continue
         started = _clock()
         classes = np.unique(np.concatenate((ytr, yte)))
@@ -211,7 +212,7 @@ def main() -> None:
     """Parse the experiment definition and create a new immutable result shard."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--name", required=True)
-    p.add_argument("--suite", choices=bench.SUITES, default="val")
+    p.add_argument("--suite", choices=splits.SUITES, default="val")
     p.add_argument("--ckpt", type=Path, default=OFFICIAL)
     p.add_argument("--methods", nargs="+", choices=METHODS, default=["full", "shared", "pages_mixed"])
     p.add_argument("--ks", nargs="+", type=int, default=[128, 512])

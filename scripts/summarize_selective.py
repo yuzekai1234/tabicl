@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from eval_selective import RESULTS
+from _selective_splits import SUITES
 
 
 # ---- Integrity checks
@@ -101,7 +102,7 @@ def main() -> None:
     """Write summary and per-table data using exclusive output paths."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--name", required=True)
-    p.add_argument("--suite", choices=("val", "talent", "tabarena"), default="val")
+    p.add_argument("--suite", choices=SUITES, default="val")
     p.add_argument("--runs", nargs="+", required=True)
     p.add_argument("--ref", required=True, help="Run containing the reference predictions")
     p.add_argument("--reference_method", default="full")
