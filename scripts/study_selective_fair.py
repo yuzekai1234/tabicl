@@ -156,8 +156,9 @@ def _outputs(
     trials: list[int],
     methods: Callable = _methods,
     choose: Callable = reserved_selection,
+    transform: Callable = setup._features,
 ) -> Iterator[tuple]:
-    clf, x, y, order = setup._features(batch, args.seed, args.encoder != "fp32")
+    clf, x, y, order = transform(batch, args.seed, args.encoder != "fp32")
     name, split = batch[:2]
     base = setup._base(batch, clf.n_classes_)
     n = len(y)

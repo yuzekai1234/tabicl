@@ -78,3 +78,20 @@ def test_matched_attribution_tracks_same_ids_and_raw_outputs(monkeypatch):
     torch.testing.assert_close(outputs["shallowprior"][0].expand(28, 3), outputs["shallowprior"])
     assert not torch.equal(outputs["input"], outputs["subset"])
     assert not torch.equal(outputs["both"], outputs["shuffleboth"])
+
+def test_true_permutation_and_inverse_decoding(monkeypatch):
+    import numpy as np
+
+    _module(monkeypatch)
+    from study_selective_permutation import _permute
+
+    x = torch.arange(44).view(11, 4)
+    y = torch.tensor([0., 1., 2., 0., 1., 2.])
+    order = np.array([2, 0, 1])
+    data, labels, index = _permute(x, y, order, 37, 403)
+    assert not torch.equal(x, data) and not torch.equal(y, labels)
+    assert torch.equal(x.sort(1).values, data.sort(1).values)
+    raw = torch.nn.functional.one_hot(y.long(), 3)
+    new = torch.nn.functional.one_hot(labels.long(), 3)
+    torch.testing.assert_close(raw[:, order], new[:, index])
+    torch.testing.assert_close(_permute(x[:6], y, order, 37, 403)[0], data[:6])
