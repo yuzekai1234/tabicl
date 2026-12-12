@@ -11,7 +11,7 @@ from sklearn.base import clone
 from tabicl import TabICLClassifier
 from tabicl._model._reader import ResidualReader
 from tabicl._model.tabicl import TabICL
-from tabicl.selective import SelectiveClassifier
+from tabicl.selective import PartitionClassifier, SelectiveClassifier
 
 
 @pytest.fixture(scope="module")
@@ -192,3 +192,46 @@ def test_incompatible_region_models_fail_early(tiny_checkpoint, table, memory, g
             tiny_checkpoint, active_rows=19, sampling="regions", memory=memory, n_estimators=4,
             n_regions=groups, device="cpu",
         ).fit(x, y)
+
+@pytest.mark.parametrize("policy", ["soft", "hard", "top2", "mass90"])
+@pytest.mark.parametrize("norm", ["none", "power"])
+def test_one_view_estimator_cached_and_independent(tiny_checkpoint, table, policy, norm):
+    x, y, test = table
+    clf = PartitionClassifier(
+        tiny_checkpoint, active_rows=12, n_regions=4, allocation="cover", routing=policy,
+        sample_seed=223, normalization=norm, device="cpu",
+    ).fit(x, y)
+    cached = clone(clf).set_params(cache=True).fit(x, y)
+    assert cached.n_contexts_ == 4
+    assert clf.support_slots_ == clf.unique_support_ == 48
+    assert cached.cache_bytes_ > clf.cache_bytes_ > 0
+    assert cached.support_ is None and cached.labels_ is None
+    probabilities = clf.predict_proba(test)
+    weights = clf.context_weights(test)
+    assert weights.shape == (len(test), 4)
+    assert np.isfinite(weights).all()
+    np.testing.assert_allclose(weights.sum(1), 1, atol=1e-6)
+    if policy in ("hard", "top2"):
+        assert np.all((weights > 0).sum(1) == (1 if policy == "hard" else 2))
+    indices = [2, 5, 7, 2]
+    np.testing.assert_allclose(cached.context_weights(test.iloc[indices]), weights[indices], atol=1e-5)
+    np.testing.assert_allclose(cached.predict_proba(test.iloc[indices]), probabilities[indices], atol=2e-5)
+    np.testing.assert_allclose(clf.predict_proba(test.iloc[[3]]), probabilities[[3]], atol=2e-5)
+    np.testing.assert_allclose(probabilities.sum(1), 1, atol=1e-6)
+    np.testing.assert_array_equal(cached.predict(test), cached.classes_[probabilities.argmax(1)])
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_partition_dense_fallback(tiny_checkpoint, table, cached):
+    x, y, test = table
+    clf = PartitionClassifier(tiny_checkpoint, active_rows=51, cache=cached, device="cpu").fit(x, y)
+    original = TabICLClassifier(
+        model_path=tiny_checkpoint, use_amp=False, allow_auto_download=False, n_estimators=1, device="cpu",
+        use_fa3=False, kv_cache=cached,
+    ).fit(x, y)
+    assert clf.support_slots_ == 51 and clf.n_contexts_ == 1
+    assert bool(clf.cache_bytes_) == cached
+    np.testing.assert_allclose(clf.predict_proba(test), original.predict_proba(test), atol=1e-6)
+    np.testing.assert_array_equal(clf.context_weights(test), np.ones((len(test), 1)))
+    with pytest.raises(ValueError):
+        clone(clf).set_params(n_regions=3).fit(x, y)

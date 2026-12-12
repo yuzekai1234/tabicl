@@ -32,12 +32,17 @@ from _selective_splits import SUITES, iter_tables
 from eval_selective import OFFICIAL, RESULTS
 from tabicl import TabICLClassifier
 from tabicl._model._selective_cache import storage_bytes
-from tabicl.selective import SelectiveClassifier
+from tabicl.selective import PartitionClassifier, SelectiveClassifier
 
 
 # ---- Estimators
 METHODS = ("dense", "reader", "compact", "kv", "repr", "reader_cache", "compact_cache")
 REGIONS = ("regions", "regions_cache")
+SINGLE = {
+    f"p{g}_{rule}_{policy}{cache}": (g, rule, policy)
+    for g in (2, 4, 8, 16) for rule in ("plain", "cover", "exchange")
+    for policy in ("soft", "hard", "top2", "mass90") for cache in ("", "_cache")
+}
 
 
 def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace]]:
@@ -47,7 +52,7 @@ def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace
     grid = {}
     for spec in args.points:
         method, v, k = spec.split("/")
-        selective = method.startswith(("compact", "reader")) or method in REGIONS
+        selective = method.startswith(("compact", "reader")) or method in REGIONS or method in SINGLE
         config = copy.copy(args)
         config.n_estimators, config.k = int(v), int(k)
         if method in REGIONS:
@@ -55,7 +60,11 @@ def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace
                 raise ValueError("A four-region point requires a multiple of four views")
             # The A48 plain router reads features only, with no local label pool.
             config.sampling, config.pool, config.pool_metric = "regions", False, "angular"
-        if (method not in METHODS + REGIONS or config.n_estimators <= 0 or config.k < 0
+        if method in SINGLE:
+            if config.n_estimators != 1:
+                raise ValueError("A partition model consumes exactly one preprocessing view")
+            config.sampling, config.pool, config.pool_metric = method.removesuffix("_cache"), False, "angular"
+        if ((method not in METHODS + REGIONS and method not in SINGLE) or config.n_estimators <= 0 or config.k < 0
                 or selective != bool(config.k) or spec in grid or spec != f"{method}/{int(v)}/{int(k)}"):
             raise ValueError("Expected unique method/views/K, K=0 only for full models")
         grid[spec] = method, config
@@ -66,6 +75,13 @@ def _new(method: str, args: argparse.Namespace, seed: int):
     common = dict(
         n_estimators=args.n_estimators, random_state=args.seed, device="cuda:0", use_amp=args.amp
     )
+    if method in SINGLE:
+        groups, allocation, routing = SINGLE[method]
+        common.pop("n_estimators")
+        return PartitionClassifier(
+            model_path=OFFICIAL, active_rows=args.k, n_regions=groups, allocation=allocation, routing=routing,
+            sample_seed=seed, cache=method.endswith("_cache"), fp32_columns=args.fp32_columns, **common,
+        )
     if method in ("reader", "reader_cache", "compact", "compact_cache") + REGIONS:
         compact = method.startswith("compact") or method in REGIONS
         return SelectiveClassifier(
@@ -81,7 +97,7 @@ def _new(method: str, args: argparse.Namespace, seed: int):
 
 
 def _storage(clf) -> int:
-    if isinstance(clf, SelectiveClassifier):
+    if isinstance(clf, (SelectiveClassifier, PartitionClassifier)):
         return clf.cache_bytes_
     if clf.model_kv_cache_ is None:
         return 0
@@ -114,14 +130,20 @@ def _measure(
         peak = torch.cuda.max_memory_allocated() - start_mem
         second = estimator.predict_proba(xte)
         t3 = _now()
-    engine = estimator.engine_ if isinstance(estimator, SelectiveClassifier) else estimator
+    engine = estimator.engine_ if isinstance(estimator, (SelectiveClassifier, PartitionClassifier)) else estimator
     n_views = sum(map(len, engine.ensemble_generator_.class_shuffles_.values()))
+    slots = len(ytr) * n_views
+    if isinstance(estimator, PartitionClassifier):
+        slots = estimator.support_slots_
+    elif isinstance(estimator, SelectiveClassifier):
+        slots = min(args.k, len(ytr)) * n_views
     if not np.isfinite(probs).all() or not np.isfinite(second).all():
         raise ValueError("Nonfinite prediction")
     stats = dict(
         fit_ms=(t1 - t0) * 1000, predict_ms=(t2 - t1) * 1000, cold_ms=(t2 - t0) * 1000,
         repeat_ms=(t3 - t2) * 1000, peak_mib=peak / 2**20, cache_mib=_storage(estimator) / 2**20,
-        repeat_diff=np.max(np.abs(second - probs)), actual_views=n_views,
+        repeat_diff=np.max(np.abs(second - probs)), actual_views=n_views, support_slots=slots,
+        contexts=getattr(estimator, "n_contexts_", n_views),
     )
     return stats, probs, estimator.classes_
 
@@ -180,7 +202,7 @@ def main() -> None:
     columns = ["dataset", "split", "n", "d", "q", "k", "method", "rep", "amp", "views", "sampling", "pool",
                "fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib", "cache_mib", "repeat_diff",
                "uncached_diff", "auc", "logloss", "acc", "error", "fp32_columns", "pool_metric",
-               "actual_views", "point"]
+               "actual_views", "point", "contexts", "support_slots"]
     with target.open("x") as fp:
         writer = csv.DictWriter(fp, fieldnames=columns)
         writer.writeheader()
@@ -205,7 +227,7 @@ def main() -> None:
                     if point in failed:
                         continue
                     method, cfg = points[point]
-                    selective = method.startswith(("reader", "compact")) or method in REGIONS
+                    selective = method.startswith(("reader", "compact")) or method in REGIONS or method in SINGLE
                     record = dict(dataset=name, split=split, n=len(ytr), d=xtr.shape[1], q=len(yte), k=cfg.k,
                                   method=method, point=point, rep=rep, amp=args.amp, views=cfg.n_estimators,
                                   sampling=cfg.sampling if selective else "",
@@ -214,7 +236,9 @@ def main() -> None:
                                   fp32_columns=cfg.fp32_columns if selective else cfg.dense_fp32_columns)
                     try:
                         stats, probs, train_classes = _measure(cfg, method, seed, xtr, ytr, xte)
-                        if method in ("dense", "reader", "compact", "regions"):
+                        if method in ("dense", "reader", "compact", "regions") or (
+                            method in SINGLE and not method.endswith("_cache")
+                        ):
                             ref[method, cfg.n_estimators, cfg.k] = probs
                         if rep >= 0:
                             key = method.removesuffix("_cache") if method.endswith("_cache") else method

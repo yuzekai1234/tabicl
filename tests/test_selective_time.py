@@ -71,3 +71,19 @@ def test_time_matching_rejects_incomplete_grid(failure):
         df.loc[4, "views"] = 3
     with pytest.raises(ValueError):
         timing._validate(df, points, 3)
+
+def test_partition_budget_counts_all_contexts_against_one_dense_view():
+    raw = _grid()
+    raw["contexts"] = raw.views
+    raw["support_slots"] = np.where(raw.k == 0, raw.n, raw.k) * raw.contexts
+    part = raw[raw.point == "compact/4/4096"].copy()
+    part = part.assign(method="p4_cover_hard", point="p4_cover_hard/1/4096", views=1, actual_views=1)
+    raw = pd.concat([raw, part], ignore_index=True)
+    df = timing._validate(raw, raw.point.unique(), 3).assign(precision="fp32")
+    matches = timing._match(df)
+    pair = matches[(matches.comparison == "one_view") & (matches.request == "p4_cover_hard/1/4096")].iloc[0]
+    assert pair.deep_ratio == pytest.approx(0.5)
+    assert pair.speed == pytest.approx(2.)
+    raw.loc[raw.method.str.startswith("p4_"), "support_slots"] = 4096
+    with pytest.raises(ValueError, match="support slots"):
+        timing._validate(raw, raw.point.unique(), 3)

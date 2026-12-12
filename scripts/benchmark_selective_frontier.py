@@ -145,6 +145,7 @@ def main() -> None:
             p.error("Repeated point")
         for point in args.points:
             pattern = r"(dense|kv|repr)/[1-9][0-9]*/0|(compact|reader|regions)(_cache)?/[1-9][0-9]*/[1-9][0-9]*"
+            pattern += r"|p(2|4|8|16)_(plain|cover|exchange)_(soft|hard|top2|mass90)(_cache)?/1/[1-9][0-9]*"
             if not re.fullmatch(pattern, point):
                 p.error(f"Invalid point: {point}")
             if point.startswith("regions") and int(point.split("/")[1]) % 4:

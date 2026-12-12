@@ -40,11 +40,20 @@ def _validate(df: pd.DataFrame, points: list[str], reps: int) -> pd.DataFrame:
         if (row.point != f"{row.method}/{row.views}/{row.k}" or not 1 <= row.actual_views <= row.views
                 or not 0 <= row.k < row.n):
             raise ValueError("Operating point does not match the executed configuration")
-    groups = df.groupby(SHAPE + POLICY, sort=True, as_index=False)
+    policy = list(POLICY)
+    if "support_slots" in df:
+        expected = np.where(df.k == 0, df.n, df.k) * df.contexts
+        if not (df.support_slots == expected).all():
+            raise ValueError("Incorrect number of support slots")
+        policy += ["support_slots", "contexts"]
+    groups = df.groupby(SHAPE + policy, sort=True, as_index=False)
     out = groups[MEASURES].median()
     if len(out) != len(points):
         raise ValueError("Mismatch across repetitions")
-    out["deep_rows"] = np.where(out.k == 0, out.n, out.k) * out.actual_views
+    if "support_slots" in out:
+        out["deep_rows"] = out.support_slots
+    else:
+        out["deep_rows"] = np.where(out.k == 0, out.n, out.k) * out.actual_views
     return out
 
 
@@ -121,6 +130,8 @@ def _match(df: pd.DataFrame) -> pd.DataFrame:
             ("cold_ms", "dense", ("compact", "reader", "regions")),
             ("repeat_ms", "kv", ("compact_cache", "reader_cache", "regions_cache")),
         ):
+            choices += tuple(m for m in sorted(table.method.unique()) if re.match(r"p[0-9]+_", m)
+                             and m.endswith("_cache") == (metric == "repeat_ms"))
             dense = table[table.method == base]
             selected = table[table.method.isin(choices)]
             if not len(selected):
@@ -132,19 +143,23 @@ def _match(df: pd.DataFrame) -> pd.DataFrame:
                 key = (mode, dataset, metric)
                 point = candidate.point
                 rows.append(_detail((*key, "four_views", point), full.iloc[0], candidate))
+                single = dense[dense.views == 1]
+                if len(single):
+                    rows.append(_detail((*key, "one_view", point), single.iloc[0], candidate))
                 if candidate.method == base:
                     continue
                 ref = _under(dense, metric, candidate[metric], ["actual_views", "views"])
                 rows.append(_detail((*key, "affordable_dense", point), ref, candidate))
                 near = _nearest(dense, metric, candidate[metric])
                 rows.append(_detail((*key, "within_10pct", point), near, candidate))
-            for _, ref in dense[dense.views.isin([2, 4])].iterrows():
+            for _, ref in dense[dense.views.isin([1, 2, 4])].iterrows():
                 for method in choices:
-                    group = selected[(selected.method == method) & (selected.views == 4)]
+                    views = 1 if re.match(r"p[0-9]+_", method) else 4
+                    group = selected[(selected.method == method) & (selected.views == views)]
                     if not len(group):
                         continue
                     candidate = _under(group, metric, ref[metric], ["k"])
-                    request = f"{method}/4/at_{base}_{ref.views}"
+                    request = f"{method}/{views}/at_{base}_{ref.views}"
                     rows.append(_detail((mode, dataset, metric, "affordable_k", request), ref, candidate))
     return pd.DataFrame(rows)
 
