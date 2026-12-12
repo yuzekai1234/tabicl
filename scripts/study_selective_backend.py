@@ -8,6 +8,10 @@
         --paired --caps 8192 16384 0 --repeats 3 --preloaded
     python scripts/study_selective_backend.py --paired --name a227_overlap --summary c227_overlap
 
+    RUNNER=study_selective_backend GPUS=0 bash scripts/study_selective.sh a236_batch \
+        --paired --batched --caps 8192 16384 0 --repeats 3 --preloaded
+    python scripts/study_selective_backend.py --paired --batched --name a236_batch --summary c236_batch
+
 The paired grid only changes the execution order, streams and optional
 histogram kernel. Compare the tree and probability digest in every case.
 The unabridged fast and reference fits must agree on all tree parameters and
@@ -66,7 +70,18 @@ PAIRED_GRID = {
 }
 
 
+BATCH_GRID = {
+    "full": GRID["full"],
+    **{
+        name: (PAIRED_MODEL, name.endswith("fast"), 16, 32, 128)
+        for name in ("ref", "index", "reuse", "batch", "both", "indexfast", "reusefast", "bothfast")
+    },
+}
+
+
 def _grid(args: argparse.Namespace) -> dict:
+    if getattr(args, "batched", False):
+        return BATCH_GRID
     return PAIRED_GRID if args.paired else GRID
 
 
@@ -101,6 +116,11 @@ def _candidate(args: argparse.Namespace, name: str, seed: int, train, labels, qu
             from _selective_overlap import overlap_tree
 
             schedule = name.removesuffix("fast") if name not in ("ref", "fast", "full") else "reference"
+            if args.batched and schedule in ("reuse", "batch", "both"):
+                from _selective_batched_fit import compact_fit
+
+                scope.enter_context(compact_fit(schedule != "batch", schedule != "reuse"))
+                schedule = "index"
             scope.enter_context(overlap_tree(schedule))
         else:
             scope.enter_context(histogram_backend(fast))
@@ -132,12 +152,15 @@ def _study(args: argparse.Namespace) -> None:
              Path(real.__file__), Path(scale.__file__), real.OFFICIAL]
     if args.paired:
         files.append(Path(__file__).with_name("_selective_overlap.py"))
+    if args.batched:
+        files.append(Path(__file__).with_name("_selective_batched_fit.py"))
     for folder in ("_model", "selective"):
         files.extend(sorted((Path(__file__).parents[1] / "src/tabicl" / folder).glob("*.py")))
     meta["sha"] = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
     with path.with_suffix(".json").open("x") as fp:
         json.dump(meta, fp, default=str, indent=2)
     writer = None
+    comparisons = []
     with path.open("x", newline="") as fp, scale._resident(args.preloaded, real.OFFICIAL):
         for task in scale._work(args):
             name = task["dataset"]
@@ -149,8 +172,11 @@ def _study(args: argparse.Namespace) -> None:
                 seed = bench._seed(name, split, args.sample_seed)
                 all_classes = np.unique(np.concatenate((y, truth)))
                 for rep in range(-1, args.repeats):
+                    predictions = {}
                     for key in rng.sample(list(_grid(args)), len(_grid(args))):
                         stats, pred, classes = _candidate(args, key, seed, x, y, query)
+                        if args.batched:
+                            predictions[key] = (pred.copy(), np.array(classes))
                         metrics = bench.metrics(truth, classes, pred, all_classes)
                         record = dict(dataset=name, cap=cap, mode=key, rep=rep, n=len(x), q=len(query), **stats, **metrics)
                         if writer is None:
@@ -158,7 +184,20 @@ def _study(args: argparse.Namespace) -> None:
                             writer.writeheader()
                         writer.writerow(record)
                         fp.flush()
+                    if args.batched:
+                        prior, order = predictions["ref"]
+                        for key, (proba, classes) in predictions.items():
+                            if not np.array_equal(classes, order) or proba.shape != prior.shape:
+                                raise RuntimeError("Class alignment differs")
+                            delta = np.abs(prior - proba)
+                            comparisons.append(dict(
+                                dataset=name, cap=cap, mode=key, rep=rep, rows=len(proba),
+                                max_shift=delta.max(), mean_shift=delta.mean(),
+                                decisions=int((proba.argmax(1) != prior.argmax(1)).sum()),
+                            ))
                     print(name, cap, rep, flush=True)
+    if args.batched:
+        pd.DataFrame(comparisons).to_csv(dst / f"delta_{args.shard:02d}.csv", index=False, mode="x")
 
 
 def _report(args: argparse.Namespace) -> None:
@@ -168,7 +207,7 @@ def _report(args: argparse.Namespace) -> None:
     parts = sorted(root.glob("backend_*.csv"))
     metas = [json.loads(p.with_suffix(".json").read_text()) for p in parts]
     spec = metas[0]["args"]
-    if args.paired != spec.get("paired", False):
+    if args.paired != spec.get("paired", False) or args.batched != spec.get("batched", False):
         raise ValueError("Must summarize the same scheduling grid")
     if len(parts) != spec["shards"] or any(
         m != dict(metas[0], args=dict(spec, shard=i)) for i, m in enumerate(metas)
@@ -182,6 +221,13 @@ def _report(args: argparse.Namespace) -> None:
     if not raw.set_index(keys + ["rep"]).sort_index().index.equals(expected.sort_values()):
         raise ValueError("Missing results")
     comparable = set(PAIRED_GRID) - {"full"} if args.paired else {"ref", "fast"}
+    if args.batched:
+        comparable = {"ref", "index", "reuse", "indexfast", "reusefast"}
+        changes = pd.concat([pd.read_csv(root / f"delta_{i:02d}.csv") for i in range(len(parts))], ignore_index=True)
+        if not changes.set_index(keys + ["rep"]).sort_index().index.equals(expected.sort_values()):
+            raise RuntimeError("Missing row-wise comparisons")
+        if raw[raw["mode"] != "full"].groupby(keys[:2]).tree.nunique().ne(1).any():
+            raise ValueError("Tree changed during batched trial")
     same = raw[raw["mode"].isin(comparable)].groupby(keys[:2])[["tree", "prediction"]].nunique()
     repeated = raw.groupby(keys)[["tree", "prediction"]].nunique()
     if not np.isfinite(raw[["cold_ms", "auc", "logloss"]]).all().all():
@@ -201,6 +247,8 @@ def _report(args: argparse.Namespace) -> None:
     for tag, data in (("tables", med), ("summary", avg), ("pairs", raw), ("parity", same.reset_index()),
                       ("stable", repeated.reset_index())):
         data.to_csv(dst / f"{tag}.csv", mode="x", index=False)
+    if args.batched:
+        changes.to_csv(dst / "changes.csv", index=False, mode="x")
     print("mismatches", int(same.gt(1).any(axis=1).sum()), "unstable", int(repeated.gt(1).any(axis=1).sum()))
     print("saved", len(raw), "observations", "resident", spec["preloaded"])
 
@@ -211,6 +259,7 @@ def main() -> None:
     parser.add_argument("--name", required=True)
     parser.add_argument("--summary")
     parser.add_argument("--paired", action="store_true", help="Check equivalent schedules on the paired reader")
+    parser.add_argument("--batched", action="store_true", help="Reuse the U axis and combine fold readout fits")
     parser.add_argument("--preloaded", action="store_true")
     parser.add_argument("--shards", type=int, default=1)
     parser.add_argument("--shard", type=int, default=0)
@@ -222,6 +271,8 @@ def main() -> None:
             or len(set(args.caps)) != len(args.caps)
             or any(not re.fullmatch(r"[a-zA-Z0-9_-]+", s) for s in (args.name, args.summary or args.name))):
         parser.error("Invalid worker, grid or output")
+    if args.batched and not args.paired:
+        parser.error("--batched requires --paired")
     if args.summary:
         _report(args)
     else:
