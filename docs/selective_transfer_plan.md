@@ -317,3 +317,28 @@ python scripts/study_selective_overlap_pairs.py --name a251_dev --summary overla
 python scripts/study_selective_overlap_pairs.py --name a251_keys --devices 4 5 --execute
 python scripts/study_selective_overlap_pairs.py --name a251_keys --summary overlap_251 --trace a244_trace
 ```
+
+## 输出加权能否代替向行表示写入
+
+a256 在独立成绩打开前登记。沿用 a244 单视图 25% 的种子 17、全部 71 划分和同一批
+有序 K。深层与浅层分数均来自既定方法。原方案的写回强度和 0.25 输出系数保持原样。
+要排除的一个解释是固定对照把两类预测结合得不够好，只要调整输出权重就能消除增益。
+
+- 三种未写回的基础输出分别为同一批 K、有附加列与先验校正，K、无附加列但有先验校正，
+  以及原始全量。各自与同一浅层分数按权重 0/16、1/16、…、16/16 混合。对每个点分别
+  先混合 logits 再 softmax，或直接混合概率，保留每个固定规则的差值。0、1 和 logits 的
+  4/16 都要和已记录的对照重合。支持标签以外的标签只进入指标计算。
+- 补充给出三个乐观界，每个划分分别取这 17 个点中最高的 AUC、最低的 log loss，
+  分别看 logits、概率及二者并集。先在划分内作差，再在表内和来源内平均。
+  两个指标的最优值可来自不同预测，且依赖评分标签。这个界只用来检验固定方法是否优于
+  所有列出的输出对照。它不能用于部署或当成任何可用估计器的成绩。不会据此挑选系数、
+  重做独立预测或改主方法。有限网格也不能代表所有可能的非线性集成。
+- 保留开发和独立两组，套件及来源内重采样 20 000 次。输入相同的输出对照共享前向计算，
+  不用这组计时。没有增加主模型的支持行、重复查询或摘要 token。
+
+```sh
+python scripts/study_selective_envelope.py --name a256_dev --devices 3 --development --execute
+python scripts/study_selective_envelope.py --name a256_dev --summary envelope_256_dev --trace a220_trace
+python scripts/study_selective_envelope.py --name a256_envelope --devices 4 5 --execute
+python scripts/study_selective_envelope.py --name a256_envelope --summary envelope_256 --trace a244_trace
+```
