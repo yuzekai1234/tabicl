@@ -97,3 +97,23 @@ def test_added_groups_do_not_change_raw_membership(grouping):
     torch.testing.assert_close(changed[:, :-1], logits[:, :-1])
     with pytest.raises(ValueError, match="feature groups"):
         tiled_logits(model, x, y, config, 3, extra_groups=extra[:, :-1])
+
+@pytest.mark.parametrize("precision", ["fp32", "amp", "first"])
+def test_cached_inducing_summary_matches_recompute_across_tiles(precision):
+    device = "cpu" if precision == "fp32" else "cuda"
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("AMP requires CUDA")
+    model, config, x, y, _ = _toy(device, amp=device == "cuda")
+    width = model.col_embedder.feature_grouping(x).size(-1)
+    extra = torch.randn(*x.shape[:2], 3, width, device=x.device)
+    expected = tiled_rows(model, x, y, config, precision, 360, extra)
+    summaries = []
+    prefix = tiled_rows(model, x[:, :47], y, config, precision, 315, extra[:, :47], summaries)
+    assert len(summaries) == 2
+    query = tiled_rows(model, x[:, 47:], y[:, :0], config, precision, 55, extra[:, 47:], summaries)
+    tol = .01 if device == "cuda" else 2e-5
+    torch.testing.assert_close(torch.cat((prefix, query), dim=1), expected, atol=tol, rtol=tol)
+    with pytest.raises(ValueError, match="cached"):
+        tiled_rows(model, x[:, 47:], y[:, :0], config, precision, column_cache=summaries)
+    with pytest.raises(ValueError):
+        tiled_rows(model, x, y, config, precision, column_cache=summaries)

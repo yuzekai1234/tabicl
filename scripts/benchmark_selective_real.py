@@ -51,6 +51,7 @@ TILED = {
     for thinning in SELECTIONS for suffix in ("" if thinning == "random" else f"_{thinning}",)
 }
 TILED.update({f"t1_dense_{encoder}": (1, "soft", encoder, "pca", "random") for encoder in PRECISIONS})
+TILED.update({f"t1_kv_{encoder}": (1, "soft", encoder, "pca", "random") for encoder in PRECISIONS})
 SUBSETS = {
     f"t1_{kind}_{encoder}": (1, "soft", encoder, "pca", thinning)
     for kind, thinning in (("sample", "random"), ("impact", "value")) for encoder in PRECISIONS
@@ -58,7 +59,7 @@ SUBSETS = {
 TILED.update(SUBSETS)
 ANCHORS = {
     f"a1_{rule}_{mode}_{limit}_{encoder}": (rule, mode, limit, encoder)
-    for rule in ("sample", "impact", "spread", "blend") for mode in READOUTS
+    for rule in ("sample", "impact", "spread", "blend") for mode in (*READOUTS, "condkv")
     for limit in (256, 512, 1024, 1536, 2048, 4096, 8192) for encoder in PRECISIONS
 }
 REGIONS = ("regions", "regions_cache")
@@ -132,12 +133,17 @@ def _new(method: str, args: argparse.Namespace, seed: int):
         selection, mode, limit, encoder = ANCHORS[method]
         common.pop("n_estimators")
         return AnchorClassifier(
-            model_path=OFFICIAL, active_rows=args.k, selection=selection, readout=mode, probe_rows=limit,
+            model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
+            readout="conditional" if mode == "condkv" else mode, cache=mode == "condkv",
             encoder=encoder, sample_seed=seed, **common,
         )
     if method in TILED:
         groups, policy, encoder, geometry, thinning = TILED[method]
         common.pop("n_estimators")
+        if method.startswith("t1_kv_"):
+            return AnchorClassifier(
+                model_path=OFFICIAL, active_rows=2**62, cache=True, encoder=encoder, sample_seed=seed, **common,
+            )
         cls = _SampledControl if method in SUBSETS else PartitionClassifier
         result = cls(
             model_path=OFFICIAL, active_rows=args.k if groups > 1 else 2**62, n_regions=max(2, groups),

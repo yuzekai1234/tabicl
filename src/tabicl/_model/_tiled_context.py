@@ -24,23 +24,31 @@ PRECISIONS = ("inherit", "fp32", "amp", "stem", "summary", "first")
 def _columns(
     col: ColEmbedding,
     features: Tensor,
-    target: Tensor,
+    target: Tensor | None,
     precision: str,
+    save: list[Tensor] | None = None,
+    cached: list[Tensor] | None = None,
 ) -> Tensor:
     """Evaluate a tile of feature groups. No query can update an inducing point."""
-    k = target.size(2)
+    k = target.size(2) if target is not None else 0
     device = features.device.type
     with torch.autocast(device, enabled=precision == "amp"):
         src = col.in_linear(features)
-        src[:, :, :k] = src[:, :, :k] + target
+        if target is not None:
+            src[:, :, :k] = src[:, :, :k] + target
     for j, block in enumerate(col.tf_col.blocks):
         # Use the ordinary induced attention projections. Input tokens are
         # genuine columns here, never the reserved dummy CLS positions.
-        vectors = block.ind_vectors.expand(src.size(0), src.size(1), -1, -1)
-        bank = src[:, :, :k]
         full = precision == "fp32" or (precision == "first" and j == 0)
-        with torch.autocast(device, enabled=not full and precision != "summary"):
-            summary = block.multihead_attn1(vectors, bank, bank)
+        if cached is not None:
+            summary = cached[j]
+        else:
+            vectors = block.ind_vectors.expand(src.size(0), src.size(1), -1, -1)
+            bank = src[:, :, :k]
+            with torch.autocast(device, enabled=not full and precision != "summary"):
+                summary = block.multihead_attn1(vectors, bank, bank)
+            if save is not None:
+                save.append(summary)
         with torch.autocast(device, enabled=not full):
             src = block.multihead_attn2(src, summary, summary)
     return src
@@ -55,6 +63,7 @@ def tiled_rows(
     precision: str = "inherit",
     cell_limit: int = 1 << 19,
     extra_groups: Tensor | None = None,
+    column_cache: list[Tensor] | None = None,
 ) -> Tensor:
     """Encode equal-sized contexts on the current device without automatic offload.
 
@@ -79,11 +88,17 @@ def tiled_rows(
     extra_groups : Tensor, optional
         Extra groups of shape (batch, rows, groups, group_width), appended
         after raw feature grouping. Raw group membership remains unchanged.
+    column_cache : list of Tensor, optional
+        For prefill pass an empty list and nonempty y. The list receives
+        one support-only inducing summary per layer. For query-only reads
+        supply that list and y with zero columns. Keep the same model,
+        preprocessing, feature groups and precision for both calls.
     """
     col, row = model.col_embedder, model.row_interactor
+    reuse = bool(column_cache)
     if (model.training or not col.target_aware or col.affine or not model.max_classes or precision not in PRECISIONS
-            or x.ndim != 3 or y.ndim != 2 or x.size(0) != y.size(0) or not 0 < y.size(1) <= x.size(1)
-            or min(cell_limit, x.size(0), x.size(2)) <= 0):
+            or x.ndim != 3 or y.ndim != 2 or x.size(0) != y.size(0) or y.size(1) > x.size(1)
+            or reuse != (y.size(1) == 0) or min(cell_limit, *x.shape) <= 0):
         raise ValueError("Expected native target-aware contexts without affine column scaling")
     if precision == "inherit":
         precision = "amp" if config.COL_CONFIG.use_amp else "fp32"
@@ -94,22 +109,32 @@ def tiled_rows(
             raise ValueError("Additional feature groups must match the original rows and group width")
         groups = torch.cat((groups, extra_groups.to(groups.dtype)), dim=2)
     batch, length, width = groups.shape[:3]
+    if reuse and (len(column_cache) != len(col.tf_col.blocks) or any(
+            summary.shape[:2] != (batch, width) or summary.device != x.device for summary in column_cache)):
+        raise ValueError("Incompatible cached column summaries")
     cls = row.num_cls
     tile = max(1, cell_limit // (batch * length))
     with torch.autocast(x.device.type, enabled=precision == "amp"):
-        target = col.y_encoder(y.float()).unsqueeze(1)
+        target = None if reuse else col.y_encoder(y.float()).unsqueeze(1)
     # The row block overwrites the reserved CLS slots. Computing column
     # embeddings for those dummy columns would have no effect on a real row.
     output = None
+    pieces = []
     for start in range(0, width, tile):
         stop = min(start + tile, width)
-        values = _columns(col, groups[:, :, start:stop].transpose(1, 2), target, precision)
+        save = [] if column_cache is not None and not reuse else None
+        cached = [layer[:, start:stop] for layer in column_cache] if reuse else None
+        values = _columns(col, groups[:, :, start:stop].transpose(1, 2), target, precision, save, cached)
+        if save is not None:
+            pieces.append(save)
         if output is None:
             dtype = values.dtype if config.ROW_CONFIG.use_amp else torch.float32
             output = torch.empty(batch, length, width + cls, values.size(-1), device=x.device, dtype=dtype)
         output[:, :, cls + start:cls + stop] = values.transpose(1, 2)
         del values
     del target, groups
+    if pieces:
+        column_cache.extend(torch.cat(t, dim=1) for t in zip(*pieces))
     output[:, :, :cls] = row.cls_tokens
     window = max(1, cell_limit // (batch * (width + cls)))
     with torch.autocast(x.device.type, enabled=config.ROW_CONFIG.use_amp):

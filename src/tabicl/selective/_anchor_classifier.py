@@ -11,6 +11,7 @@ from sklearn.utils.validation import check_is_fitted
 from torch import Tensor
 
 from tabicl import TabICLClassifier
+from tabicl._model._anchor_cache import AnchorKV
 from tabicl._model._anchor_calibration import Calibration, RetrievalCalibration
 from tabicl._model._anchor_order import ConditionalOrder, reserved_selection
 from tabicl._model._anchor_selection import SELECTORS
@@ -64,13 +65,16 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         Preprocessing seed for the single frozen view.
     sample_seed : int, default=0
         Seed for the independent probe split and support-only operations.
+    cache : bool, default=False
+        Run K support and P calibration rows once in fit. Retain only the K
+        deep keys and values, inducing summaries and readout coefficients.
 
     Notes
     -----
     This experimental path supports 2 to 10 native classes. All training rows
     undergo the usual preprocessing. Only K + P + Q rows reach the neural
-    encoder. There are no per-query contexts, synthetic summary tokens or
-    stored deep states. Each prediction call includes the probe readout fit.
+    encoder. There are no per-query contexts or synthetic summary tokens.
+    Without caching, each prediction call includes the probe readout fit.
     The index is retained on device and exact neighbor distances are tiled.
     """
 
@@ -88,6 +92,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         encoder: str | None = None,
         random_state: int = 42,
         sample_seed: int = 0,
+        cache: bool = False,
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -101,6 +106,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.encoder = encoder
         self.random_state = random_state
         self.sample_seed = sample_seed
+        self.cache = cache
 
     def _tensor(self, array: np.ndarray) -> Tensor:
         return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
@@ -136,20 +142,32 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.n_contexts_ = 1
         self.support_slots_ = self.unique_support_ = min(n, self.active_rows)
         self.memory_, self.order_ = None, None
+        self.kv_, self.calibration_ = None, None
         if n <= self.active_rows:
             self.ids_ = torch.arange(n, device=self.labels_.device)
             self.probes_ = self.ids_[:0]
-            return self
-        self.ids_, self.probes_ = reserved_selection(
-            self.support_, self.labels_, engine.n_classes_, self.support_slots_, self.sample_seed,
-            self.probe_rows, self.selection,
-        )
-        if self.readout == "hold":
-            # Reserve the same rows for the matched control but never execute them.
-            self.probes_ = self.probes_[:0].clone()
-        elif self.readout != "temp":
-            self._build_index()
+        else:
+            self.ids_, self.probes_ = reserved_selection(
+                self.support_, self.labels_, engine.n_classes_, self.support_slots_, self.sample_seed,
+                self.probe_rows, self.selection,
+            )
+            if self.readout == "hold":
+                # Reserve the same rows for the matched control but never execute them.
+                self.probes_ = self.probes_[:0].clone()
+            elif self.readout != "temp":
+                self._build_index()
+        if self.cache:
+            self._prefill()
         return self
+
+    def _prefill(self) -> None:
+        engine = self.engine_
+        x = self.support_[torch.cat((self.ids_, self.probes_))]
+        self.kv_, raw = AnchorKV.prefill(
+            engine.model_, x, self.labels_[self.ids_], engine.inference_config_, engine.n_classes_, self.precision_,
+        )
+        if len(self.probes_):
+            self.calibration_ = self._calibrate(raw / engine.softmax_temperature)
 
     def _build_index(self) -> None:
         cls = self.engine_.n_classes_
@@ -172,7 +190,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         tensors = [self.support_, self.labels_, self.ids_, self.probes_]
         if self.memory_ is not None:
             tensors += [self.memory_.visible, *[v for v in vars(self.memory_.memory).values() if isinstance(v, Tensor)]]
-        return sum({t.untyped_storage().data_ptr(): t.untyped_storage().nbytes() for t in tensors}.values())
+        if self.calibration_ is not None:
+            tensors.append(self.calibration_.weights)
+        used = sum({t.untyped_storage().data_ptr(): t.untyped_storage().nbytes() for t in tensors}.values())
+        return used + (self.kv_.storage_bytes if self.kv_ is not None else 0)
 
     def _query(self, X) -> Tensor:
         engine = self.engine_
@@ -184,6 +205,9 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     def _deep(self, query: Tensor) -> Tensor:
         x, y = self.support_, self.labels_
         engine = self.engine_
+        if self.kv_ is not None:
+            raw = self.kv_.logits(engine.model_, query, engine.inference_config_)
+            return raw / engine.softmax_temperature
         rows = torch.cat((x[self.ids_], x[self.probes_], query))
         logits = tiled_logits(
             engine.model_, rows[None], y[self.ids_][None], engine.inference_config_,
@@ -203,12 +227,17 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             terms.update(self.order_.terms(x, y, query, self.engine_.n_classes_))
         return terms
 
+    def _calibrate(self, logits: Tensor) -> Calibration:
+        fit = self._evidence(self.support_[self.probes_], logits, True)
+        return Calibration.fit(fit, self.labels_[self.probes_], READOUTS[self.readout], self.penalty)
+
     def _correct(self, query: Tensor, logits: Tensor) -> Tensor:
+        if self.calibration_ is not None:
+            return self.calibration_.apply(self._evidence(query, logits, False))
         p = len(self.probes_)
         if not p:
             return logits
-        fit = self._evidence(self.support_[self.probes_], logits[:p], True)
-        model = Calibration.fit(fit, self.labels_[self.probes_], READOUTS[self.readout], self.penalty)
+        model = self._calibrate(logits[:p])
         return model.apply(self._evidence(query, logits[p:], False))
 
     @torch.no_grad()

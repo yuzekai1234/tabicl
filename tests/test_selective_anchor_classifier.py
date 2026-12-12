@@ -70,3 +70,45 @@ def test_anchor_method_and_cost(monkeypatch, tiny):
     assert model.use_amp and model.encoder == "first" and model.readout == "conditional"
     with pytest.raises(ValueError):
         scale._resolve(args, "a1_impact_conditional_4096_first/2/f25", 20001, "amp")
+
+@pytest.mark.parametrize("readout", ["hold", "temp", "conditional", "axis", "local"])
+@pytest.mark.parametrize("k", [101, 410])
+def test_cache_prefill_once_no_probe_or_query_as_key(tiny, readout, k):
+    x = np.random.default_rng(28).normal(size=(423, 6)).round(1)
+    y = np.arange(410) % 3
+    control = AnchorClassifier(tiny, active_rows=k, sample_seed=39, readout=readout, device="cpu")
+    model = clone(control).set_params(cache=True).fit(x[:410], y)
+    control.fit(x[:410], y)
+    assert model.cache_bytes_ >= control.cache_bytes_ + model.kv_.storage_bytes
+    assert (model.calibration_ is None) == (k == 410 or readout == "hold")
+    torch.testing.assert_close(model.ids_, control.ids_)
+    for entry in model.kv_.deep:
+        for t in (entry.key, entry.value):
+            assert t.size(-2) == k and t.untyped_storage().nbytes() == t.numel() * t.element_size()
+    cached = []
+    def hook(module, args, kwargs):
+        cached.append((args[0].size(1), kwargs["cached_kv"].key.size(-2)))
+
+    head = model.engine_.model_.icl_predictor
+    handles = [b.register_forward_pre_hook(hook, with_kwargs=True) for b in head.tf_icl.blocks]
+    try:
+        prob = model.predict_proba(x[410:])
+        one = model.predict_proba(x[414:415])
+    finally:
+        for handle in handles:
+            handle.remove()
+    assert cached == [(13, k)] * 2 + [(1, k)] * 2
+    np.testing.assert_allclose(prob, control.predict_proba(x[410:]), atol=3e-5)
+    np.testing.assert_allclose(prob[4:5], one, atol=3e-5)
+
+
+def test_cache_method_matches_single_view(monkeypatch, tiny):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import benchmark_selective_scale as scale
+
+    args = Namespace(target=8192, ckpt=tiny, seed=42)
+    for spec in ("t1_kv_first/1/0", "a1_sample_condkv_4096_first/1/f25"):
+        method, cfg = scale._resolve(args, spec, 20001, "amp")
+        model = scale._new(method, cfg, 19)
+        assert model.cache and model.use_amp and model.readout == "conditional" and model.encoder == "first"
+        assert model.active_rows == (2**62 if spec.startswith("t1") else 5001)
