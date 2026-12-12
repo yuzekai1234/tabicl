@@ -13,6 +13,23 @@ from tabicl._model import _anchor_fold as fold
 from tabicl._model import _anchor_groups as groups
 
 
+# ---- Direct double-precision reference. A serial float32 line search can
+# itself stop early when adjacent Newton candidates tie at working precision.
+def _reference(terms, labels, visible, omitted):
+    c = len(omitted)
+    x, y = terms[visible].double(), labels[visible]
+    count = torch.bincount(y, minlength=c)
+    total = omitted.double() + len(labels) * count.double() / len(y)
+    weight = (total / count.clamp_min(1))[y]
+    weight /= weight.mean()
+    center = x.mean(0)
+    offset = fold._center((total + 1.).log())
+    basis = torch.eye(c, device=x.device, dtype=x.dtype) - 1. / c
+    design = torch.cat((basis.expand(len(y), -1, -1), x - center), 2)
+    coeff = fold._newton(design, y, offset, weight, 24.)
+    return fold._center(offset + basis @ coeff[:c] + (terms.double() - center) @ coeff[c:]).float()
+
+
 # ---- Within numerical precision, compare every visible row against an independent fit.
 @pytest.mark.parametrize("n,c", [(9, 2), (517, 4), (1024, 10), (129, 3)])
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
@@ -29,8 +46,8 @@ def test_batched_regressions(n, c, device):
     visible[1, :n // 2] = False
     actual = _readers(terms, visible, labels, omitted)
     for j, mask in enumerate(visible):
-        expected = fold.FoldReadout.fit(terms[j, mask], labels[mask], omitted, n)
-        torch.testing.assert_close(actual[j].apply(terms[j]), expected.apply(terms[j]), atol=5e-4, rtol=1e-4)
+        expected = _reference(terms[j], labels, mask, omitted)
+        torch.testing.assert_close(actual[j].apply(terms[j]), expected, atol=2e-5, rtol=1e-5)
     terms[~visible] = torch.nan
     masked = _readers(terms, visible, labels, omitted)
     for a, b in zip(actual, masked):

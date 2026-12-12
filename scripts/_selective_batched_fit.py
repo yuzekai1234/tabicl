@@ -48,7 +48,13 @@ def _solve(
         pred = z[..., None] + torch.bmm(flat, candidates).view(batch, k, c, -1)
         loss = -(pred.log_softmax(2) * (target * importance[..., None])[..., None]).sum((1, 2))
         loss += .5 * penalty * candidates.square().sum(1)
-        chosen = loss.argmin(1)[:, None, None]
+        # Close to the optimum, float32 total losses cannot order proposals.
+        # Along a step bounded by 0.1 in logits, any probability ratio is
+        # at most exp(0.2). The directional softmax curvature is then at
+        # most exp(0.2) times its starting value, below the factor of two
+        # required to guarantee a decrease for the full Newton step.
+        local = (pred[..., 0] - pred[..., -1]).abs().amax((1, 2)) < .1
+        chosen = torch.where(local, 0, loss.argmin(1))[:, None, None]
         w = candidates.gather(2, chosen.expand(-1, p, 1))
     return w.squeeze(2)
 
