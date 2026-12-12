@@ -12,12 +12,13 @@ from tabicl._model.tabicl import TabICL
 from tabicl.selective import AnchorClassifier, PartitionClassifier
 
 
-@pytest.fixture(scope="module")
-def tiny(tmp_path_factory):
-    """Build a native-class target-aware test checkpoint."""
+@pytest.fixture(scope="module", params=[False, True], ids=["active", "zero"])
+def tiny(tmp_path_factory, request):
+    """Exercise nontrivial attention and the constant-representation boundary."""
     torch.manual_seed(12)
     config = dict(max_classes=3, embed_dim=16, col_num_blocks=2, col_nhead=2, col_num_inds=8, row_num_blocks=2,
-                  row_nhead=2, row_num_cls=2, icl_num_blocks=2, icl_nhead=2)
+                  row_nhead=2, row_num_cls=2, icl_num_blocks=2, icl_nhead=2,
+                  zero_init=request.param)
     model = TabICL(**config).eval()
     file = tmp_path_factory.mktemp("anchor") / "official.ckpt"
     torch.save(dict(config=config, state_dict=model.state_dict()), file)
@@ -617,3 +618,21 @@ def test_full_matched_readout(monkeypatch, tiny, name, mode):
         order = next(iter(full.engine_.ensemble_generator_.class_shuffles_.values()))[0]
         np.testing.assert_allclose(pred, logits.softmax(1).numpy()[:, order], atol=1e-5)
     assert full.cache_bytes_ > raw.cache_bytes_ and full.shift_ is None
+
+
+@pytest.mark.parametrize("reader", ["loo", "fold"])
+def test_direct_write_contributes_to_deep_logits(tiny, reader):
+    rng = np.random.default_rng(2008)
+    x = rng.normal(size=(640, 7))
+    y = (x[:600, 0] + x[:600, 1] > 0.).astype(int)
+    model = AnchorClassifier(
+        tiny, 149, "sample", "direct", 40, metric_steps=3, device="cpu", sample_seed=18, row_memory="local",
+        feature_groups="repeats", min_class_rows=21, use_amp=False, cross_read=reader, row_gain=.5,
+    ).fit(x[:600], y)
+    original = model.predict_proba(x[600:])
+    model.set_params(row_gain=0.)
+    disabled = model.predict_proba(x[600:])
+    if model.engine_.model_.zero_init:
+        np.testing.assert_allclose(disabled, original, atol=1.e-5)
+    else:
+        assert np.max(np.abs(disabled - original)) > 1.e-5
