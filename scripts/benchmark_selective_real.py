@@ -1,0 +1,185 @@
+"""Time fit plus predict_proba on real tables, using the same sklearn views.
+
+Run from the A800 deployment using benchmark_selective.sh with REAL=1:
+    REAL=1 GPUS=0,1,2,3,4,5,6,7 bash scripts/benchmark_selective.sh real01 /path/to/reader.ckpt \
+        --suite longdev --k 4096 --sampling conflict --repeats 3 --max_test 512
+
+The timer includes loading weights from the filesystem, fitting preprocessing,
+host-device copies, cache construction and ensemble prediction. It excludes
+reading the data and metric calculation. Each repetition starts with a new
+estimator. Timing is synchronized. Checkpoints and datasets are read-only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import gc
+import hashlib
+import json
+from pathlib import Path
+import random
+import time
+import traceback
+import warnings
+
+import numpy as np
+import torch
+
+import eval_clf as bench
+from _selective_splits import SUITES, iter_tables
+from eval_selective import OFFICIAL, RESULTS
+from tabicl import TabICLClassifier
+from tabicl._model._selective_cache import storage_bytes
+from tabicl.selective import SelectiveClassifier
+
+
+# ---- Estimators
+def _new(method: str, args: argparse.Namespace, seed: int):
+    common = dict(
+        n_estimators=args.n_estimators, random_state=args.seed, device="cuda:0", use_amp=args.amp
+    )
+    if method in ("reader", "reader_cache"):
+        return SelectiveClassifier(
+            model_path=args.ckpt, active_rows=args.k, sampling=args.sampling, sample_seed=seed,
+            cache=method == "reader_cache", **common,
+        )
+    return TabICLClassifier(
+        model_path=OFFICIAL, allow_auto_download=False, kv_cache=False if method == "dense" else method,
+        use_fa3=False, **common,
+    )
+
+
+def _storage(clf) -> int:
+    if isinstance(clf, SelectiveClassifier):
+        return clf.cache_bytes_
+    if clf.model_kv_cache_ is None:
+        return 0
+    return sum(
+        storage_bytes([*c.col_cache.kv.values(), *c.icl_cache.kv.values()], c.row_repr)
+        for c in clf.model_kv_cache_.values()
+    )
+
+
+def _now() -> float:
+    torch.cuda.synchronize()
+    return time.perf_counter()
+
+
+def _measure(
+    args: argparse.Namespace, method: str, seed: int, xtr, ytr, xte,
+) -> tuple[dict, np.ndarray, np.ndarray]:
+    """A second call separately tests reuse of the fitted model on the same query shape."""
+    gc.collect()
+    start_mem = torch.cuda.memory_allocated()
+    torch.cuda.reset_peak_memory_stats()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        t0 = _now()
+        estimator = _new(method, args, seed)
+        estimator.fit(xtr, ytr)
+        t1 = _now()
+        probs = estimator.predict_proba(xte)
+        t2 = _now()
+        peak = torch.cuda.max_memory_allocated() - start_mem
+        second = estimator.predict_proba(xte)
+        t3 = _now()
+    if not np.isfinite(probs).all() or not np.isfinite(second).all():
+        raise ValueError("Nonfinite prediction")
+    stats = dict(
+        fit_ms=(t1 - t0) * 1000, predict_ms=(t2 - t1) * 1000, cold_ms=(t2 - t0) * 1000,
+        repeat_ms=(t3 - t2) * 1000, peak_mib=peak / 2**20, cache_mib=_storage(estimator) / 2**20,
+        repeat_diff=np.max(np.abs(second - probs)),
+    )
+    return stats, probs, estimator.classes_
+
+
+# ---- Matched, interleaved repetitions
+def main() -> None:
+    """Persist raw observations; do not hide costly or failed runs."""
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--name", required=True)
+    p.add_argument("--ckpt", type=Path, required=True)
+    p.add_argument("--suite", choices=SUITES, default="longdev")
+    p.add_argument("--k", type=int, default=4096)
+    p.add_argument("--sampling", choices=("stratified", "cells", "conflict", "coverage"), default="stratified")
+    p.add_argument("--max_train", type=int, default=32768)
+    p.add_argument("--min_train", type=int, default=10000)
+    p.add_argument("--max_features", type=int, default=0)
+    p.add_argument("--max_test", type=int, default=512)
+    p.add_argument("--datasets", default="")
+    p.add_argument("--n_estimators", type=int, default=2)
+    p.add_argument("--n_splits", type=int, default=2)
+    p.add_argument("--tabarena_repeats", type=int, default=1)
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--sample_seed", type=int, default=0)
+    p.add_argument("--repeats", type=int, default=3)
+    p.add_argument("--warmup", type=int, default=1)
+    p.add_argument("--amp", action=argparse.BooleanOptionalAction, default=False)
+    p.add_argument("--shard", type=int, default=0)
+    p.add_argument("--shards", type=int, default=1)
+    p.add_argument("--methods", nargs="+", default=["dense", "reader", "kv", "repr", "reader_cache"],
+                   choices=("dense", "reader", "kv", "repr", "reader_cache"))
+    args = p.parse_args()
+    if (not args.name or Path(args.name).name != args.name or args.name in (".", "..")
+            or min(args.k, args.repeats, args.warmup) < 1 or not 0 <= args.shard < args.shards):
+        p.error("Invalid configuration")
+    args.max_train = args.max_train or None
+    args.max_test = args.max_test or None
+    dst = RESULTS / args.name
+    dst.mkdir(parents=True, exist_ok=True)
+    target = dst / f"real_{args.shard:02d}.csv"
+    info = dict(args=vars(args), sha256=hashlib.sha256(args.ckpt.read_bytes()).hexdigest(),
+                device=torch.cuda.get_device_name(), torch=torch.__version__)
+    with target.with_suffix(".json").open("x") as fp:
+        json.dump(info, fp, default=str, indent=2)
+    rng = random.Random(5531 + args.shard)
+    columns = ["dataset", "split", "n", "d", "q", "k", "method", "rep", "amp", "views", "sampling",
+               "fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib", "cache_mib", "repeat_diff",
+               "uncached_diff", "auc", "logloss", "acc", "error"]
+    with target.open("x") as fp:
+        writer = csv.DictWriter(fp, fieldnames=columns)
+        writer.writeheader()
+        for i, (name, split, xtr, ytr, xte, yte) in enumerate(iter_tables(args)):
+            if args.suite not in ("longdev", "talent") and i % args.shards != args.shard:
+                continue
+            if args.datasets and name not in args.datasets.split(","):
+                continue
+            if args.max_features and xtr.shape[1] > args.max_features:
+                continue
+            if len(ytr) < args.min_train or not 2 <= len(np.unique(ytr)) <= 10:
+                continue
+            classes = np.unique(np.concatenate((ytr, yte)))
+            seed = bench._seed(name, split, args.sample_seed)
+            ref = {}
+            failed = set()
+            for rep in range(-args.warmup, args.repeats):
+                order = list(args.methods)
+                if rep >= 0:
+                    rng.shuffle(order)
+                for method in order:
+                    if method in failed:
+                        continue
+                    record = dict(dataset=name, split=split, n=len(ytr), d=xtr.shape[1], q=len(yte), k=args.k,
+                                  method=method, rep=rep, amp=args.amp, views=args.n_estimators, sampling=args.sampling)
+                    try:
+                        stats, probs, train_classes = _measure(args, method, seed, xtr, ytr, xte)
+                        if method in ("dense", "reader"):
+                            ref[method] = probs
+                        if rep >= 0:
+                            key = "reader" if method.startswith("reader") else "dense"
+                            diff = np.abs(ref[key] - probs).max() if key in ref else None
+                            scores = bench.metrics(yte, train_classes, probs, classes)
+                            writer.writerow(dict(**record, **stats, **scores, uncached_diff=diff))
+                    except Exception as exc:
+                        traceback.print_exc()
+                        writer.writerow(dict(**record, error=f"{type(exc).__name__}: {exc}"[:320]))
+                        failed.add(method)
+                        torch.cuda.empty_cache()
+                    fp.flush()
+                print(f"{name} {split} rep={rep} failed={sorted(failed)}", flush=True)
+    print(f"DONE shard={args.shard}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
