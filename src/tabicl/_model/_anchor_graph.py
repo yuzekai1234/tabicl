@@ -11,7 +11,7 @@ import torch
 from torch import Tensor
 from torch.nn import functional as F
 
-from ._anchor_boost import ResidualTables, _digits, _split, _step
+from ._anchor_boost import ResidualTables, _aggregate, _digits, _split, _step
 from ._anchor_calibration import _center
 
 
@@ -31,6 +31,7 @@ def fit_graph(
     rate: float = .35,
     *,
     capture: bool = True,
+    stable: bool = False,
 ) -> ResidualTables:
     """Fit the same tree sequence with a single, table-local CUDA graph."""
     if (x.ndim != 2 or min(x.shape) < 1 or len(x) < 4 or y.shape != (len(x),) or not 2 <= classes <= 10
@@ -79,13 +80,13 @@ def fit_graph(
             nodes = 1 << level
             ix = axes[level] if d > candidates else None
             search = digits if ix is None else digits[ix]
-            axis, value = _split(search, leaf[fit], small, nodes, bins, ridge)
+            axis, value = _split(search, leaf[fit], small, nodes, bins, ridge, stable)
             if ix is not None:
                 axis = ix[axis]
             region = slice(nodes - 1, 2 * nodes - 1)
             col_out[region], threshold_out[region] = axis, value
             leaf = _step(z, leaf, axis, value, rows)
-        grad, hess = x.new_zeros(leaves, 2 * classes).index_add_(0, leaf, residual).chunk(2, dim=1)
+        grad, hess = _aggregate(residual, leaf, leaves, stable).chunk(2, dim=1)
         update = _center((grad / (hess + ridge)).clamp(-4., 4.)) * (rate * (classes - 1) / classes)
         scores.add_(update[leaf])
         values_out.copy_(update)

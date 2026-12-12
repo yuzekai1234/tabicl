@@ -18,6 +18,23 @@ from ._anchor_calibration import _center
 
 
 # ---- Histogram search
+_UNITS = 1 << 16
+
+
+def _fixed(terms: Tensor, count: int) -> Tensor:
+    """Encode gradients and diagonal curvatures, each with absolute value at most one."""
+    # Signed 32-bit atomics suffice while count * 2**16 < 2**31.
+    dtype = torch.int32 if count < (1 << 15) else torch.int64
+    return (terms * _UNITS).round().to(dtype)
+
+
+def _aggregate(residual: Tensor, address: Tensor, leaves: int, stable: bool) -> Tensor:
+    """Sum leaf statistics with optional order-independent integer accumulation."""
+    values = _fixed(residual, len(residual)) if stable else residual
+    totals = values.new_zeros(leaves, values.size(1)).index_add_(0, address, values)
+    return totals.float() / _UNITS if stable else totals
+
+
 def _digits(x: Tensor, boundaries: Tensor) -> Tensor:
     return torch.searchsorted(boundaries, x.T.contiguous()).T.contiguous()
 
@@ -29,6 +46,7 @@ def _split(
     nodes: int,
     bins: int,
     ridge: float,
+    stable: bool = False,
 ) -> tuple[Tensor, Tensor]:
     """Maximize the sum of the two child Newton gains, separately for each node."""
     # Each candidate tests the same column in all nodes, with a different
@@ -38,11 +56,15 @@ def _split(
     cells = nodes * bins
     columns = torch.arange(d, device=digits.device)
     indices = digits + (address * bins)[None] + (columns * cells)[:, None]
+    if stable:
+        residual = _fixed(residual, sample)
     vectors = residual.new_zeros(channels, d * cells)
     indices = indices.reshape(1, d * sample).expand(channels, -1)
     values = residual[:, None].expand(-1, d, -1).reshape(channels, d * sample)
     vectors.scatter_add_(1, indices, values)
-    table = vectors.reshape(channels, d, nodes, bins).cumsum(-1)
+    table = vectors.reshape(channels, d, nodes, bins).cumsum(-1, dtype=vectors.dtype)
+    if stable:
+        table = table.float() / _UNITS
     left = table[..., :-1]
     right = table[..., -1:] - left
 
@@ -87,6 +109,7 @@ class ResidualTables:
         ridge: float = 3.,
         rate: float = .35,
         shuffle: bool = False,
+        stable: bool = False,
     ) -> ResidualTables:
         """Fit a bounded number of shallow trees on U with no access to K, P or Q."""
         if (x.ndim != 2 or len(x) < 4 or not x.size(1) or y.shape != (len(x),) or not 2 <= classes <= 10
@@ -131,13 +154,13 @@ class ResidualTables:
                     search = digits[ix]
                 else:
                     ix, search = None, digits
-                axis, value = _split(search, leaf[fit], small, nodes, bins, ridge)
+                axis, value = _split(search, leaf[fit], small, nodes, bins, ridge, stable)
                 if ix is not None:
                     axis = ix[axis]
                 region = slice(nodes - 1, 2 * nodes - 1)
                 columns[i, region], thresholds[i, region] = axis, value
                 leaf = _step(z, leaf, axis, value, rows)
-            grad, hess = x.new_zeros(leaves, 2 * classes).index_add_(0, leaf, residual).chunk(2, dim=1)
+            grad, hess = _aggregate(residual, leaf, leaves, stable).chunk(2, dim=1)
             update = _center((grad / (hess + ridge)).clamp(-4., 4.)) * (rate * (classes - 1) / classes)
             scores.add_(update[leaf])
             tables[i] = update

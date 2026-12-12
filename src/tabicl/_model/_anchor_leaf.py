@@ -15,7 +15,7 @@ import torch
 from torch import Tensor
 from torch.nn import functional as F
 
-from ._anchor_boost import ResidualTables, _digits
+from ._anchor_boost import ResidualTables, _aggregate, _digits
 from ._anchor_calibration import _center
 
 
@@ -43,6 +43,7 @@ def replay(
     y: Tensor,
     ridge: float,
     rate: float,
+    stable: bool = False,
 ) -> ResidualTables:
     """Refit intercept and class updates with the same regularizer as the source."""
     _, leaves, classes = bank.tables.shape
@@ -57,7 +58,7 @@ def replay(
     for i, group in enumerate(_leaf_indices(bank, x)):
         prob = scores.softmax(1)
         residual = torch.cat((target - prob, prob * (1. - prob)), 1)
-        grad, hess = scores.new_zeros(leaves, 2 * classes).index_add_(0, group, residual).chunk(2, dim=1)
+        grad, hess = _aggregate(residual, group, leaves, stable).chunk(2, dim=1)
         update = _center((grad / (hess + ridge)).clamp(-4., 4.)) * (rate * (classes - 1) / classes)
         scores.add_(update[group])
         tables[i] = update
