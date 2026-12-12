@@ -82,9 +82,10 @@ def test_unmatched_grids_are_not_summarized(scale_summary, defect):
     with pytest.raises(ValueError):
         scale_summary._validate(raw, args)
 
-def test_counts_calibration_work(scale_summary):
+@pytest.mark.parametrize("mode", ["conditional", "codesposterior", "codesprioridx", "codesdualmemory"])
+def test_counts_calibration_work(scale_summary, mode):
     raw, args = _grid()
-    method = "a1_sample_conditional_4096_first"
+    method = f"a1_sample_{mode}_4096_first"
     args["points"][1] = method + "/1/f75"
     mask = raw.contexts > 1
     raw["probes"] = 0
@@ -115,7 +116,10 @@ def test_multi_view_counts_all_calibration_queries(scale_summary, prefix, unique
         scale_summary._validate(raw, args)
 
 
-@pytest.mark.parametrize("mode", ["hold", "inputraw", "repeatsraw"])
+@pytest.mark.parametrize("mode", [
+    "hold", "inputraw", "repeatsraw", "direct", "codesproject", "codesprojectidx",
+    "codesprojectlocal", "codesprojectfloor", "codesprojectonly", "codesprojectbase",
+])
 def test_no_unexecuted_probes_counted(scale_summary, mode):
     raw, args = _grid()
     method = f"a1_guided_{mode}_4096_first"

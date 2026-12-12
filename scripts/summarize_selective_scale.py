@@ -29,6 +29,10 @@ SHAPE = ["n", "d", "q", "classes", "family", "strict_source", "tail_count"]
 CONFIG = ["point", "method", "views", "actual_views", "k", "contexts", "support_slots", "probes"]
 QUALITY = ["auc", "logloss", "acc", "brier", "ece"]
 TIMES = ["fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib", "cache_mib", "repeat_diff"]
+DIRECT = {
+    "hold", "direct", "codesproject", "codesprojectfloor", "codesprojectlocal", "codesprojectonly",
+    "codesprojectbase",
+}
 
 
 def _read(run: str) -> tuple[pd.DataFrame, dict]:
@@ -81,7 +85,8 @@ def _validate(raw: pd.DataFrame, args: dict) -> pd.DataFrame:
         raise ValueError("Missing calibration cost or unexpected probe rows")
     for row in raw[anchors].itertuples():
         prefix, _, readout, limit, _ = row.method.split("_")
-        count = 0 if readout == "hold" or readout.endswith("raw") else min(int(limit), max(1, (row.n - row.k) // 3))
+        name = readout.removesuffix("idx")
+        count = 0 if name in DIRECT or name.endswith("raw") else min(int(limit), max(1, (row.n - row.k) // 3))
         views = 1 if prefix == "a1" else row.actual_views
         cap = row.k if prefix in ("a1", "ash") else min(row.n, views * row.k)
         if (row.probes != count * views or row.contexts != views or not row.k <= row.unique_support <= cap):
