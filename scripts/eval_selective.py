@@ -33,7 +33,10 @@ from tabicl._model import _selective as sel
 DATA = Path("/data/yzk/tableicl")
 OFFICIAL = DATA / "checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
 RESULTS = Path("/data/yzk/tabicl/results/selective")
-METHODS = ["full", "subset", "shared", "cosine", "baked", "mixed", "dual", "dual_mixed"]
+METHODS = [
+    "full", "subset", "shared", "cosine", "baked", "mixed", "dual", "dual_mixed",
+    "attn", "attn_mixed", "landmarks", "rotate",
+]
 
 
 # ---- Clock and run identity

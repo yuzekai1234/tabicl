@@ -3,7 +3,14 @@
 import pytest
 import torch
 
-from tabicl._model._selective import RowMemory, cosine_neighbors, predict_rows, read_context, stratified_indices
+from tabicl._model._selective import (
+    RowMemory,
+    cosine_neighbors,
+    predict_rows,
+    read_context,
+    read_with_landmarks,
+    stratified_indices,
+)
 from tabicl._model.learning import ICLearning
 
 
@@ -66,3 +73,19 @@ def test_anchors_and_query_side_keys(case):
         assert torch.isin(anchors, group).all()
     expected = read_context(p, m.support[ids], m.query[:, None], m.n_classes)
     torch.testing.assert_close(predict_rows(p, m, "dual_mixed", 12, 7), expected[:, 0])
+
+
+def test_dense_landmarks_reproduce_full(case):
+    """All rows as landmarks give exactly the full ICL information flow."""
+    p, m = case
+    full = predict_rows(p, m, "full", 21, 0)
+    torch.testing.assert_close(read_with_landmarks(p, m, torch.arange(21)), full)
+
+
+@pytest.mark.parametrize("method", ["landmarks", "rotate", "attn", "attn_mixed"])
+def test_retrieval_batch_invariance(case, method):
+    """The same query gets the same logits when other queries are absent."""
+    p, m = case
+    output = predict_rows(p, m, method, 6, 0)
+    one = RowMemory(m.keys, m.support, m.query[:1], m.labels, m.n_classes)
+    torch.testing.assert_close(output[:1], predict_rows(p, one, method, 6, 0))

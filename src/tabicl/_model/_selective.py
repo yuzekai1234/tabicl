@@ -122,6 +122,61 @@ def cosine_neighbors(keys: Tensor, query: Tensor, k: int, anchors: Tensor | None
         return torch.cat(parts)
 
 
+def attention_neighbors(
+    predictor: ICLearning,
+    keys: Tensor,
+    query: Tensor,
+    k: int,
+    anchors: Tensor | None = None,
+) -> Tensor:
+    """Rank by mean first-layer attention using the frozen, full-length QASSMax queries."""
+    block = predictor.tf_icl.blocks[0]
+    attention = block.attn
+    d, heads = attention.embed_dim, attention.num_heads
+    with torch.autocast(device_type=query.device.type, enabled=False):
+        q = query.float()
+        s = keys.float()
+        if block.norm_first:
+            q, s = block.norm1(q), block.norm1(s)
+        weight, bias = attention.in_proj_weight, attention.in_proj_bias
+        q = F.linear(q, weight[:d], bias[:d]).view(-1, heads, d // heads).transpose(0, 1)
+        s = F.linear(s, weight[d:2*d], bias[d:2*d]).view(-1, heads, d // heads).permute(1, 2, 0)
+        if attention.ssmax_layer is not None:
+            q = attention.ssmax_layer(q[None], len(keys))[0]
+        result = []
+        for chunk in q.split(max(1, 2**23 // (heads * len(keys))), dim=1):
+            mass = (chunk @ s / (d // heads) ** 0.5).softmax(-1).mean(0)
+            if anchors is not None:
+                mass[:, anchors] = torch.inf
+            result.append(mass.topk(k, sorted=False).indices)
+        return torch.cat(result)
+
+
+def read_with_landmarks(
+    predictor: ICLearning,
+    memory: RowMemory,
+    anchors: Tensor,
+    rotate: bool = False,
+) -> Tensor:
+    """Update each support once through a shared bank. Every query reads the complete row memory.
+
+    Cost is O(L N (K+Q)). This control isolates support approximation from
+    query retrieval and does not claim to reduce the NQ term.
+    """
+    h = memory.support[None]
+    q = memory.query[None]
+    blocks = predictor.tf_icl.blocks
+    for i, block in enumerate(blocks):
+        q = block(q, k=h, v=h)
+        if i + 1 < len(blocks):
+            ids = (anchors + i * len(anchors)) % len(memory.keys) if rotate else anchors
+            bank = h[:, ids]
+            h = block(h, k=bank, v=bank)
+    if predictor.norm_first:
+        q = predictor.ln(q)
+    return predictor.decoder(q)[0, :, :memory.n_classes].float()
+
+
 def predict_rows(
     predictor: ICLearning,
     memory: RowMemory,
@@ -138,6 +193,13 @@ def predict_rows(
     if method == "shared":
         idx = stratified_indices(memory.labels, k, seed)
         return read_context(predictor, memory.support[idx][None], memory.query[None], memory.n_classes)[0]
+    if method in ("landmarks", "rotate"):
+        idx = stratified_indices(memory.labels, k, seed)
+        return read_with_landmarks(predictor, memory, idx, rotate=method == "rotate")
+    if method in ("attn", "attn_mixed"):
+        anchors = stratified_indices(memory.labels, max(1, k // 4), seed) if method.endswith("mixed") else None
+        idx = attention_neighbors(predictor, memory.support, memory.query, k, anchors)
+        return read_neighbors(predictor, memory, idx, batch_tokens)
     if method in ("cosine", "baked", "dual", "mixed", "dual_mixed"):
         keys = memory.keys
         if method == "baked":
