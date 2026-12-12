@@ -395,6 +395,10 @@ def build_selective_parser() -> argparse.ArgumentParser:
     )
     model.add_argument("--reader_depths", type=str, default="3,6,8,10", help="Zero-based memory read blocks")
     model.add_argument("--reader_width", type=int, default=32, help="Read-only memory channels per head")
+    model.add_argument(
+        "--reader_scope", default="both", choices=("both", "query", "support"),
+        help="Inject retrieved evidence into all, query-only or active support states.",
+    )
     model.add_argument("--reader_lr", type=float, default=1e-3, help="Peak learning rate for the residual reader")
     loss = parser.add_argument_group("Full-memory teacher distillation")
     loss.add_argument("--teacher_weight", type=float, default=0.9, help="KL weight, with the remainder on task CE")

@@ -220,11 +220,12 @@ def test_residual_reader_limits(case):
     assert all(v.grad is not None and v.grad.isfinite().all() for v in reader.parameters())
 
 
+@pytest.mark.parametrize("scope", ["both", "query", "support"])
 @pytest.mark.parametrize("subtract", [True, False])
-def test_reader_cache(case, subtract):
+def test_reader_cache(case, subtract, scope):
     """Every layer stores K states and a shared memory stores all N exactly once."""
     p, m = case
-    reader = ResidualReader(16, (0, 1), 2, 8).eval()
+    reader = ResidualReader(16, (0, 1), 2, 8, scope=scope).eval()
     for proj in [*reader.output.values(), *reader.route.values()]:
         torch.nn.init.normal_(proj.weight, std=0.07)
     ids = stratified_indices(m.labels, 8, 5)[None]
@@ -234,6 +235,24 @@ def test_reader_cache(case, subtract):
     expected = reader(p, m.support[None], m.keys[None], m.query[None], ids, subtract)
     predicted = torch.cat([reader.read_cache(p, q[None], cache) for q in m.query.split(3)], dim=1)
     torch.testing.assert_close(predicted, expected)
+
+
+@pytest.mark.parametrize("scope,length", [("both", 15), ("query", 7), ("support", 8)])
+def test_reader_scope_reduces_actual_reads_and_retains_gradients(case, scope, length):
+    p, m = case
+    reader = ResidualReader(16, (0, 1), 2, 8, scope=scope)
+    for layer in reader.output.values():
+        torch.nn.init.normal_(layer.weight, std=0.07)
+    reconstructed = ResidualReader(**reader.config)
+    assert reconstructed.scope == scope
+    ids = stratified_indices(m.labels, 8, 5)[None]
+    sizes = []
+    hook = reader.route["0"].register_forward_pre_hook(lambda mod, args: sizes.append(args[0].size(1)))
+    out = reader(p, m.support[None], m.keys[None], m.query[None], ids)
+    hook.remove()
+    assert sizes == [length]
+    out.sum().backward()
+    assert all(v.grad is not None and v.grad.isfinite().all() for v in reader.parameters())
 
 
 @torch.no_grad()

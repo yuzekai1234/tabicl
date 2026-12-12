@@ -52,6 +52,9 @@ class ResidualReader(nn.Module):
         Add a separately learned full-memory term weighted by the inactive fraction.
     geometry : bool
         Combine the learned routing score with a label-free feature kernel.
+    scope : {"both", "query", "support"}
+        Which hidden states receive the memory update. The query-only variant
+        removes the interaction between the K active and N shallow support rows.
     """
 
     def __init__(
@@ -62,6 +65,7 @@ class ResidualReader(nn.Module):
         width: int = 32,
         hybrid: bool = False,
         geometry: bool = False,
+        scope: str = "both",
     ):
         super().__init__()
         if not depths or min(depths) < 0 or sorted(set(depths)) != list(depths) or min(heads, width) < 1:
@@ -71,6 +75,11 @@ class ResidualReader(nn.Module):
             self.config["hybrid"] = True
         if geometry:
             self.config["geometry"] = True
+        if scope not in ("both", "query", "support"):
+            raise ValueError("Unknown memory scope")
+        self.scope = scope
+        if scope != "both":
+            self.config["scope"] = scope
         self.heads, self.width = heads, width
         size = width * heads
         # A tied projection starts close to a cosine kernel on the original representation.
@@ -169,6 +178,7 @@ class ResidualReader(nn.Module):
         ids: Tensor,
         subtract_active: bool = True,
         raw: Tensor | None = None,
+        scope: str | None = None,
     ) -> Tensor:
         """Retrieve using the current active states; never propagate labels from queries.
 
@@ -178,14 +188,26 @@ class ResidualReader(nn.Module):
         """
         if self.config["depths"][-1] >= len(predictor.tf_icl.blocks):
             raise ValueError("A retrieval depth exceeds the number of ICL blocks")
+        scope = self.scope if scope is None else scope
+        if scope not in ("both", "query", "support"):
+            raise ValueError("Unknown memory scope")
         k = ids.size(1)
         n = support.size(1)
         memory, active = self._project(support, keys, ids, subtract_active, None if raw is None else raw[:, :n])
         query_base = self._query_base(query, memory, None if raw is None else raw[:, n:])
-        base = torch.cat((active, query_base), dim=2)
+        base = torch.cat((active, query_base), dim=2) if scope == "both" else None
         h = torch.cat((_gather(support, ids), query), dim=1)
         for i, block in enumerate(predictor.tf_icl.blocks):
-            h = self._inject(str(i), h, base, memory)
+            layer = str(i)
+            if layer in self.route:
+                if scope == "query":
+                    q = self._inject(layer, h[:, k:], query_base, memory)
+                    h = torch.cat((h[:, :k], q), dim=1)
+                elif scope == "support":
+                    updated = self._inject(layer, h[:, :k], active, memory)
+                    h = torch.cat((updated, h[:, k:]), dim=1)
+                else:
+                    h = self._inject(layer, h, base, memory)
             h = block(h, train_size=k)
         q = h[:, k:]
         return predictor.decoder(predictor.ln(q) if predictor.norm_first else q).float()
@@ -207,7 +229,8 @@ class ResidualReader(nn.Module):
         h = _gather(support, ids)
         layers = []
         for i, block in enumerate(predictor.tf_icl.blocks):
-            h = self._inject(str(i), h, base, memory)
+            if self.scope != "query":
+                h = self._inject(str(i), h, base, memory)
             h, key, value = block(h, need_kv=True)
             # Packed QKV views would otherwise keep Q alive for every layer.
             layers.append(KVCacheEntry(key=key.clone(), value=value.clone()))
@@ -220,8 +243,9 @@ class ResidualReader(nn.Module):
         """Read new independent query rows without recomputing active states."""
         if self.training or predictor.training or len(cache.deep) != len(predictor.tf_icl.blocks):
             raise ValueError("Expected eval mode and a matching cache")
-        base = self._query_base(query, cache.memory, raw)
+        base = self._query_base(query, cache.memory, raw) if self.scope != "support" else None
         for i, block in enumerate(predictor.tf_icl.blocks):
-            query = self._inject(str(i), query, base, cache.memory)
+            if self.scope != "support":
+                query = self._inject(str(i), query, base, cache.memory)
             query = block(query, cached_kv=cache.deep[i])
         return predictor.decoder(predictor.ln(query) if predictor.norm_first else query).float()

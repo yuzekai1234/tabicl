@@ -202,6 +202,7 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
             model.icl_predictor.decoder[0].in_features, depths, width=args.reader_width,
             hybrid=args.selective_mode == "reader_hybrid",
             geometry=args.selective_mode == "reader_geometry",
+            scope=args.reader_scope,
         )
         if "reader" in ckpt:
             if ckpt["reader"]["config"] != reader.config:
