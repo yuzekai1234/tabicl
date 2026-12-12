@@ -146,3 +146,7 @@ CLAUDE.md
 ckpts/
 src_private/
 /results/
+
+# Local research scratchpad and per-machine text normalization rules.
+/_tmp_scripts/
+/.gitattributes
