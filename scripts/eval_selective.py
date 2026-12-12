@@ -37,6 +37,7 @@ METHODS = [
     "full", "subset", "shared", "cosine", "baked", "mixed", "dual", "dual_mixed",
     "attn", "attn_mixed", "landmarks", "rotate",
     "pages", "pages_mixed", "dual_pages", "dual_pages_mixed",
+    "blend", "blend_global", "blend_wide", "dual_blend", "dual_blend_global", "dual_blend_wide",
     "panel", "shuffle", "local_panel", "hybrid_panel",
     "prefix1", "prefix2", "prefix4", "prefix6", "prefix8", "prefix10", "prefix11",
 ] + [f"transfer_{m}_{i}" for m in ("static", "class", "near", "same") for i in (0, 4, 6, 8)]

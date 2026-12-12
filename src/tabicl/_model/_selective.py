@@ -220,13 +220,19 @@ def predict_rows(
             predictor, memory.support[None], memory.query[None], k, seed, method, memory.keys[None]
         )
         return logits[0, :, :memory.n_classes]
-    if method in ("pages", "pages_mixed", "dual_pages", "dual_pages_mixed"):
-        from ._pages import Pages, read_pages
+    if method.removeprefix("dual_") in ("pages", "pages_mixed", "blend", "blend_global", "blend_wide"):
+        from ._pages import Pages, read_mixture, read_pages
 
         keys = memory.query_keys if method.startswith("dual") else memory.keys
         if keys is None:
             raise ValueError("Missing query-side support keys")
-        pages = Pages.build(keys, memory.labels, k, seed, k // 4 if method.endswith("mixed") else 0)
+        mixed = method.endswith("mixed") or "blend" in method
+        pages = Pages.build(keys, memory.labels, k, seed, k // 4 if mixed else 0)
+        if "blend" in method:
+            return read_mixture(
+                predictor, memory, pages, keys, batch_tokens, 4 if method.endswith("wide") else 2,
+                0.25 if method.endswith("global") else 0.0, seed,
+            )
         route = pages.route(keys, memory.query)
         return read_pages(predictor, memory, pages, route, batch_tokens)
     if method in ("attn", "attn_mixed"):

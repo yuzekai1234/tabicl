@@ -164,3 +164,14 @@ def test_transport_limits(case, mode):
     single = transport_logits(*args[:2], m.query[None, :1], *args[3:], ids, mode, 1)
     torch.testing.assert_close(single, partial[:, :1])
     assert torch.isfinite(partial).all()
+
+
+@pytest.mark.parametrize("method", ["blend", "blend_global", "blend_wide"])
+def test_mixture_independence(case, method):
+    """A change to query order, companions or padding must not affect its prediction."""
+    p, m = case
+    batched = predict_rows(p, m, method, 5, 27)
+    for index in (0, 3, 6):
+        one = RowMemory(m.keys, m.support, m.query[index:index + 1], m.labels, m.n_classes)
+        actual = predict_rows(p, one, method, 5, 27, 2)
+        torch.testing.assert_close(actual[0], batched[index])

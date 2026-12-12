@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import torch
@@ -80,8 +80,8 @@ class Pages:
         owners = torch.bucketize(torch.arange(size, device=device), cut[1:-1], right=True)
         return cls(torch.cat((rows, anchors.expand(count, -1)), dim=1), candidates, owners)
 
-    def route(self, keys: Tensor, query: Tensor, votes: int = 16) -> Tensor:
-        """Route by a rank-weighted vote of nearby non-anchor rows, independently per query."""
+    def scores(self, keys: Tensor, query: Tensor, votes: int = 16) -> Tensor:
+        """Return each context's share of the reciprocal ranks of nearby non-anchors."""
         count = min(votes, len(self.candidates))
         selected = keys[self.candidates]
         ids = cosine_neighbors(selected, query, count)
@@ -91,7 +91,11 @@ class Pages:
             weights = torch.arange(1, count + 1, device=keys.device).float().reciprocal()
             scores = weights.new_zeros(len(query), len(self.rows))
             scores.scatter_add_(1, ordered, weights.expand(len(query), -1))
-        return scores.argmax(-1)
+        return scores / weights.sum()
+
+    def route(self, keys: Tensor, query: Tensor, votes: int = 16) -> Tensor:
+        """Route by a rank-weighted vote of nearby non-anchor rows, independently per query."""
+        return self.scores(keys, query, votes).argmax(-1)
 
 
 # ---- Execute a used page once, with queries grouped only for batching
@@ -121,3 +125,38 @@ def read_pages(
         result[ix[keep]] = logits[keep]
         end = start
     return result
+
+
+def read_mixture(
+    predictor: ICLearning,
+    memory: RowMemory,
+    pages: Pages,
+    keys: Tensor,
+    batch_tokens: int,
+    width: int,
+    global_weight: float,
+    seed: int,
+) -> Tensor:
+    """Route a query to multiple contexts, evaluating each used support context once.
+
+    At a boundary a single hard route can omit most of a query's nearest
+    support. Read at most `width` pages and interpolate logits with local vote
+    mass. Optionally include a global, independently sampled context, counting
+    its full cost. No query provides keys or values for another query.
+    """
+    scores = pages.scores(keys, memory.query, votes=32)
+    mass, route = scores.topk(min(width, scores.size(1)), sorted=False)
+    weights = (1 - global_weight) * mass / mass.sum(dim=-1, keepdim=True)
+    if global_weight:
+        global_rows = stratified_indices(memory.labels, pages.rows.size(1), seed + 1)
+        extra = route.new_full((len(route), 1), len(pages.rows))
+        route = torch.cat((route, extra), dim=1)
+        weights = torch.cat((weights, mass.new_full(extra.shape, global_weight)), dim=1)
+        pages = replace(pages, rows=torch.cat((pages.rows, global_rows[None])))
+    qid = torch.arange(len(route), device=route.device)[:, None].expand_as(route)
+    active = weights > 0
+    queries = replace(memory, query=memory.query[qid[active]])
+    selected = read_pages(predictor, queries, pages, route[active], batch_tokens)
+    result = selected.new_zeros(*route.shape, memory.n_classes)
+    result[active] = selected
+    return (weights[..., None] * result).sum(dim=1)
