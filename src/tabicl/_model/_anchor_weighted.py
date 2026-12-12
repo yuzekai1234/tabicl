@@ -17,6 +17,7 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 
 from ._anchor_equality import _fingerprint
+from .kv_cache import KVCacheEntry
 from .layers import MultiheadAttention
 from .tabicl import TabICL
 
@@ -86,8 +87,40 @@ class _MassAttention(nn.Module):
     def forward(self, q: Tensor, k: Tensor | None, v: Tensor | None, **kwargs):
         if any(kwargs.get(name) is not None for name in ("key_padding_mask", "attn_mask", "rope")):
             raise ValueError("Mass keys require unmasked, position-free attention")
-        kwargs["key_padding_mask"] = self.bias.expand(*q.shape[:-2], self.bias.numel())
-        return self.op(q, k, v, **kwargs)
+        # A float mask can disable fused attention, materializing H*Q*K scores.
+        # Lift the same log mass into one extra coordinate after SSMax. Use
+        # explicit scaling, zero the other channels, and keep the KV format.
+        op = self.op
+        *batch, n, d = q.shape
+        heads = op.num_heads
+        width = d // heads
+        extra = 8 - width % 8
+
+        def split(t: Tensor) -> Tensor:
+            return t.view(*batch, -1, heads, width).transpose(-3, -2)
+
+        cache: KVCacheEntry | None = kwargs.get("cached_kv")
+        if cache is None:
+            qp, kp, vp = F._in_projection_packed(q, k, v, op.in_proj_weight, op.in_proj_bias)
+            key, value = split(kp), split(vp)
+        else:
+            b = op.in_proj_bias
+            qp = F.linear(q, op.in_proj_weight[:d], None if b is None else b[:d])
+            key, value = cache.key, cache.value
+        if key.size(-2) != self.bias.numel():
+            raise ValueError("One mass is required per real key")
+        qh = split(qp).reshape(-1, heads, n, width)
+        if op.ssmax_layer is not None:
+            qh = op.ssmax_layer(qh, key.size(-2))
+        qh = F.pad(qh, (0, extra))
+        kh = F.pad(key.reshape(-1, heads, key.size(-2), width), (0, extra))
+        vh = F.pad(value.reshape_as(kh[..., :width]), (0, extra))
+        qh[..., width] = width**.5
+        kh[..., width] = self.bias
+        out = F.scaled_dot_product_attention(qh, kh, vh, scale=width**-.5)
+        merged = out[..., :width].transpose(-3, -2).reshape(*batch, n, d)
+        result = op.out_proj(merged)
+        return (result, key, value) if cache is None and kwargs.get("need_kv") else result
 
 
 def weighted_view(
@@ -111,8 +144,7 @@ def weighted_view(
     if (model.training or counts.ndim != 1 or not len(counts) or not torch.isfinite(counts).all()
             or (counts <= 0).any() or (length is not None and length < 1)):
         raise ValueError("Expected positive key weights and a frozen model")
-    # Align the strides of padded rows for memory-efficient SDPA.
-    bias = F.pad(counts.float().log(), (0, -len(counts) % 8))[:len(counts)]
+    bias = counts.float().log()
 
     def adjust(block: nn.Module) -> nn.Module:
         return _replace(block, attn=_MassAttention(block.attn, bias, length))
