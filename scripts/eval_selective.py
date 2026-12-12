@@ -34,10 +34,11 @@ from tabicl._model._active import cyclic_indices
 from tabicl._model._evidence import VoteIndex
 from tabicl._model._feature_reader import FeatureReader
 from tabicl._model._rank_memory import RankMemory
-from tabicl._model._metric import MetricMemory
+from tabicl._model._metric import MetricMemory, fit_index
 from tabicl._model._calibrated import CalibratedRead
 from tabicl._model._budget import BudgetChoice, profile_budgets
 from tabicl._model._fusion import EvidenceFusion
+from tabicl._model._regions import Regions, region_logits
 
 DATA = Path("/data/yzk/tableicl")
 OFFICIAL = DATA / "checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
@@ -72,6 +73,12 @@ METRIC_RULES = {f"{m}_cycle_{r}": s for m in ("subset", "reader") for r, s in ((
 CALIBRATED = {f"{m}_cycle_{r}": r for m in ("subset", "reader") for r in ("scales", "trust", "capped")}
 LOCAL_RULES = {*RANK_RULES, *METRIC_RULES, *CALIBRATED}
 METHODS += sorted(LOCAL_RULES)
+REGIONAL = {
+    f"{base}_region{g}_{mode}": (base, g, mode)
+    for base in ("compact", "encoded", "reader") for g in (2, 4)
+    for mode in ("uniform", "route", "nca", "plain")
+}
+METHODS += list(REGIONAL)
 
 
 # ---- Clock and run identity
@@ -122,6 +129,8 @@ def _predict(
     errors = {}
     encoding, n_views = 0.0, 0
     budgets, pilot_sec = {}, 0.0
+    total_views = sum(len(pair[0]) for pair in transformed.values())
+    regions, contexts = {}, {}
     for key, (xs, ys) in transformed.items():
         for x_view, y_view, shuffle in zip(xs, ys, generator.class_shuffles_[key]):
             x = torch.as_tensor(x_view, device=clf.device_, dtype=torch.float32)
@@ -146,6 +155,10 @@ def _predict(
                 probe_ids=probes,
             )
             encoding += _clock() - start
+            # The region controls intentionally reuse identical deep logits.
+            # Time independent estimator calls elsewhere; these are quality ablations.
+            regional_logits = {}
+            regional_votes = None
             for task in tasks:
                 if task in errors:
                     continue
@@ -173,7 +186,35 @@ def _predict(
                         base_method = "reader_cycle"
                     if method == "cycle_pool":
                         base_method = "cycle"
-                    if method.startswith("reader_fusion") and k < len(y):
+                    if method in REGIONAL and k < len(y):
+                        base, groups, mode = REGIONAL[method]
+                        learned = mode != "plain"
+                        layout_key = (groups, learned)
+                        if layout_key not in regions:
+                            if n_views != 1:
+                                raise RuntimeError("The routing map requires the original preprocessing view")
+                            plan = Regions.fit(x[:len(y)], y.long(), clf.n_classes_, groups, total_views, seed, learned)
+                            regions[layout_key] = plan, plan.weights(x[len(y):])
+                        plan, weights = regions[layout_key]
+                        if (layout_key, k) not in contexts:
+                            contexts[layout_key, k] = plan.select(k)
+                        ids = contexts[layout_key, k][n_views - 1]
+                        if (base, layout_key, k) not in regional_logits:
+                            regional_logits[base, layout_key, k] = region_logits(
+                                clf.model_, memory, args.reader, x, y, ids, clf.inference_config_, clf.n_classes_,
+                                base, False, seed, n_views - 1,
+                            )
+                        pred = regional_logits[base, layout_key, k]
+                        if mode == "nca":
+                            if regional_votes is None:
+                                bank = fit_index(x[:len(y)], y, clf.n_classes_, "nca", seed, n_views - 1)
+                                regional_votes = bank.lookup(x[len(y):])
+                                del bank
+                            pred = regional_votes.combine(pred, "pool")
+                        if mode != "uniform":
+                            # Compensate for averaging over the V views below.
+                            pred = pred * weights[:, n_views - 1:n_views] * total_views
+                    elif method.startswith("reader_fusion") and k < len(y):
                         ids = cyclic_indices(memory.labels, k, seed, n_views - 1)
                         only = {"reader_fusion_pool": "pool", "reader_fusion_delta": "delta"}.get(method, "both")
                         pred = args.reader.logits(
