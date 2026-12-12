@@ -23,6 +23,7 @@ from pathlib import Path
 import random
 import re
 import warnings
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -209,13 +210,17 @@ def _assign(args: argparse.Namespace, dst: Path):
         yield item, [seed]
 
 
-def _evaluate(args: argparse.Namespace) -> None:
+def _evaluate(
+    args: argparse.Namespace,
+    outputs: Callable = _outputs,
+    sources: tuple[Path, ...] = (),
+) -> None:
     dst = RESULTS / args.name
     dst.mkdir(parents=True, exist_ok=True)
     target = dst / f"study_{args.shard:02d}.csv"
     scripts = [Path(__file__), ROOT / "scripts/benchmark_selective_scale.py",
                ROOT / "scripts/_selective_splits.py", Path(bench.__file__), OFFICIAL]
-    scripts += sorted((ROOT / "src/tabicl/_model").glob("*.py"))
+    scripts += [*sources, *sorted((ROOT / "src/tabicl/_model").glob("*.py"))]
     hashes = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in scripts}
     with target.with_suffix(".json").open("x") as fp:
         json.dump(dict(args=vars(args), hashes=hashes, gpu=torch.cuda.get_device_name()), fp, indent=2)
@@ -227,7 +232,7 @@ def _evaluate(args: argparse.Namespace) -> None:
         for batch, trials in _assign(args, dst):
             ytr, yte = batch[3], batch[-1]
             vocabulary = np.unique(np.concatenate([ytr, yte]))
-            for meta, pred, classes in _outputs(args, batch[:-1], trials):
+            for meta, pred, classes in outputs(args, batch[:-1], trials):
                 if (not np.isfinite(pred).all() or not np.allclose(pred.sum(1), 1, atol=2e-5)
                         or (pred < 0).any()):
                     raise ValueError("Invalid probabilities")
