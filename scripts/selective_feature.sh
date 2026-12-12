@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Metric-encoder pilot based on a13_delta_pilot. A800-80G-8 in tabicl:
 #   bash scripts/selective_feature.sh a34_features query
+#   bash scripts/selective_feature.sh a34_both both
+# The second experiment keeps the split and query path fixed and additionally
+# conditions the K active support trajectories on full feature evidence.
 # Unlike the residual reader, this recomputes only K active encodings from
 # the aligned raw prior. The same frozen full teacher still provides logits.
 set -euo pipefail

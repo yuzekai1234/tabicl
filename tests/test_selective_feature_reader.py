@@ -38,6 +38,31 @@ def test_feature_statistics_independent_of_class_ids_and_query_rows():
     torch.testing.assert_close(m.transform(x[:, :1]), m.z[:, :1])
 
 
+@pytest.mark.parametrize("scope,count", [("both", 9), ("query", 3)])
+@torch.no_grad()
+def test_metric_uses_inactive_support_but_limits_deep_addresses(scope, count):
+    """Changing an inactive label can affect output without adding any deep rows."""
+    torch.manual_seed(89)
+    p = ICLearning(max_classes=4, out_dim=4, d_model=16, num_blocks=2, nhead=2,
+                    dim_feedforward=32, zero_init=False).eval()
+    reader = FeatureReader(16, 4, (0, 1), scope=scope).eval()
+    for layer in reader.output.values():
+        torch.nn.init.normal_(layer.weight, std=0.05)
+    hidden = torch.randn(1, 9, 16)
+    raw = torch.randn(1, 23, 8)
+    raw[:, -1] = raw[:, 7]
+    y = torch.arange(20)[None] % 4
+    ids = torch.arange(6)[None]
+    sizes = []
+    hook = reader.route["0"].register_forward_pre_hook(lambda module, args: sizes.append(args[0].size(1)))
+    first = reader(p, hidden, raw, y, ids)
+    y[:, 7] = 0
+    second = reader(p, hidden, raw, y, ids)
+    hook.remove()
+    assert sizes == [count, count]
+    assert not torch.allclose(first[:, -1], second[:, -1])
+
+
 @pytest.mark.parametrize("scope", ["query", "both"])
 @pytest.mark.parametrize("constant", [True, False])
 def test_feature_reader_gradients_equivariance_and_full_size_limit(scope, constant):
