@@ -4,6 +4,8 @@ Example on A800:
     GPUS=0,1,2,3,4,5,6,7 bash scripts/profile_selective.sh a77_cost
     python scripts/profile_selective.py --name a77_cost --summary c77_cost
 
+Add --train_caps 8192 16384 32768 0 to measure a fixed stratified support
+subsample at each scale, preserving all production queries with --caps 0.
 Time fixed-precision tiled paths with the same preprocessing. CUDA events
 bracket calls on the current stream. They can include host launch gaps.
 Instrumentation and the separate phase synchronization make these diagnostic
@@ -35,6 +37,7 @@ from study_selective_anchor import DeepLedger
 from tabicl import TabICLClassifier
 from tabicl._model import _anchor_calibration, _anchor_equality, _anchor_groups, _anchor_order
 from tabicl._model import _anchor_distinct, _anchor_policy, _anchor_posterior, _anchor_selection
+from tabicl._model import _anchor_exclusion, _anchor_ivf, _anchor_metric
 from tabicl._model import _partition_plan, _support_value, _tiled_context
 from tabicl._model.interaction import RowInteraction
 from tabicl._sklearn import classifier
@@ -95,6 +98,12 @@ class _Timer:
             ("posterior_write", _anchor_posterior.RowMessage, "__call__"),
             ("projection_fit", _anchor_posterior.Pullback, "fit"),
             ("index", AnchorClassifier, "_build_index"),
+            ("self_remove", _anchor_posterior, "exclude_labels"),
+            ("self_search", _anchor_exclusion, "_neighbors"),
+            ("self_rank", _anchor_exclusion, "rank_without_self"),
+            ("fit_lists", _anchor_ivf.InvertedBank, "build"),
+            ("search_lists", _anchor_ivf.InvertedBank, "search"),
+            ("fit_scales", _anchor_metric.SupportMap, "fit"),
             ("tree_fit", _anchor_distinct.LeafMemory, "fit"),
             ("tree_query", _anchor_distinct.LeafMemory, "terms"),
             ("tie_index", _anchor_distinct.DistinctIndex, "build"),
@@ -199,8 +208,12 @@ def _summarize(args: argparse.Namespace) -> None:
         raise ValueError("Inconsistent worker metadata")
     data = pd.concat([pd.read_csv(p) for p in files], ignore_index=True)
     keys = ["dataset", "point", "cap"]
+    grid = [LONGDEV, spec["args"]["points"], spec["args"]["caps"]]
+    if "train_caps" in spec["args"]:
+        keys.append("train_cap")
+        grid.append(spec["args"]["train_caps"])
     expected = pd.MultiIndex.from_product(
-        [LONGDEV, spec["args"]["points"], spec["args"]["caps"], range(spec["args"]["reps"])],
+        [*grid, range(spec["args"]["reps"])],
         names=[*keys, "rep"],
     )
     if (not expected.sort_values().equals(data.set_index([*keys, "rep"]).sort_index().index)
@@ -212,7 +225,7 @@ def _summarize(args: argparse.Namespace) -> None:
                  "posterior_fit", "posterior_read", "posterior_write", "projection_fit"):
         if part in med:
             med[part + "_ratio"] = med[part] / med.cold
-    summary = med.groupby(["point", "cap"], as_index=False).mean(numeric_only=True)
+    summary = med.groupby(keys[1:], as_index=False).mean(numeric_only=True)
     dst = RESULTS / args.summary
     dst.mkdir(exist_ok=False)
     for tag, frame in (("tables", med), ("summary", summary), ("pairs", data)):
@@ -232,11 +245,13 @@ def main() -> None:
     p.add_argument("--sample_seed", type=int, default=17)
     p.add_argument("--points", nargs="+", default=POINTS)
     p.add_argument("--caps", nargs="+", type=int, default=[2048, 0])
+    p.add_argument("--train_caps", nargs="+", type=int, default=[0])
     p.add_argument("--reps", type=int, default=2)
     args = p.parse_args()
     if (not all(re.fullmatch("[a-zA-Z0-9_-]+", s) for s in [args.name, args.summary or args.name])
             or not 0 <= args.shard < args.shards <= len(LONGDEV) or min(args.caps) < 0 or args.reps < 1
-            or any(len(set(v)) != len(v) for v in (args.points, args.caps))):
+            or any(len(set(v)) != len(v) for v in (args.points, args.caps, args.train_caps))
+            or any(t != 0 and t < 1024 for t in args.train_caps)):
         p.error("Invalid names or timing grid")
     if args.summary:
         _summarize(args)
@@ -258,13 +273,18 @@ def main() -> None:
     results = []
     for data in iter_tables(args):
         rng = random.Random(bench._seed(data[0], 0, "profile"))
-        grid = [(name, cap) for name in args.points for cap in args.caps]
+        tables = {}
+        name, split, x, y, query, truth = data
+        for upper in args.train_caps:
+            selected = bench._subsample(np.arange(len(y)), y, upper or None, bench._seed(name, split))
+            tables[upper] = (name, split, x.iloc[selected], y[selected], query, truth)
+        grid = [(point, cap, upper) for point in args.points for cap in args.caps for upper in args.train_caps]
         for rep in range(-1, args.reps):
             rng.shuffle(grid)
-            for name, cap in grid:
-                record = _measure(args, data, name, cap)
+            for point, cap, upper in grid:
+                record = _measure(args, tables[upper], point, cap)
                 if rep >= 0:
-                    results.append(dict(**record, rep=rep))
+                    results.append(dict(**record, rep=rep, train_cap=upper))
             print(data[0], rep, flush=True)
     pd.DataFrame(results).to_csv(dst, mode="x", index=False)
     print("DONE", len(results), flush=True)
