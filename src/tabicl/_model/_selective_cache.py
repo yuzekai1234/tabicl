@@ -33,7 +33,11 @@ class SelectiveCache:
     def storage_bytes(self) -> int:
         """Report unique retained tensor storage, including any padding in tensor views."""
         entries = [*self.columns.kv.values(), *self.rows.deep, self.rows.memory.full, self.rows.memory.active]
-        return storage_bytes(entries)
+        used = storage_bytes(entries)
+        metric = self.rows.memory.metric
+        if metric is not None:
+            used += sum(v.untyped_storage().nbytes() for v in vars(metric).values() if isinstance(v, Tensor))
+        return used
 
     @classmethod
     @torch.no_grad()
@@ -68,7 +72,7 @@ class SelectiveCache:
         amp = config.ICL_CONFIG.use_amp
         with torch.autocast(x.device.type, enabled=amp):
             support = model.icl_predictor.prepare_repr_cache(keys.clone(), y[None])
-            rows = reader.prefill(model.icl_predictor, support, keys, ids[None], subtract_active)
+            rows = reader.prefill(model.icl_predictor, support, keys, ids[None], subtract_active, raw=x[None])
         return cls(columns, rows, count, x.size(1), amp)
 
     @torch.no_grad()
@@ -83,7 +87,7 @@ class SelectiveCache:
         )
         query = model.row_interactor(hidden, mgr_config=config.ROW_CONFIG).to(x.device)
         with torch.autocast(x.device.type, enabled=self.use_amp):
-            out = reader.read_cache(model.icl_predictor, query, self.rows)
+            out = reader.read_cache(model.icl_predictor, query, self.rows, raw=x[None])
         return out[0, :, :self.n_classes]
 
 

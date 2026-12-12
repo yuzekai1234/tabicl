@@ -40,7 +40,7 @@ METHODS = [
     "pages", "pages_mixed", "dual_pages", "dual_pages_mixed",
     "blend", "blend_global", "blend_wide", "dual_blend", "dual_blend_global", "dual_blend_wide",
     "panel", "shuffle", "local_panel", "hybrid_panel",
-    "reader_all", "reader_delta", "reader_hybrid",
+    "reader_all", "reader_delta", "reader_hybrid", "reader_geometry",
     "prefix1", "prefix2", "prefix4", "prefix6", "prefix8", "prefix10", "prefix11",
 ] + [f"transfer_{m}_{i}" for m in ("static", "class", "near", "same") for i in (0, 4, 6, 8)]
 METHODS += [f"{prefix}_{rule}" for prefix in ("active", "reader", "reader_learned")

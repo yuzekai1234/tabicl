@@ -214,7 +214,7 @@ def predict_rows(
         idx = stratified_indices(memory.labels, k, seed)
         return read_context(predictor, memory.support[idx][None], memory.query[None], memory.n_classes)[0]
     if method.startswith(("active_", "reader_")):
-        if method in ("reader_all", "reader_delta", "reader_hybrid"):
+        if method in ("reader_all", "reader_delta", "reader_hybrid", "reader_geometry"):
             ids = stratified_indices(memory.labels, k, seed)
         else:
             from ._active import choose_active
@@ -230,7 +230,8 @@ def predict_rows(
         if reader is None:
             raise ValueError("Missing learned residual reader")
         out = reader(
-            predictor, memory.support[None], memory.keys[None], memory.query[None], ids[None], method != "reader_all"
+            predictor, memory.support[None], memory.keys[None], memory.query[None], ids[None],
+            method != "reader_all", raw=None if memory.raw is None else memory.raw[None],
         )
         return out[0, :, :memory.n_classes]
     if method.startswith("prefix"):

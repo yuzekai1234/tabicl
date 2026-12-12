@@ -35,6 +35,7 @@ from tabicl._model._selective import stratified_indices
 from tabicl._model._transport import transport_logits
 from tabicl._model.learning import ICLearning
 from tabicl._model.tabicl import TabICL
+from tabicl.prior._genload import LoadPriorDataset
 from tabicl.train._train_config import build_selective_parser
 
 
@@ -50,9 +51,19 @@ def _micros(
         data = torch.load(folder / f"batch_{idx:06d}.pt", map_location="cpu", weights_only=True)
         if data["sha256"] != sha or data["file"] != idx or len(data["micros"]) != 8:
             raise ValueError("Invalid row shard or incompatible teacher")
+        source = None
+        if args.selective_mode == "reader_geometry":
+            source = LoadPriorDataset(
+                data["source"], batch_size=8, start_from=idx, delete_after_load=False, timeout=0,
+            )
         for micro in data["micros"]:
             if len(micro["rows"]) != args.micro_batch_size:
                 raise ValueError("Invalid microbatch in row cache")
+            if source is not None:
+                x, y, d, length, n = [t.to_padded_tensor(0.) if t.is_nested else t for t in next(source)]
+                if not torch.equal(micro["y"], y.long()) or not (n == micro["n"]).all():
+                    raise ValueError("Cached task and original prior are out of alignment")
+                micro["raw"] = x[:, :int(length[0]), :int(d.max())].float()
             yield micro
 
 
@@ -61,13 +72,14 @@ def _batch(micro: dict, k: int, seed: int) -> tuple[Tensor, ...]:
     n = micro["n"]
     labels = micro["y"][:, :n]
     ids = torch.stack([stratified_indices(y, min(k, n), seed + i) for i, y in enumerate(labels)])
-    return (
+    values = (
         micro["rows"].cuda().float(),
         labels.cuda(),
         ids.cuda(),
         micro["y"][:, n:].cuda(),
         micro["teacher"].cuda(),
     )
+    return (*values, micro["raw"].cuda()) if "raw" in micro else values
 
 
 # ---- Student forwards
@@ -80,13 +92,13 @@ class Student(nn.Module):
         self.mode = mode
         self.reader = reader
 
-    def forward(self, rows: Tensor, labels: Tensor, ids: Tensor, seed: int) -> Tensor:
+    def forward(self, rows: Tensor, labels: Tensor, ids: Tensor, seed: int, raw: Tensor | None = None) -> Tensor:
         """Return query logits without access to query targets or teacher predictions."""
         n = labels.size(1)
         keys, query = rows[:, :n], rows[:, n:]
         support = keys + self.predictor.y_encoder(labels.float())
         if self.reader is not None:
-            return self.reader(self.predictor, support, keys, query, ids, self.mode != "reader_all")
+            return self.reader(self.predictor, support, keys, query, ids, self.mode != "reader_all", raw=raw)
         if self.mode in ("pages", "pages_mixed", "blend"):
             return batched_pages(
                 self.predictor, support, keys, query, labels, ids.size(1), seed,
@@ -107,9 +119,9 @@ def _objective(
     student: nn.Module, batch: tuple[Tensor, ...], args: argparse.Namespace, seed: int
 ) -> tuple[Tensor, Tensor]:
     """Use task labels only in CE and accuracy; logits are distilled at a common temperature."""
-    rows, labels, ids, target, teacher = batch
+    rows, labels, ids, target, teacher, *features = batch
     with torch.autocast("cuda", dtype=torch.bfloat16):
-        logits = student(rows, labels, ids, seed)
+        logits = student(rows, labels, ids, seed, *features)
     t = args.teacher_temp
     kl = F.kl_div((logits / t).log_softmax(-1), (teacher / t).softmax(-1), reduction="none")
     kl = kl.sum(-1).mean() * t**2
@@ -184,11 +196,12 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
     model.load_state_dict(ckpt["state_dict"])
     model.requires_grad_(False).eval()
     reader = None
-    if args.selective_mode in ("reader_all", "reader_delta", "reader_hybrid"):
+    if args.selective_mode in ("reader_all", "reader_delta", "reader_hybrid", "reader_geometry"):
         depths = tuple(map(int, args.reader_depths.split(",")))
         reader = ResidualReader(
             model.icl_predictor.decoder[0].in_features, depths, width=args.reader_width,
             hybrid=args.selective_mode == "reader_hybrid",
+            geometry=args.selective_mode == "reader_geometry",
         )
         if "reader" in ckpt:
             if ckpt["reader"]["config"] != reader.config:

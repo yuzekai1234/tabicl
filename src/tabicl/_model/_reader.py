@@ -14,6 +14,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
+from ._geometry import FeatureMetric
 from ._transport import _gather
 from .kv_cache import KVCacheEntry
 from .learning import ICLearning
@@ -25,6 +26,7 @@ class ReadMemory:
 
     full: KVCacheEntry
     active: KVCacheEntry | None
+    metric: FeatureMetric | None = None
 
 
 @dataclass
@@ -48,10 +50,18 @@ class ResidualReader(nn.Module):
         Number of memory heads, and channels per head, shared by all depths.
     hybrid : bool
         Add a separately learned full-memory term weighted by the inactive fraction.
+    geometry : bool
+        Combine the learned routing score with a label-free feature kernel.
     """
 
     def __init__(
-        self, dim: int, depths: tuple[int, ...], heads: int = 4, width: int = 32, hybrid: bool = False
+        self,
+        dim: int,
+        depths: tuple[int, ...],
+        heads: int = 4,
+        width: int = 32,
+        hybrid: bool = False,
+        geometry: bool = False,
     ):
         super().__init__()
         if not depths or min(depths) < 0 or sorted(set(depths)) != list(depths) or min(heads, width) < 1:
@@ -59,6 +69,8 @@ class ResidualReader(nn.Module):
         self.config = dict(dim=dim, depths=tuple(depths), heads=heads, width=width)
         if hybrid:
             self.config["hybrid"] = True
+        if geometry:
+            self.config["geometry"] = True
         self.heads, self.width = heads, width
         size = width * heads
         # A tied projection starts close to a cosine kernel on the original representation.
@@ -68,11 +80,15 @@ class ResidualReader(nn.Module):
         self.output = nn.ModuleDict()
         self.absolute = nn.ModuleDict()
         self.log_scale = nn.ParameterDict()
+        self.raw_scale = nn.ParameterDict()
         for i in depths:
             layer = str(i)
             self.route[layer] = nn.Linear(dim, size, bias=False)
             self.output[layer] = nn.Linear(size, dim, bias=False)
             self.log_scale[layer] = nn.Parameter(torch.linspace(6, 48, heads).log())
+            if geometry:
+                scales = torch.tensor([0.5, 4., 16., 48.]) if heads == 4 else torch.linspace(1., 48., heads)
+                self.raw_scale[layer] = nn.Parameter(scales.log())
             nn.init.zeros_(self.route[layer].weight)
             # Identity at initialization, even for very aggressive compression.
             nn.init.zeros_(self.output[layer].weight)
@@ -85,7 +101,7 @@ class ResidualReader(nn.Module):
         return x.view(*x.shape[:2], self.heads, self.width).transpose(1, 2)
 
     def _project(
-        self, support: Tensor, keys: Tensor, ids: Tensor, subtract_active: bool
+        self, support: Tensor, keys: Tensor, ids: Tensor, subtract_active: bool, raw: Tensor | None = None
     ) -> tuple[ReadMemory, Tensor]:
         dim = keys.size(-1)
         origin = self.key(F.layer_norm(keys, (dim,)))
@@ -95,15 +111,37 @@ class ResidualReader(nn.Module):
         active = None
         if subtract_active:
             active = KVCacheEntry(key=F.normalize(base, dim=-1), value=self._heads(_gather(values, ids)))
-        return ReadMemory(full, active), base
+        metric = None
+        if self.raw_scale:
+            if raw is None or raw.shape[:2] != support.shape[:2]:
+                raise ValueError("This reader requires the preprocessed support features")
+            metric = FeatureMetric.fit(raw)
+            z = metric.transform(raw)
+            chosen = _gather(z, ids)
+            base = self._append(base, chosen)
+            for entry, extra in ((full, z), (active, chosen)):
+                if entry is not None:
+                    entry.key = self._append(entry.key, extra)
+                    entry.value = F.pad(entry.value, (0, extra.size(-1)))
+        return ReadMemory(full, active, metric), base
+
+    def _append(self, hidden: Tensor, raw: Tensor) -> Tensor:
+        z = raw.to(hidden.dtype).unsqueeze(1).expand(-1, self.heads, -1, -1)
+        return torch.cat((hidden, z), dim=-1)
 
     def _inject(self, layer: str, h: Tensor, base: Tensor, memory: ReadMemory) -> Tensor:
         if layer not in self.route:
             return h
         direction = self._heads(self.route[layer](F.layer_norm(h, (h.size(-1),))))
         scale = self.log_scale[layer].clamp(max=4.6).exp()[None, :, None, None]
-        q = F.normalize(base + direction, dim=-1) * scale.to(base.dtype)
+        q = F.normalize(base[..., :self.width] + direction, dim=-1) * scale.to(base.dtype)
+        if layer in self.raw_scale:
+            # Concatenation realizes the sum of two dot products in a single
+            # attention call. The same feature metric is used in both reads.
+            factor = self.raw_scale[layer].clamp(max=5.3).exp()[None, :, None, None]
+            q = torch.cat((q, base[..., self.width:] * factor.to(base.dtype)), dim=-1)
         evidence = F.scaled_dot_product_attention(q, memory.full.key, memory.full.value, scale=1.0)
+        evidence = evidence[..., :self.width]
         sub = memory.active
         if layer in self.absolute:
             if sub is None:
@@ -111,11 +149,16 @@ class ResidualReader(nn.Module):
             missing = 1 - sub.key.size(-2) / memory.full.key.size(-2)
             h = h + missing * self.absolute[layer](evidence.transpose(1, 2).flatten(2))
         if sub is not None:
-            evidence = evidence - F.scaled_dot_product_attention(q, sub.key, sub.value, scale=1.0)
+            evidence = evidence - F.scaled_dot_product_attention(q, sub.key, sub.value, scale=1.0)[..., :self.width]
         return h + self.output[layer](evidence.transpose(1, 2).flatten(2))
 
-    def _query_base(self, query: Tensor) -> Tensor:
-        return self._heads(self.key(F.layer_norm(query, (query.size(-1),))))
+    def _query_base(self, query: Tensor, memory: ReadMemory, raw: Tensor | None) -> Tensor:
+        base = self._heads(self.key(F.layer_norm(query, (query.size(-1),))))
+        if memory.metric is None:
+            return base
+        if raw is None or raw.shape[:2] != query.shape[:2]:
+            raise ValueError("This reader requires preprocessed query features")
+        return self._append(base, memory.metric.transform(raw))
 
     def forward(
         self,
@@ -125,6 +168,7 @@ class ResidualReader(nn.Module):
         query: Tensor,
         ids: Tensor,
         subtract_active: bool = True,
+        raw: Tensor | None = None,
     ) -> Tensor:
         """Retrieve using the current active states; never propagate labels from queries.
 
@@ -135,8 +179,10 @@ class ResidualReader(nn.Module):
         if self.config["depths"][-1] >= len(predictor.tf_icl.blocks):
             raise ValueError("A retrieval depth exceeds the number of ICL blocks")
         k = ids.size(1)
-        memory, active = self._project(support, keys, ids, subtract_active)
-        base = torch.cat((active, self._query_base(query)), dim=2)
+        n = support.size(1)
+        memory, active = self._project(support, keys, ids, subtract_active, None if raw is None else raw[:, :n])
+        query_base = self._query_base(query, memory, None if raw is None else raw[:, n:])
+        base = torch.cat((active, query_base), dim=2)
         h = torch.cat((_gather(support, ids), query), dim=1)
         for i, block in enumerate(predictor.tf_icl.blocks):
             h = self._inject(str(i), h, base, memory)
@@ -152,11 +198,12 @@ class ResidualReader(nn.Module):
         keys: Tensor,
         ids: Tensor,
         subtract_active: bool = True,
+        raw: Tensor | None = None,
     ) -> ReaderCache:
         """Cache the active support trajectories without observing any queries."""
         if self.training or predictor.training or self.config["depths"][-1] >= len(predictor.tf_icl.blocks):
             raise ValueError("Expected an eval-mode reader compatible with the predictor")
-        memory, base = self._project(support, keys, ids, subtract_active)
+        memory, base = self._project(support, keys, ids, subtract_active, raw)
         h = _gather(support, ids)
         layers = []
         for i, block in enumerate(predictor.tf_icl.blocks):
@@ -167,11 +214,13 @@ class ResidualReader(nn.Module):
         return ReaderCache(memory, layers)
 
     @torch.no_grad()
-    def read_cache(self, predictor: ICLearning, query: Tensor, cache: ReaderCache) -> Tensor:
+    def read_cache(
+        self, predictor: ICLearning, query: Tensor, cache: ReaderCache, raw: Tensor | None = None
+    ) -> Tensor:
         """Read new independent query rows without recomputing active states."""
         if self.training or predictor.training or len(cache.deep) != len(predictor.tf_icl.blocks):
             raise ValueError("Expected eval mode and a matching cache")
-        base = self._query_base(query)
+        base = self._query_base(query, cache.memory, raw)
         for i, block in enumerate(predictor.tf_icl.blocks):
             query = self._inject(str(i), query, base, cache.memory)
             query = block(query, cached_kv=cache.deep[i])

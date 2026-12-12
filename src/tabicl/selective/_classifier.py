@@ -33,7 +33,7 @@ class _Engine(TabICLClassifier):
         self.reader_.load_state_dict(state["reader"]["state_dict"])
         self.reader_.to(self.device_).eval()
         self.mode_ = state["selective"]["mode"]
-        if self.mode_ not in ("reader_delta", "reader_all", "reader_hybrid"):
+        if self.mode_ not in ("reader_delta", "reader_all", "reader_hybrid", "reader_geometry"):
             raise ValueError("Unknown reader mode")
 
 

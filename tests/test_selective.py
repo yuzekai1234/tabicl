@@ -306,3 +306,25 @@ def test_routing_uses_only_support_statistics(case, mode):
     torch.testing.assert_close(updated, keys)
     torch.testing.assert_close(more[:-1], query)
     torch.testing.assert_close(predict_rows(p, m, mode + "_blend", 7, 11)[:-1], logits)
+
+
+@pytest.mark.parametrize("d", [1, 11, 64, 129])
+def test_geometry_reader(case, d):
+    """Only support features determine the kernel, with a bounded-width sketch for wide tables."""
+    p, m = case
+    reader = ResidualReader(16, (0, 1), 2, 8, geometry=True).eval()
+    for layer in reader.output.values():
+        torch.nn.init.normal_(layer.weight, std=0.1)
+    ids = torch.randperm(21)[None, :7]
+    raw = torch.randn(1, 28, d)
+    raw[:, :, 0] = 1
+    args = p, m.support[None], m.keys[None], m.query[None]
+    result = reader(*args, ids, raw=raw)
+    cache = reader.prefill(p, m.support[None], m.keys[None], ids, raw=raw[:, :21])
+    logits = reader.read_cache(p, m.query[None, :3], cache, raw=raw[:, 21:24])
+    torch.testing.assert_close(result[:, :3], logits)
+    assert cache.memory.full.key.size(-1) <= 8 + 64
+    raw[:, 24:] = 1e6
+    torch.testing.assert_close(reader(*args, ids, raw=raw)[:, :3], logits)
+    reader(*args, ids, raw=raw).sum().backward()
+    assert all(v.grad is not None and v.grad.isfinite().all() for v in reader.parameters())
