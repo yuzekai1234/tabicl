@@ -33,7 +33,22 @@ def test_inverse_is_penalized_least_squares(n, d, c, rank_deficient):
         moved = y - (x + gain * change) @ read
         assert torch.all(moved.norm(dim=1) <= error.norm(dim=1) + 1e-5)
         assert torch.all(change.norm(dim=1) <= error.norm(dim=1) / (2 * rho.sqrt()) + 1e-5)
-    assert torch.linalg.matrix_rank(change, atol=2e-4, rtol=1e-5) <= min(d, c - 1, n - 1)
+    # Rank is an exact-arithmetic claim. With two fit rows, FP32 centering and
+    # the regularized inversion can yield a nonzero second singular value.
+    # Check rank on a separate FP64 construction, then test the FP32 result
+    # against that independent target in norm instead of thresholding rank.
+    hx = h.double() - h[:n].double().mean(0)
+    zy = z.double() - z.double().mean(1, keepdim=True)
+    zy -= zy[:n].mean(0)
+    xtx = hx[:n].T @ hx[:n]
+    reference = torch.linalg.solve(
+        xtx + xtx.diagonal().mean().clamp_min(1e-5) * torch.eye(d, dtype=hx.dtype), hx[:n].T @ zy[:n]
+    )
+    penalty = .1 * reference.square().sum(0).mean().clamp_min(1e-6)
+    matrix = reference @ reference.T + penalty * torch.eye(d, dtype=hx.dtype)
+    target = torch.linalg.solve(matrix, reference @ (zy - hx @ reference).T).T
+    assert torch.linalg.matrix_rank(target, atol=1e-9, rtol=1e-9) <= min(d, c - 1, n - 1)
+    assert (change - target).norm() <= 5e-5 * target.norm().clamp_min(1.)
 
 
 @pytest.mark.parametrize("mode", ["constant", "unrelated", "rankone"])
