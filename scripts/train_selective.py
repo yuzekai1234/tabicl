@@ -17,6 +17,7 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 import time
 from typing import Iterator
 
@@ -32,6 +33,8 @@ from tabicl._model._feature_reader import FeatureReader
 from tabicl._model._fusion import EvidenceFusion
 from tabicl._model._context_router import ContextRouter
 from tabicl._model._partition import Partition
+from tabicl._model._partition_plan import build_partition
+from tabicl._model._regional_mixer import RegionalMixer
 from tabicl._model._pages import batched_pages
 from tabicl._model._prefix import prefix_logits
 from tabicl._model._reader import ResidualReader
@@ -56,7 +59,9 @@ def _micros(
         if data["sha256"] != sha or data["file"] != idx or len(data["micros"]) != 8:
             raise ValueError("Invalid row shard or incompatible teacher")
         source = None
-        if args.selective_mode in ("reader_geometry", "reader_features", "reader_fusion", "reader_router"):
+        if args.selective_mode in (
+            "reader_geometry", "reader_features", "reader_fusion", "reader_router", "reader_mixer",
+        ):
             source = LoadPriorDataset(
                 data["source"], batch_size=8, start_from=idx, delete_after_load=False, timeout=0,
             )
@@ -94,14 +99,14 @@ class Student(nn.Module):
         self,
         predictor: ICLearning,
         mode: str,
-        reader: ResidualReader | FeatureReader | EvidenceFusion | ContextRouter | None = None,
+        reader: ResidualReader | FeatureReader | EvidenceFusion | ContextRouter | RegionalMixer | None = None,
         encoder: TabICL | None = None,
     ):
         super().__init__()
         self.predictor = predictor
         self.mode = mode
         self.reader = reader
-        if isinstance(reader, (FeatureReader, EvidenceFusion, ContextRouter)):
+        if isinstance(reader, (FeatureReader, EvidenceFusion, ContextRouter, RegionalMixer)):
             if encoder is None:
                 raise ValueError("The feature reader requires a frozen active-row encoder")
             self.col, self.row = encoder.col_embedder, encoder.row_interactor
@@ -147,9 +152,45 @@ class Student(nn.Module):
             candidates = torch.stack(outputs, dim=2)
         return (weights.unsqueeze(-1) * candidates).sum(2)
 
+    @torch.no_grad()
+    def _region_predictions(
+        self, raw: Tensor, labels: Tensor, cap: int, seed: int,
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+        """Use exactly the same disjoint feature bank and local column encoders as in development."""
+        n = labels.size(1)
+        if n < 4:
+            raise ValueError("At least four support rows are required for disjoint contexts")
+        rng = random.Random(seed)
+        g = rng.choice([2, 4]) if n >= 8 else 2
+        k = min(cap, max(1, math.ceil(n * rng.choice([.5, .75, .9, 1.]) / g)), n // g)
+        c = self.predictor.max_classes
+        with torch.autocast(raw.device.type, enabled=False):
+            plans = [
+                build_partition(x[:n].float(), y, c, g, k, seed + i, "cover", "retain", "value")
+                for i, (x, y) in enumerate(zip(raw, labels))
+            ]
+            mass = torch.stack([p.layout.weights(x[n:]) for x, p in zip(raw, plans)])
+            if g == 4 and rng.random() < 0.5:
+                take = mass.topk(2, dim=-1).indices
+                mass = torch.zeros_like(mass).scatter_(-1, take, mass.gather(-1, take))
+                mass = mass / mass.sum(-1, keepdim=True)
+            prior = F.one_hot(labels.long(), c).float().mean(1)
+        outputs, counts = [], []
+        for chosen in torch.stack([p.ids for p in plans], dim=1):
+            hidden = self._encode_active(raw, labels, chosen)
+            observed = labels.gather(1, chosen)
+            logits = self.predictor._icl_predictions(hidden, observed.float())[:, k:].float()
+            outputs.append(logits)
+            counts.append(F.one_hot(observed.long(), c).sum(1))
+        return torch.stack(outputs, dim=2), mass, torch.stack(counts, dim=1), prior
+
     def forward(self, rows: Tensor, labels: Tensor, ids: Tensor, seed: int, raw: Tensor | None = None) -> Tensor:
         """Return query logits without access to query targets or teacher predictions."""
         n = labels.size(1)
+        if isinstance(self.reader, RegionalMixer):
+            if raw is None:
+                raise ValueError("The regional mixer requires all support features")
+            return self.reader(*self._region_predictions(raw, labels, ids.size(1), seed))
         if isinstance(self.reader, ContextRouter):
             if raw is None:
                 raise ValueError("The context router needs the full feature memory")
@@ -260,7 +301,11 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
     model.load_state_dict(ckpt["state_dict"])
     model.requires_grad_(False).eval()
     reader = None
-    if args.selective_mode == "reader_router":
+    if args.selective_mode == "reader_mixer":
+        if ckpt["config"]["dropout"] or not args.freeze_icl:
+            raise ValueError("The regional mixer requires a frozen, deterministic backbone")
+        reader = RegionalMixer(args.reader_width)
+    elif args.selective_mode == "reader_router":
         if ckpt["config"]["dropout"] or not args.freeze_icl:
             raise ValueError("The context router requires a frozen, deterministic backbone")
         reader = ContextRouter(args.reader_width)
@@ -288,7 +333,8 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
         )
     if "reader" in ckpt:
         if (reader is None or ckpt["reader"]["config"] != reader.config
-                or (args.selective_mode == "reader_router" and ckpt["selective"]["mode"] != "reader_router")):
+                or (args.selective_mode in ("reader_router", "reader_mixer")
+                    and ckpt["selective"]["mode"] != args.selective_mode)):
             raise ValueError("Reader architecture changed between training stages")
         reader.load_state_dict(ckpt["reader"]["state_dict"])
     if args.freeze_icl and reader is None:
