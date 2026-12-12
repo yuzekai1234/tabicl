@@ -3,6 +3,7 @@
     RUNNER=study_selective_independence GPUS=1,2,3 bash scripts/study_selective.sh a197_independence --repeats 3
     python scripts/study_selective_independence.py --name a197_independence --summary st197_independence
 
+For a float32 control pass --precision fp32 to the worker command.
 All weights and preprocessing states are fitted before timing a request.
 Hold the support and the measured query rows fixed. Separately change
 the rest of the query batch, its length and the order of its rows. No
@@ -38,7 +39,7 @@ GRID = {
     "index": "a1_sample_codesloobothidx_4096_first/1/f25",
     "joint": "a1_sample_codeslooboth_4096_first/1/f25",
 }
-REQUESTS = (1, 32, 512, 0)
+REQUESTS = (1, 32, 512, 2048, 4096, 0)
 
 
 @torch.no_grad()
@@ -96,8 +97,8 @@ def _task(args: argparse.Namespace, name: str) -> tuple[list, list, list]:
     # Keep 128 sentinel values, even when every other test row is different.
     other = np.arange(len(queries)) % 128
     models = {
-        mode: scale._new(*scale._resolve(args, point, len(x), "amp"), seed).fit(x, y)
-        for mode, point in GRID.items()
+        mode: scale._new(*scale._resolve(args, point, len(x), args.precision), seed).fit(x, y)
+        for mode, point in _grid(args).items()
     }
     if not torch.equal(models["index"].ids_, models["joint"].ids_):
         raise ValueError("Different active IDs between cache policies")
@@ -142,6 +143,12 @@ def _task(args: argparse.Namespace, name: str) -> tuple[list, list, list]:
     return requests, perturbations, self_rows
 
 
+def _grid(args: argparse.Namespace) -> dict[str, str]:
+    if args.precision == "fp32":
+        return {key: value.replace("_first/", "_fp32/") for key, value in GRID.items()}
+    return GRID
+
+
 def _study(args: argparse.Namespace) -> None:
     args.suite, args.catalog, args.ckpt = "longdev", "a53_catalog", scale.OFFICIAL
     args.min_train, args.max_native, args.datasets = 16384, 0, None
@@ -151,7 +158,7 @@ def _study(args: argparse.Namespace) -> None:
     dst.mkdir(exist_ok=True)
     meta = scale._fingerprint(args, jobs)
     meta["runner"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    meta["grid"] = GRID
+    meta["grid"], meta["sizes"] = _grid(args), REQUESTS
     with (dst / f"grid_{args.shard:02d}.json").open("x") as fp:
         json.dump(meta, fp, indent=2, default=str)
     with scale._resident(True, scale.OFFICIAL):
@@ -178,7 +185,7 @@ def _report(args: argparse.Namespace) -> None:
     requests, perturb, own = map(read, ("requests", "perturb", "self"))
     keys = ["dataset", "size", "mode", "rep"]
     expected = pd.MultiIndex.from_product(
-        [LONGDEV, REQUESTS, ("index", "kv"), range(spec["repeats"])], names=keys,
+        [LONGDEV, meta[0].get("sizes", (1, 32, 512, 0)), ("index", "kv"), range(spec["repeats"])], names=keys,
     )
     if (not requests.set_index(keys).sort_index().index.equals(expected.sort_values())
             or not np.isfinite(requests.ms).all() or len(perturb) != 11 * len(LONGDEV)
@@ -203,6 +210,7 @@ def main() -> None:
     p.add_argument("--name", required=True)
     p.add_argument("--summary")
     p.add_argument("--repeats", type=int, default=3)
+    p.add_argument("--precision", choices=("amp", "fp32"), default="amp")
     p.add_argument("--shards", type=int, default=1)
     p.add_argument("--shard", type=int, default=0)
     args = p.parse_args()
