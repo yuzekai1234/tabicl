@@ -36,10 +36,11 @@ from eval_selective import OFFICIAL, RESULTS
 from tabicl import TabICLClassifier
 from tabicl._model._neighborhood_cut import RULES, neighborhood_partition
 from tabicl._model._partition import Partition, route_mass
+from tabicl._model._support_value import THINNING, thin_partition
 
 
 # ---- Policies
-STRATEGIES = ("cover", *RULES)
+STRATEGIES = ("cover", *RULES, *THINNING)
 POLICIES = ("soft", "top2", "hard", "uniform", "mass90")
 ROOT = Path(__file__).resolve().parents[1]
 LOGS = Path("/data/yzk/tabicl/logs/selective")
@@ -54,6 +55,8 @@ def _layout(
         return Partition.fit(x, y, classes, groups, k, seed, "cover")
     if strategy in RULES:
         return neighborhood_partition(x, y, classes, groups, k, seed, strategy)
+    if strategy in THINNING:
+        return thin_partition(Partition.fit(x, y, classes, groups, k, seed, "cover"), strategy)
     raise ValueError("Unknown partition strategy")
 
 
@@ -209,7 +212,7 @@ def main() -> None:
     p.add_argument("--name", required=True)
     p.add_argument("--summary", help="Summarize a completed run in a fresh directory")
     p.add_argument("--profiles", nargs="+", default=["4/100"])
-    p.add_argument("--strategies", choices=STRATEGIES, nargs="+", default=list(STRATEGIES))
+    p.add_argument("--strategies", choices=STRATEGIES, nargs="+", default=["cover", *RULES])
     p.add_argument("--policies", choices=POLICIES, nargs="+", default=["soft", "top2"])
     p.add_argument("--sample_seeds", nargs="+", type=int, default=[17, 71, 209])
     p.add_argument("--max_train", type=int, default=32768)
