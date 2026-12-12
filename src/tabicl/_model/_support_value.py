@@ -73,13 +73,15 @@ def row_value(
 
 
 # ---- Quota-preserving decisions
-def _contest(labels: Tensor, picked: Tensor, score: Tensor, seed: int) -> Tensor:
+def _contest(labels: Tensor, picked: Tensor, score: Tensor, seed: int, priority: float = 1.) -> Tensor:
     """Drop one low-value row per random class-conditional group.
 
     A small removal budget gives larger groups, avoiding a brittle single
     global score cutoff. For a budget below half use the reverse policy,
     retaining one high-value row per group. Ties use the seeded permutation.
     """
+    if not 0 <= priority <= 1:
+        raise ValueError("Expected a contest priority probability")
     n = len(labels)
     ids = torch.arange(n, device=labels.device)
     if len(picked) == n:
@@ -97,6 +99,11 @@ def _contest(labels: Tensor, picked: Tensor, score: Tensor, seed: int) -> Tensor
     # Smaller value wins deletion; higher value wins retention. Break ties
     # by first position within the seeded classwise permutation.
     value = torch.where(keep_one[y], -score[order], score[order])
+    if priority < 1.:
+        # Contest-wide randomization preserves the per-class quota. A zero
+        # score resolves the group by its first position in the random order.
+        guided = torch.rand(n, device=labels.device, generator=gen) < priority
+        value = value.masked_fill(~guided[contest], 0.)
     best = score.new_full((n,), torch.inf).scatter_reduce_(0, contest, value, reduce="amin")
     chosen = ids.new_full((n,), n).scatter_reduce_(
         0, contest, torch.where(value == best[contest], ids, n), reduce="amin",
