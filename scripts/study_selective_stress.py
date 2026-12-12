@@ -4,6 +4,9 @@
 
 Pass --structured for string categories, equal keys with conflicting labels,
 query-only levels and classes that occur only a handful of times.
+For full and sampled views without probes, e.g. add
+    --all_views --points dense/4/0 av_first/4/0 am_sample_paired_4096_first/4/bp625
+to verify the aggregate support and query slots, counting every repeated visit.
 Checks resource limits only. Random inputs are regenerated identically for
 each method and never treated as evidence of prediction quality or speedup.
 The estimator, dtype, cache policy and synchronization follow the real run.
@@ -70,7 +73,7 @@ def _jobs(shards: int, points: list[str], shapes: list[int]) -> list[list[tuple]
         for point in points:
             _, cfg = _resolve(argparse.Namespace(target=8192, seed=42, ckpt=OFFICIAL), point, n, "amp")
             k = cfg.k or n
-            jobs.append(((k + q) * (k + 50 * d), index, point))
+            jobs.append((cfg.n_estimators * (k + q) * (k + 50 * d), index, point))
     buckets = [[] for _ in range(shards)]
     costs = [0] * shards
     for size, index, point in sorted(jobs, reverse=True):
@@ -90,6 +93,7 @@ def main() -> None:
     parser.add_argument("--points", nargs="+", default=POINTS)
     parser.add_argument("--shapes", type=int, nargs="+", choices=range(len(SHAPES)), default=range(len(SHAPES)))
     parser.add_argument("--structured", action="store_true", help="Test mixed types, ties and rare classes")
+    parser.add_argument("--all_views", action="store_true", help="Verify one full query pass for each view")
     args = parser.parse_args()
     if not 0 <= args.shard < args.shards or not args.name.replace("_", "").isalnum():
         parser.error("Invalid shard or run name")
@@ -113,6 +117,14 @@ def main() -> None:
                         or (prob < 0).any() or stats["repeat_diff"] > 2e-3):
                     raise ValueError("Invalid output, class count, or repeat consistency")
                 record.update(stats)
+                if args.all_views:
+                    views = stats["actual_views"]
+                    k = spec.k or n
+                    if (views != spec.n_estimators or stats["contexts"] != views or stats["probes"]
+                            or stats["support_slots"] != views * k):
+                        raise ValueError("Wrong number of full-query contexts, support slots or probes")
+                    record.update(support_updates=12 * k * views, query_updates=12 * q * views,
+                                  single_view_pairs=views * k * (k + q) / (n * (n + q)))
                 del prob
             except Exception as exc:
                 errors += 1
