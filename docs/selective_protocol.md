@@ -493,6 +493,39 @@ RUNNER=study_selective_duplicates GPUS=0,1,2,3,4,5,6,7 bash scripts/study_select
     4096
 ```
 
+## 短表压力、种子、列序与预处理（a124 补充、a127–131）
+
+a124、a127、a129 用 study_selective_anchor.py 汇总，a130–131 用 study_selective_device.py。
+
+```sh
+RUNNER=study_selective_attribution GPUS=1,2,3,4,5,6,7 bash scripts/study_selective.sh a124_small --profiles \
+    1/4 1/2 --sample_seeds 17 71 --selectors floor --encoder first --small_validation --limit 4096
+RUNNER=study_selective_innovation GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a127_extra --profiles \
+    1/4 1/8 1/2 --sample_seeds 901 902 903 904 905 906 907 908 --selectors floor2048 --encoder first \
+    --balance_jobs --limit 4096
+python -u scripts/queue_selective_scale.py --name a128_resident --cases queries/0/0/amp --timed --preloaded \
+    --repeats 3 --sample_seeds 17 --points dense/1/0 kv/1/0 repr/1/0 t1_dense_first/1/0 t1_kv_first/1/0 \
+    a1_guided_hybrid_4096_first/1/bp1250 a1_guided_hybrididx_4096_first/1/bp1250 \
+    a1_guided_hybrid_4096_first/1/f25 a1_guided_hybrididx_4096_first/1/f25 a1_guided_hybrid_4096_first/1/f50 \
+    a1_guided_hybrididx_4096_first/1/f50 t1_sample_first/1/bp1250 t1_sample_first/1/f25 t1_sample_first/1/f35 \
+    t1_sample_first/1/f45 t1_sample_first/1/f55 t1_sample_first/1/f65 t1_sample_first/1/f75 \
+    t1_sample_first/1/f85
+RUNNER=study_selective_permutation GPUS=1,2,3,4,5,6,7 bash scripts/study_selective.sh a129_c131 --profiles 1/4 \
+    1/8 --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --column_seed \
+    131
+RUNNER=study_selective_permutation GPUS=1,2,3,4,5,6,7 bash scripts/study_selective.sh a129_c714 --profiles 1/4 \
+    1/8 --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --column_seed \
+    714
+RUNNER=study_selective_permutation GPUS=1,2,3,4,5,6,7 bash scripts/study_selective.sh a129_labels --profiles \
+    1/4 1/8 --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 \
+    --class_seed 99
+RUNNER=study_selective_permutation GPUS=1,2,3,4,5,6,7 bash scripts/study_selective.sh a129_both --profiles 1/4 \
+    1/8 --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --column_seed \
+    311 --class_seed 311
+RUNNER=study_selective_device GPUS=1,2,3,4,5,6,7 bash scripts/study_selective.sh a130_device
+RUNNER=study_selective_device GPUS=1,2,3,4,5,6,7 bash scripts/study_selective.sh a131_device
+```
+
 ## 独立计时及固定行归因（a123–127）
 
 a123_hybrid_queries 用 summarize_selective_scale.py 及 match_selective_scale.py 汇总。
