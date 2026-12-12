@@ -49,6 +49,10 @@ def _gain_kernel(
     index = tl.arange(0, BINS)
     left = tl.full((BINS,), 0., tl.float32)
     right = tl.full((BINS,), 0., tl.float32)
+    # On this A800 PyTorch reduces a short outer dimension into four
+    # interleaved partial sums. The order matters for near-tied thresholds.
+    left1, left2, left3 = left, left, left
+    right1, right2, right3 = right, right, right
     for c in tl.static_range(C):
         g = tl.load(hist + (c * pairs + pair) * BINS + index)
         h = tl.load(hist + ((C + c) * pairs + pair) * BINS + index)
@@ -56,8 +60,22 @@ def _gain_kernel(
         hl = tl.cumsum(h, axis=0).to(tl.float32) / SCALE
         gr = tl.sum(g, axis=0).to(tl.float32) / SCALE - gl
         hr = tl.sum(h, axis=0).to(tl.float32) / SCALE - hl
-        left += tl.div_rn(gl * gl, tl.maximum(hl, 0.) + ridge)
-        right += tl.div_rn(gr * gr, tl.maximum(hr, 0.) + ridge)
+        pos = tl.div_rn(gl * gl, tl.maximum(hl, 0.) + ridge)
+        neg = tl.div_rn(gr * gr, tl.maximum(hr, 0.) + ridge)
+        if c % 4 == 0:
+            left += pos
+            right += neg
+        elif c % 4 == 1:
+            left1 += pos
+            right1 += neg
+        elif c % 4 == 2:
+            left2 += pos
+            right2 += neg
+        else:
+            left3 += pos
+            right3 += neg
+    left = ((left + left1) + left2) + left3
+    right = ((right + right1) + right2) + right3
     total = tl.where(index < BINS - 1, left + right, -float("inf"))
     value, arg = tl.max(total, 0, return_indices=True, return_indices_tie_break_left=True)
     tl.store(score + pair, value)

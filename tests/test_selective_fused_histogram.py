@@ -48,3 +48,24 @@ def test_histogram_context_cleanup(monkeypatch):
             assert _anchor_graph._split is _split
             raise RuntimeError("stop")
     assert _anchor_graph._split is original
+
+
+@pytest.mark.parametrize("seed", [174, 175])
+def test_multiclass_repeated_digits(monkeypatch, seed):
+    """Replay the two trajectories where sequential addition changed split ties."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from _selective_fused_histogram import histogram_backend
+
+    n, d, c = 24500, 180, 10
+    g = torch.Generator(device="cuda").manual_seed(n)
+    x = torch.randn((n, d), generator=g, device="cuda")
+    y = torch.randint(c, (n,), generator=g, device="cuda")
+    x[::5] = x[0].clone()
+
+    def run(enabled: bool):
+        with histogram_backend(enabled):
+            return _anchor_graph.fit_graph(x, y, c, seed, (4, 12, 32), 8, 128, 16, 16384, 3., .30, stable=True)
+
+    first, second = run(False), run(True)
+    for left, right in zip(first.tensors(), second.tensors()):
+        torch.testing.assert_close(left, right, rtol=0, atol=0)
