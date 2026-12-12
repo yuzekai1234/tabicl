@@ -107,3 +107,22 @@ def test_compact_cache_without_reader_checkpoint(tiny_checkpoint, table, tmp_pat
     np.testing.assert_allclose(expected, warm.predict_proba(test), atol=2e-5)
     np.testing.assert_allclose(expected[[3]], warm.predict_proba(test.iloc[[3]]), atol=2e-5)
     assert not warm.engine_.model_.has_cache
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA AMP check")
+@pytest.mark.parametrize("mode", ["features", "rows"])
+def test_selective_precision_policies(tiny_checkpoint, table, mode):
+    """Keep column autocast separate from the other stages, including cached calls."""
+    x, y, test = table
+    cold = SelectiveClassifier(
+        tiny_checkpoint, active_rows=17, sampling="cycle", memory=mode, pool=True,
+        use_amp=True, fp32_columns=True, n_estimators=2, device="cuda",
+    ).fit(x, y)
+    warm = clone(cold).set_params(cache=True).fit(x, y)
+    cfg = cold.engine_.inference_config_
+    assert not cfg.COL_CONFIG.use_amp and cfg.ROW_CONFIG.use_amp and cfg.ICL_CONFIG.use_amp
+    expected = cold.predict_proba(test)
+    np.testing.assert_allclose(expected, warm.predict_proba(test), atol=0.003)
+    # Also cover the reverse transition used in the crossed ablation.
+    cfg.update_from_dict({"COL_CONFIG": {"use_amp": True}, "ROW_CONFIG": {"use_amp": False}})
+    assert np.isfinite(cold.predict_proba(test)).all()

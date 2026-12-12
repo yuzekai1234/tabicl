@@ -76,6 +76,11 @@ class RowMemory:
         columns = model.col_embedder(
             inputs[None], y_train=y[None], embed_with_test=False, mgr_config=config.COL_CONFIG
         )
+        # The crossed precision audit also tests an AMP column module
+        # followed by a full-precision row block. A single-batch inference
+        # manager can return a half tensor directly, unlike the tiled path.
+        if config.COL_CONFIG.use_amp and not config.ROW_CONFIG.use_amp:
+            columns = columns.float()
         rows = model.row_interactor(columns, mgr_config=config.ROW_CONFIG)[0].to(x.device)
         keys, query = rows[: len(y)], rows[len(y) : len(x)]
         # Match the ICL manager's autocast during label projection as well as attention.

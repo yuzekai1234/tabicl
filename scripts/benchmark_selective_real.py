@@ -44,10 +44,12 @@ def _new(method: str, args: argparse.Namespace, seed: int):
         return SelectiveClassifier(
             model_path=OFFICIAL if compact else args.ckpt, active_rows=args.k, sampling=args.sampling, sample_seed=seed,
             cache=method.endswith("_cache"), pool=args.pool, memory="features" if compact else "rows", **common,
+            fp32_columns=args.fp32_columns,
         )
     return TabICLClassifier(
         model_path=OFFICIAL, allow_auto_download=False, kv_cache=False if method == "dense" else method,
         use_fa3=False, **common,
+        inference_config={"COL_CONFIG": {"use_amp": False}} if args.dense_fp32_columns else None,
     )
 
 
@@ -118,6 +120,8 @@ def main() -> None:
     p.add_argument("--repeats", type=int, default=3)
     p.add_argument("--warmup", type=int, default=1)
     p.add_argument("--amp", action=argparse.BooleanOptionalAction, default=False)
+    p.add_argument("--fp32_columns", action="store_true", help="Full-precision columns for selective estimators.")
+    p.add_argument("--dense_fp32_columns", action="store_true", help="Full-precision columns for dense baselines.")
     p.add_argument("--shard", type=int, default=0)
     p.add_argument("--shards", type=int, default=1)
     p.add_argument("--methods", nargs="+", default=["dense", "reader", "kv", "repr", "reader_cache"],
@@ -138,7 +142,7 @@ def main() -> None:
     rng = random.Random(5531 + args.shard)
     columns = ["dataset", "split", "n", "d", "q", "k", "method", "rep", "amp", "views", "sampling", "pool",
                "fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib", "cache_mib", "repeat_diff",
-               "uncached_diff", "auc", "logloss", "acc", "error"]
+               "uncached_diff", "auc", "logloss", "acc", "error", "fp32_columns"]
     with target.open("x") as fp:
         writer = csv.DictWriter(fp, fieldnames=columns)
         writer.writeheader()
@@ -164,7 +168,9 @@ def main() -> None:
                         continue
                     record = dict(dataset=name, split=split, n=len(ytr), d=xtr.shape[1], q=len(yte), k=args.k,
                                   method=method, rep=rep, amp=args.amp, views=args.n_estimators, sampling=args.sampling,
-                                  pool=args.pool and method.startswith(("reader", "compact")))
+                                  pool=args.pool and method.startswith(("reader", "compact")),
+                                  fp32_columns=(args.fp32_columns if method.startswith(("reader", "compact"))
+                                                else args.dense_fp32_columns))
                     try:
                         stats, probs, train_classes = _measure(args, method, seed, xtr, ytr, xte)
                         if method in ("dense", "reader", "compact"):

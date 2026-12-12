@@ -73,6 +73,9 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         encoder only on the active supports and queries. With pool=True it
         retains all supports in a lightweight feature index. With pool=False
         it is a subset control with preprocessing fit on the full support.
+    fp32_columns : bool, default=False
+        Keep the target-aware column encoder in full precision when using
+        AMP for the row and ICL modules. Also applies to dense fallback.
     """
 
     def __init__(
@@ -88,6 +91,7 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         sample_seed: int = 0,
         pool: bool = False,
         memory: str = "rows",
+        fp32_columns: bool = False,
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -100,6 +104,7 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         self.sample_seed = sample_seed
         self.pool = pool
         self.memory = memory
+        self.fp32_columns = fp32_columns
 
     @torch.no_grad()
     def fit(self, X, y) -> SelectiveClassifier:
@@ -120,6 +125,7 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
             model_path=self.model_path, device=self.device, n_estimators=self.n_estimators,
             kv_cache=self.cache and self.dense_, allow_auto_download=False, support_many_classes=False,
             use_amp=self.use_amp, use_fa3=False, random_state=self.random_state,
+            inference_config={"COL_CONFIG": {"use_amp": False}} if self.fp32_columns else None,
         ).fit(X, y)
         if self.memory == "rows" and engine.mode_ == "reader_all" and self.sampling != "stratified":
             raise ValueError("Direct-only reader snapshots use stratified sampling")
