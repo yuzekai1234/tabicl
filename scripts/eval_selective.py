@@ -75,8 +75,8 @@ LOCAL_RULES = {*RANK_RULES, *METRIC_RULES, *CALIBRATED}
 METHODS += sorted(LOCAL_RULES)
 REGIONAL = {
     f"{base}_region{g}_{mode}": (base, g, mode)
-    for base in ("compact", "encoded", "reader") for g in (2, 4)
-    for mode in ("uniform", "route", "nca", "plain")
+    for base in ("compact", "encoded", "reader") for g in (2, 4, 8)
+    for mode in ("uniform", "route", "nca", "plain", "plain_uniform", "plain_hard", "plain_shift", "plain_nca")
 }
 METHODS += list(REGIONAL)
 
@@ -130,7 +130,7 @@ def _predict(
     encoding, n_views = 0.0, 0
     budgets, pilot_sec = {}, 0.0
     total_views = sum(len(pair[0]) for pair in transformed.values())
-    regions, contexts = {}, {}
+    regions, contexts, routing = {}, {}, {}
     for key, (xs, ys) in transformed.items():
         for x_view, y_view, shuffle in zip(xs, ys, generator.class_shuffles_[key]):
             x = torch.as_tensor(x_view, device=clf.device_, dtype=torch.float32)
@@ -188,7 +188,7 @@ def _predict(
                         base_method = "cycle"
                     if method in REGIONAL and k < len(y):
                         base, groups, mode = REGIONAL[method]
-                        learned = mode != "plain"
+                        learned = not mode.startswith("plain")
                         layout_key = (groups, learned)
                         if layout_key not in regions:
                             if n_views != 1:
@@ -205,15 +205,31 @@ def _predict(
                                 base, False, seed, n_views - 1,
                             )
                         pred = regional_logits[base, layout_key, k]
-                        if mode == "nca":
+                        if mode in ("nca", "plain_nca"):
                             if regional_votes is None:
                                 bank = fit_index(x[:len(y)], y, clf.n_classes_, "nca", seed, n_views - 1)
                                 regional_votes = bank.lookup(x[len(y):])
                                 del bank
                             pred = regional_votes.combine(pred, "pool")
-                        if mode != "uniform":
-                            # Compensate for averaging over the V views below.
-                            pred = pred * weights[:, n_views - 1:n_views] * total_views
+                        if mode in ("uniform", "plain_uniform"):
+                            weights = torch.full_like(weights, 1 / total_views)
+                        elif mode == "plain_shift":
+                            # Negative control: route to the next region, with
+                            # the same per-query weight distribution and logits.
+                            weights = weights.roll(1, dims=1)
+                        elif mode == "plain_hard":
+                            winners = weights == weights.amax(1, keepdim=True)
+                            weights = winners.float() / winners.sum(1, keepdim=True)
+                        if n_views == 1:
+                            selected = contexts[layout_key, k]
+                            routing[task] = dict(
+                                unique_support=int(selected.unique().numel()),
+                                support_slots=int(selected.numel()),
+                                route_max=float(weights.amax(1).mean()),
+                                effective_views=float(weights.square().sum(1).reciprocal().mean()),
+                            )
+                        # Compensate for averaging over the V views below.
+                        pred = pred * weights[:, n_views - 1:n_views] * total_views
                     elif method.startswith("reader_fusion") and k < len(y):
                         ids = cyclic_indices(memory.labels, k, seed, n_views - 1)
                         only = {"reader_fusion_pool": "pool", "reader_fusion_delta": "delta"}.get(method, "both")
@@ -297,7 +313,8 @@ def _predict(
         choice = budgets[cap]
         stats[task] = dict(overhead, read_sec=t, planned_k=choice.active,
                            pilot_sec=pilot_sec if cap else 0, pilot_probes=choice.probes,
-                           pilot_skill=choice.skill, pilot_missed=choice.missed, pilot_se=choice.stderr)
+                           pilot_skill=choice.skill, pilot_missed=choice.missed, pilot_se=choice.stderr,
+                           **routing.get(task, {}))
     return probabilities, stats, errors
 
 
@@ -358,7 +375,8 @@ def _evaluate(args: argparse.Namespace, out: Path) -> None:
             torch.cuda.empty_cache()
         columns = [*base, "method", "k", "fit_sec", "prep_sec", "views", "encode_sec", "read_sec",
                    "acc", "auc", "logloss", "error", "planned_k", "pilot_sec", "pilot_probes",
-                   "pilot_skill", "pilot_missed", "pilot_se"]
+                   "pilot_skill", "pilot_missed", "pilot_se", "unique_support", "support_slots",
+                   "route_max", "effective_views"]
         pd.DataFrame(records, columns=columns).to_csv(out, mode="a", index=False, header=not out.exists())
         print(f"  {_clock() - started:.2f}s, errors={sum(bool(r['error']) for r in records)}", flush=True)
     print(f"DONE shard={args.shard} eligible={index}", flush=True)
