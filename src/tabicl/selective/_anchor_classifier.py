@@ -113,6 +113,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     leaf_graph : bool, default=False
         Record one local CUDA graph per tree fit to reduce launch overhead.
         The estimator retains only fitted leaf parameters.
+    inverted_min_keys : int, default=0
+        For "unique" and "expand", use an approximate local search when
+        the number of distinct keys reaches this limit. Set to zero for
+        exact search. Only the shallow neighbor channel is approximated.
 
     Notes
     -----
@@ -120,7 +124,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     undergo the usual preprocessing. Only K + P + Q rows reach the neural
     encoder. There are no per-query contexts or synthetic summary tokens.
     Without caching, each prediction call includes the probe readout fit.
-    The index is retained on device and exact neighbor distances are tiled.
+    The index is retained on device and neighbor distances are tiled.
     """
 
     def __init__(
@@ -145,6 +149,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         leaf_memory: str = "none",
         leaf_replay: bool = False,
         leaf_graph: bool = False,
+        inverted_min_keys: int = 0,
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -166,6 +171,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.leaf_memory = leaf_memory
         self.leaf_replay = leaf_replay
         self.leaf_graph = leaf_graph
+        self.inverted_min_keys = inverted_min_keys
 
     def _tensor(self, array: np.ndarray | Tensor) -> Tensor:
         return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
@@ -185,6 +191,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 or self.preprocessing not in ("official", "device", "codes")
                 or (views != 1 and self.preprocessing != "official")
                 or self.leaf_memory not in ("none", *LEAF_BUDGETS)
+                or type(self.inverted_min_keys) is not int or self.inverted_min_keys < 0
+                or (self.inverted_min_keys and self.readout not in ("unique", "expand"))
                 or (self.leaf_memory != "none" and self.readout not in ("unique", "expand"))
                 or not isinstance(self.leaf_replay, bool) or not isinstance(self.leaf_graph, bool)
                 or (self.leaf_memory == "none" and (self.leaf_replay or self.leaf_graph))
@@ -248,6 +256,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             if self.feature_groups != "none" and len(plan.ids) + len(plan.probes) < n:
                 self.groups_ = RankGroups.fit(
                     self.support_, self.labels_, engine.n_classes_, plan.ids, plan.probes, self.sample_seed,
+                    pairs=self.feature_groups == "joint",
                 )
                 if self.feature_groups == "repeats":
                     bank = EqualRows.build(self.groups_.x, self.groups_.y, engine.n_classes_, self.sample_seed)
@@ -329,8 +338,9 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 self.leaves_ = LeafMemory.fit(
                     memory, self.sample_seed, self.leaf_memory, self.leaf_replay, self.leaf_graph,
                 )
-            self.probe_lookup_ = DistinctIndex.build(memory, self.order_, self.readout, self.sample_seed, True)
-            self.lookup_ = DistinctIndex.build(memory, self.order_, self.readout, self.sample_seed, False)
+            config = memory, self.order_, self.readout, self.sample_seed
+            self.probe_lookup_ = DistinctIndex.build(*config, True, self.inverted_min_keys)
+            self.lookup_ = DistinctIndex.build(*config, False, self.inverted_min_keys)
             return
         self.memory_ = memory
 

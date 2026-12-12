@@ -35,6 +35,7 @@ class RankGroups:
     @torch.no_grad()
     def fit(
         cls, x: Tensor, y: Tensor, classes: int, ids: Tensor, probes: Tensor, seed: int,
+        pairs: bool = True,
     ) -> RankGroups:
         """Fit only on U = supports minus K anchors and P calibration queries."""
         used = torch.cat((ids, probes))
@@ -44,7 +45,10 @@ class RankGroups:
         rows = _complement(used[None], len(y))[0]
         x, y = x[rows], y[rows]
         first = int(column_scale_gain(x, y, classes, seed)[1].argmax())
-        return cls(x, y, classes, ConditionalOrder.fit(x, y, classes, seed, first), seed)
+        # In axis-only mode the second order would never be queried. Use
+        # the first feature for both slots and give the extra order no gain.
+        order = ConditionalOrder.fit(x, y, classes, seed, first) if pairs else ConditionalOrder(first, first, 0., 0.)
+        return cls(x, y, classes, order, seed)
 
     @torch.no_grad()
     def retrieve(self, x: Tensor, k: int, width: int, mode: str) -> Tensor:

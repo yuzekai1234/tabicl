@@ -74,14 +74,16 @@ class AnchorPlan:
                 cutoff = {"weak": .01, "guided": .05, "strong": .10}[rule]
                 if order.detail > math.log1p(cutoff):
                     effective = "impact"
-        bank = support_bank(x, y, classes, seed)
-        ids = select_anchors(bank.bank, y, classes, k, seed, effective)
+        # Stratified draws use the labels only. Avoid fitting a metric that
+        # will not be used either by the draw or by the contrast guard.
+        bank = x if effective == "sample" else support_bank(x, y, classes, seed).bank
+        ids = select_anchors(bank, y, classes, k, seed, effective)
         projection = None
         if rule in GUIDED and effective == "impact":
-            projection = float(contrast_ratio(bank.bank, y, classes, ids))
+            projection = float(contrast_ratio(bank, y, classes, ids))
             if projection <= 0:
                 effective = "sample"
-                ids = select_anchors(bank.bank, y, classes, k, seed, effective)
+                ids = select_anchors(bank, y, classes, k, seed, effective)
         selected = v[ids]
         if min_class_rows:
             selected = class_floor(labels, selected, probes, classes, seed, min_class_rows)

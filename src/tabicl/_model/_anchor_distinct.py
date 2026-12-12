@@ -7,7 +7,7 @@ partitions and per-leaf updates remain fixed at their V-only values.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import torch
 from torch import Tensor
@@ -17,6 +17,7 @@ from ._anchor_calibration import RetrievalCalibration, _center
 from ._anchor_equality import EqualRows, equality_group
 from ._anchor_graph import fit_graph
 from ._anchor_index import WindowIndex
+from ._anchor_ivf import InvertedBank
 from ._anchor_leaf import replay, signals
 from ._anchor_metric import SupportMap
 from ._anchor_order import ConditionalOrder
@@ -85,6 +86,7 @@ class DistinctIndex:
     tied: TiedRows
     windows: WindowIndex | None
     mode: str
+    inverted: InvertedBank | None = None
 
     @classmethod
     @torch.no_grad()
@@ -95,6 +97,7 @@ class DistinctIndex:
         mode: str,
         seed: int,
         holdout: bool,
+        inverted_min_keys: int = 0,
     ) -> DistinctIndex:
         """Compile the probe-free or all-support dictionary with exactly the same metric."""
         x, y, metric = index.x, index.y, index.memory
@@ -105,17 +108,27 @@ class DistinctIndex:
         book = EqualRows.build(x, y, metric.classes, seed)
         tied = TiedRows.from_index(book, y, metric.classes, active)
         bank = index.normalize(x[tied.representative])
-        weights = bank * metric.precision
-        bias = -(weights * bank).sum(1)
+        inverted = None
+        if inverted_min_keys and len(bank) >= inverted_min_keys:
+            # This index only prunes shallow candidate distances. Keep
+            # the exact dictionary and rank histograms for every row.
+            memory = replace(metric, bank=bank, labels=bank.new_zeros(len(bank), dtype=torch.long))
+            inverted = InvertedBank.build(memory, seed, 256)
+            weights, bias = bank.new_empty((0, bank.size(1))), bank.new_empty(0)
+        else:
+            weights = bank * metric.precision
+            bias = -(weights * bank).sum(1)
         windows = None
         if order is not None:
             windows = WindowIndex.build(x, y, metric.classes, (order.first, order.second))
-        return cls(weights, bias, metric.mean, metric.scale, index.mapping, book, tied, windows, mode)
+        return cls(weights, bias, metric.mean, metric.scale, index.mapping, book, tied, windows, mode, inverted)
 
     @torch.no_grad()
     def neighbors(self, query: Tensor) -> Tensor:
-        """Use tiled scores against the distinct keys without approximation."""
+        """Score all distinct keys, or search sixteen balanced lists per row."""
         raw = query if self.mapping is None else self.mapping.apply(query)
+        if self.inverted is not None:
+            return self.inverted.search(raw, 64, 16)
         z = ((raw.float() - self.mean) / self.scale).clamp(-6, 6)
         k = min(len(self.weights), 64)
         width = max(1, score_cells(self.weights) // len(self.weights))
@@ -145,6 +158,8 @@ class DistinctIndex:
     def tensors(self) -> list[Tensor]:
         """Include both spatial and equality dictionaries, with the shared metric map."""
         values = [self.weights, self.bias, self.mean, self.scale, *self.book.tensors(), *self.tied.tensors()]
+        if self.inverted is not None:
+            values.extend(v for v in vars(self.inverted).values() if isinstance(v, Tensor))
         if self.windows is not None:
             values.extend(self.windows.tensors())
         if self.mapping is not None:

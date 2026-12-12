@@ -97,6 +97,9 @@ LEAF_MODES = {
     "low": ("unique", "low", True, True),
     "tree": ("unique", "deep", False, True),
     "align": ("unique", "deep", True, True),
+    "search": ("unique", "deep", True, True),
+    "fast": ("unique", "wide", True, True),
+    "scan": ("unique", "none", False, False),
     "wide": ("unique", "wide", True, True),
     "long": ("unique", "long", True, True),
     "eager": ("unique", "deep", True, False),
@@ -226,6 +229,7 @@ def _new(method: str, args: argparse.Namespace, seed: int):
             feature_groups=groups, min_class_rows=2048 if mode in ANCHOR_FLOOR else 0, representation=representation,
             preprocessing=next((m for m in ("codes", "device") if mode.startswith(m)), "official"),
             leaf_memory=budget, leaf_replay=replay, leaf_graph=graph,
+            inverted_min_keys=65536 if mode.removesuffix("idx").endswith(("search", "fast", "scan")) else 0,
             encoder=encoder, sample_seed=seed, **common,
         )
         if method in MULTI:
