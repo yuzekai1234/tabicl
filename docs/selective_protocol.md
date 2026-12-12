@@ -323,3 +323,76 @@ RUNNER=study_selective_anchor GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.
     --profiles 1/4 1/2 1/8 --sample_seeds 17 71 209 --selectors sample impact --encoder first --balance_jobs
 python scripts/study_selective_anchor.py --name a83_one --summary st83_one
 ```
+
+## 单上下文复测命令
+
+以下在同一 A800 部署、已激活 tabicl 且检查点环境变量指向本地官方权重后执行。
+使用未占用的新运行名，训练和评测分别等待前一个任务完成。a81_nca 采用 a81_labels
+相同命令并追加 `--steps 16`。a83 到 a94 的 study 实验均用
+`python scripts/study_selective_anchor.py --name RUN --summary OUTPUT` 核对逐层记录。
+该命令只在所有 worker 成功后执行，脚本按组核对行 ID，有错误的结果不用于比较。
+
+```sh
+RUNNER=study_selective_evidence GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a81_labels --profiles \
+    2/75 2/90 4/90 --sample_seeds 17 71 209 --policies top2 mass90 --encoder first --balance_jobs
+python -u scripts/queue_selective_scale.py --name a82_search --cases queries/0/0/amp native/0/2048/amp \
+    --timed --repeats 3 --sample_seeds 17 --points dense/1/0 kv/1/0 t1_dense_inherit/1/0 t1_dense_first/1/0 \
+    t1_sample_first/1/f60 t1_sample_first/1/f70 t1_sample_first/1/f80 t1_sample_first/1/f90 \
+    t1_impact_first/1/f60 t1_impact_first/1/f75 t1_impact_first/1/f90 \
+    t2_gate_continuous_value_soft_first/1/f90 t2_gate_continuous_value_mass90_first/1/f75 \
+    t2_gate_continuous_value_mass90_first/1/f90 t2_gate_continuous_value_mass90_first/1/f95 \
+    t4_gate_continuous_value_mass90_first/1/f90
+RUNNER=study_selective_moments GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a84_transfer --profiles \
+    1/4 1/2 --sample_seeds 17 71 209 --selectors sample impact --encoder first --max_train 32768 --max_test \
+    2048 --balance_jobs
+STEPS=256 SAVE=128 bash scripts/train_selective_anchor.sh a85_pilot keys 0 0
+bash scripts/selective_anchor_joint.sh a86_joint
+RUNNER=study_selective_adapter GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a86_test --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors sample --models a85_pilot/256 a86_joint/256 --encoder first \
+    --balance_jobs
+CUDA_VISIBLE_DEVICES=0 python -u scripts/diagnose_selective_bias.py --name a87_bias
+bash scripts/selective_anchor_bounded.sh a88
+RUNNER=study_selective_adapter GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a88_test --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors sample --models a88_short/192 a88_long/192 --modes all shuffle \
+    global count --encoder first --balance_jobs
+RUNNER=study_selective_anchor GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a89_balance --profiles \
+    1/4 1/2 1/8 --sample_seeds 17 71 209 --selectors sample impact blend fisher ridge spread priority \
+    --encoder first --balance_jobs
+RUNNER=study_selective_calibration GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a90_calibrate \
+    --profiles 1/4 1/2 1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+RUNNER=study_selective_calibration GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a90_rule --profiles \
+    1/4 1/2 --sample_seeds 17 71 209 --selectors impact spread blend --encoder first --balance_jobs --limit \
+    4096
+RUNNER=study_selective_columns GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a91_columns --profiles \
+    1/4 1/2 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+RUNNER=study_selective_anchor GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a92_repeat --profiles 1/4 \
+    1/2 1/8 --sample_seeds 17 71 209 --selectors sample impact --encoder first --balance_jobs
+RUNNER=study_selective_order GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a93_order --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors sample impact blend --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_rank_columns GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a94_rank --profiles \
+    1/4 1/2 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python -u scripts/queue_selective_scale.py --name a95_cold --cases queries/0/0/amp native/0/2048/amp --timed \
+    --repeats 3 --sample_seeds 17 --points dense/1/0 kv/1/0 t1_dense_first/1/0 t1_dense_inherit/1/0 \
+    t1_sample_first/1/f25 t1_sample_first/1/f35 t1_sample_first/1/f40 t1_sample_first/1/f50 \
+    t1_sample_first/1/f60 t1_sample_first/1/f70 t1_sample_first/1/f80 t1_sample_first/1/f90 \
+    t1_impact_first/1/f25 t1_impact_first/1/f35 t1_impact_first/1/f40 t1_impact_first/1/f50 \
+    t1_impact_first/1/f60 t1_impact_first/1/f70 t1_impact_first/1/f80 t1_impact_first/1/f90 \
+    a1_impact_hold_4096_first/1/f25 a1_sample_conditional_4096_first/1/f25 \
+    a1_impact_conditional_4096_first/1/f25 a1_impact_conditional_1024_first/1/f25 \
+    a1_impact_hold_4096_first/1/f50 a1_sample_conditional_4096_first/1/f50 \
+    a1_impact_conditional_4096_first/1/f50 a1_impact_conditional_1024_first/1/f50
+```
+
+a92_layout 的独立训练矩阵检查可用 `python scripts/diagnose_selective_layout.py --name a92_layout`
+复现。a95 开始主推时间对照使用与分区基线相同的脚本。每个表内预热 1 次，打乱各操作点，
+3 次独立从构造器开始计时，取中位数。重复预测使用初次 fit 后的同一模型和查询。
+额外记录校准样本数，单上下文报告每层全部状态比 (K+P+Q)/(N+Q) 与全部注意力对数比。
+与时间最接近的参照、预算内最大行数参照及同支持行数参照分别成表。参照选择不接触验证分数。
+
+```sh
+python scripts/summarize_selective_scale.py --runs a95_cold_queries --out s95_queries \
+    --references dense/1/0 t1_dense_first/1/0 kv/1/0
+python scripts/summarize_selective_scale.py --runs a95_cold_native --out s95_native \
+    --references dense/1/0 t1_dense_first/1/0 kv/1/0
+python scripts/match_selective_scale.py --runs a95_cold_queries a95_cold_native --out matched_95
+```
