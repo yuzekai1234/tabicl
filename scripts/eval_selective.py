@@ -36,6 +36,7 @@ RESULTS = Path("/data/yzk/tabicl/results/selective")
 METHODS = [
     "full", "subset", "shared", "cosine", "baked", "mixed", "dual", "dual_mixed",
     "attn", "attn_mixed", "landmarks", "rotate",
+    "pages", "pages_mixed", "dual_pages", "dual_pages_mixed",
 ]
 
 

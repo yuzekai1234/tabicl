@@ -196,6 +196,15 @@ def predict_rows(
     if method in ("landmarks", "rotate"):
         idx = stratified_indices(memory.labels, k, seed)
         return read_with_landmarks(predictor, memory, idx, rotate=method == "rotate")
+    if method in ("pages", "pages_mixed", "dual_pages", "dual_pages_mixed"):
+        from ._pages import Pages, read_pages
+
+        keys = memory.query_keys if method.startswith("dual") else memory.keys
+        if keys is None:
+            raise ValueError("Missing query-side support keys")
+        pages = Pages.build(keys, memory.labels, k, seed, k // 4 if method.endswith("mixed") else 0)
+        route = pages.route(keys, memory.query)
+        return read_pages(predictor, memory, pages, route, batch_tokens)
     if method in ("attn", "attn_mixed"):
         anchors = stratified_indices(memory.labels, max(1, k // 4), seed) if method.endswith("mixed") else None
         idx = attention_neighbors(predictor, memory.support, memory.query, k, anchors)

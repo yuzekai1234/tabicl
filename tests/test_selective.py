@@ -12,6 +12,7 @@ from tabicl._model._selective import (
     stratified_indices,
 )
 from tabicl._model.learning import ICLearning
+from tabicl._model._pages import Pages, read_pages
 
 
 @pytest.fixture
@@ -89,3 +90,18 @@ def test_retrieval_batch_invariance(case, method):
     output = predict_rows(p, m, method, 6, 0)
     one = RowMemory(m.keys, m.support, m.query[:1], m.labels, m.n_classes)
     torch.testing.assert_close(output[:1], predict_rows(p, one, method, 6, 0))
+
+
+@pytest.mark.parametrize("k,anchors", [(1, 0), (5, 2), (6, 1), (7, 0), (19, 3), (21, 0)])
+def test_shared_pages(case, k, anchors):
+    """Every row is reachable, and padding/grouping leave the output unchanged."""
+    p, m = case
+    pages = Pages.build(m.keys, m.labels, k, 7, anchors)
+    assert len(pages.rows.unique()) == len(m.keys)
+    assert all(len(row.unique()) == k for row in pages.rows)
+    assert (pages.rows[pages.owner] == pages.candidates[:, None]).any(-1).all()
+    route = pages.route(m.keys, m.query)
+    assert route[0] == pages.route(m.keys, m.query[:1])[0]
+    direct = read_context(p, m.support[pages.rows[route]], m.query[:, None], m.n_classes)[:, 0]
+    for batch in (1, 35, 1024):
+        torch.testing.assert_close(read_pages(p, m, pages, route, batch), direct)
