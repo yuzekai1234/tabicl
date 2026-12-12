@@ -133,3 +133,22 @@ def test_no_unexecuted_probes_counted(scale_summary, mode):
     raw.loc[mask, "probes"] = 2730
     with pytest.raises(ValueError, match="probe"):
         scale_summary._validate(raw, args)
+
+
+def test_reject_changed_or_missing_ordered_sample(scale_summary):
+    raw, args = _grid()
+    mask = raw.contexts > 1
+    method = "a1_sample_codesfold_4096_first"
+    args["points"][1] = method + "/1/f75"
+    raw["probes"] = 0
+    raw["selection_sha"] = None
+    raw.loc[mask, ["point", "method", "contexts", "k", "selection_sha"]] = [
+        args["points"][1], method, 1, 24576, "a" * 64,
+    ]
+    good = scale_summary._validate(raw, args)
+    assert good.loc[good.method == method, "selection_sha"].eq("a" * 64).all()
+    assert good.loc[good.method != method, "selection_sha"].isna().all()
+    for bad in ("0" * 64, None, "a" * 63):
+        raw.loc[raw[mask].index[0], "selection_sha"] = bad
+        with pytest.raises(ValueError, match="ordered K"):
+            scale_summary._validate(raw, args)

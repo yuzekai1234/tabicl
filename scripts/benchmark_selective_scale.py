@@ -40,6 +40,7 @@ import torch
 
 import eval_clf as bench
 from _selective_splits import LONGDEV
+from benchmark_selective_real import FULL_READOUT, _selection_sha
 from benchmark_selective_real import ANCHORS, OFFICIAL, RESULTS, SINGLE, SUBSETS, TILED, _measure, _new, _points
 from tabicl import TabICLClassifier
 from tabicl.selective import AnchorClassifier, AnchorEnsembleClassifier, PartitionClassifier
@@ -57,7 +58,7 @@ MODES = {
 COLUMNS = [
     "suite", "dataset", "family", "strict_source", "split", "row_key", "seed", "sample_seed", "precision", "preloaded",
     "point", "method", "rep", "n", "d", "q", "classes", "views", "k", "actual_views", "contexts",
-    "support_slots", "unique_support", "probes", "fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib",
+    "support_slots", "unique_support", "probes", "selection_sha", "fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib",
     "cache_mib", "repeat_diff", "auc", "logloss", "acc", "brier", "ece", "tail_count", "tail_logloss", "error",
 ]
 
@@ -195,6 +196,8 @@ def _quality(cfg: argparse.Namespace, method: str, seed: int, xtr, ytr, xte) -> 
         stats.update(contexts=clf.n_contexts_, support_slots=clf.support_slots_, unique_support=clf.unique_support_)
     elif not cfg.k:
         stats.update(unique_support=len(ytr))
+    if getattr(cfg, "trace_ids", False):
+        stats["selection_sha"] = _selection_sha(clf)
     return stats, prob, clf.classes_
 
 
@@ -221,6 +224,7 @@ def _run(args: argparse.Namespace, task: dict, batch: tuple, writer: csv.DictWri
             record = dict(**base, precision=mode, sample_seed=trial, point=point, rep=i)
             try:
                 method, cfg = _resolve(args, point, n, mode)
+                cfg.trace_ids = method.startswith("a1_sample_") or method in FULL_READOUT
                 record.update(method=method, k=cfg.k, views=cfg.n_estimators)
                 fn = _measure if args.timed else _quality
                 stats, pred, train_classes = fn(cfg, method, bench._seed(name, split, trial), xtr, ytr, xte)

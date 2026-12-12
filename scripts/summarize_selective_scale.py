@@ -131,6 +131,16 @@ def _validate(raw: pd.DataFrame, args: dict) -> pd.DataFrame:
         raise ValueError("Policy changed across repetitions")
     reduced = raw.groupby(KEYS + SHAPE + CONFIG, as_index=False, sort=True)
     df = reduced[metrics + ["unique_support", "tail_logloss"]].median()
+    if "selection_sha" in raw:
+        # Preserve backward compatibility with pre-a217 jobs. When recorded, every
+        # replicate of a given sampling policy must use the identical ordered set.
+        sampled = raw.method.str.startswith(("a1_sample_", "t1_codesfold", "t1_codesboth"))
+        signatures = raw.loc[sampled, KEYS + ["point", "selection_sha"]].copy()
+        if (not signatures.selection_sha.astype(str).str.fullmatch("[0-9a-f]{64}").all()
+                or raw.loc[~sampled, "selection_sha"].notna().any()
+                or signatures.drop_duplicates().duplicated(KEYS + ["point"]).any()):
+            raise ValueError("Missing or inconsistent ordered K selection")
+        df = df.merge(signatures.drop_duplicates(), on=KEYS + ["point"], how="left", validate="one_to_one")
     df["slots"] = df.support_slots / df.n
     df["coverage"] = df.unique_support / df.n
     df["support_pairs"] = df.contexts * np.square(np.where(df.k > 0, df.k / df.n, 1.))

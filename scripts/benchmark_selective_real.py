@@ -424,6 +424,12 @@ def _now() -> float:
     return time.perf_counter()
 
 
+def _selection_sha(estimator: AnchorClassifier) -> str:
+    """Hash ordered K after timing, including the K used only to fit a full-blend readout."""
+    ids = estimator.partition_ if isinstance(estimator, _FullBlendControl) else estimator.ids_
+    return hashlib.sha256(np.asarray(ids.cpu(), dtype="<i8").tobytes()).hexdigest()
+
+
 def _measure(
     args: argparse.Namespace, method: str, seed: int, xtr, ytr, xte,
 ) -> tuple[dict, np.ndarray, np.ndarray]:
@@ -459,6 +465,8 @@ def _measure(
         probes=len(getattr(estimator, "probes_", ())),
         unique_support=getattr(estimator, "unique_support_", len(ytr) if not args.k else None),
     )
+    if getattr(args, "trace_ids", False):
+        stats["selection_sha"] = _selection_sha(estimator)
     return stats, probs, estimator.classes_
 
 
