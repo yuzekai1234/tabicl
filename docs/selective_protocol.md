@@ -193,3 +193,29 @@ a60 取消每张表相同的绝对 K，改为相对总行预算并记录 K 的�
 同一表同一划分必须有相同的训练、查询索引及顺序哈希。附加概率诊断使用多类 Brier 分数、
 15 桶最高置信度 ECE、训练比例小于 5% 的查询标签的 log loss。没有这类查询时记为缺失，
 另报实际样本数。计时外的质量筛选不得引用脚本总时间作为推理速度。
+
+## 固定总预算的选行与分区交叉检验
+
+a62_cuts 和 a63_value 仅用前 3 个支持种子筛选。在两区 90% 总预算，保留近邻关系
+和保留删除影响大的样本分别将原始的 −0.193 点缩小到 −0.121 和 −0.140。
+因此在 a67_combine 检验二者叠加。仍用单视图、32,768 条支持行上限、2,048 个查询，
+主配置为两区 90%，加上两区 75% 和四区 90% 作为变化预算的检查。对照固定分区的
+分层取样、单独改变分区、单独改变取样。另列优先降低和提高区域类别差异的两种几何。
+前 3 个支持种子与探索重合，312 和 873 仅能检验对选行随机性的依赖。所有开发表都已经
+反复用于设计。合并是否值得推广应以后续完整查询复核、实测端到端时延和独立表结果判断。
+
+a65_rare 只运行训练比例低于 5% 的类别存在的三张开发表，各区的样本总数不变。
+其他五张表的样本配置按定义不变。a66_axis 在所有开发表上比较单列排序和基础分区。
+列的选择依据只来自训练集内部的探针。
+
+```sh
+GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a65_rare --datasets Rain_in_Australia,shuttle,volkert \
+    --profiles 2/90 4/75 4/100 --sample_seeds 17 71 209 312 873 \
+    --strategies cover --rare --balance_jobs
+GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a66_axis \
+    --profiles 2/90 4/75 4/100 --sample_seeds 17 71 209 \
+    --strategies cover axis_gain axis_local axis_euclidean axis_adaptive axis_hybrid --balance_jobs
+GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a67_combine \
+    --profiles 2/75 2/90 4/90 --sample_seeds 17 71 209 312 873 \
+    --strategies cover retain value retain_value prior_value separate_value --balance_jobs
+```
