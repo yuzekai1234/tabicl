@@ -37,6 +37,7 @@ from tabicl import TabICLClassifier
 from tabicl._model._neighborhood_cut import RULES, neighborhood_partition
 from tabicl._model._partition import Partition, route_mass
 from tabicl._model._partition_plan import GATES, build_partition
+from tabicl._model._query_messages import MESSAGES, message_candidates
 from tabicl._model._support_value import THINNING, thin_partition
 from tabicl._model._rare_allocation import reserve_rare
 from tabicl._model._axis_regions import AXIS_RULES, axis_partition
@@ -75,10 +76,15 @@ def _layout(
 
 def _experts(
     args: argparse.Namespace, clf: TabICLClassifier, x: Tensor, y: Tensor, plan: Partition, strategy: str,
-    shared: dict[tuple, Tensor] | None = None,
+    shared: dict[tuple, Tensor] | None = None, mass: Tensor | None = None,
 ):
     """Pair changed prevalence with corrected and uncorrected logits from identical experts."""
     c = clf.n_classes_
+    if args.messages:
+        scores = message_candidates(clf.model_, clf.inference_config_, x, y, plan, mass, c)
+        for name, score in scores.items():
+            yield name, plan, score
+        return
     if not args.rare:
         if shared is None:
             yield strategy, plan, plan.candidates(clf.model_, x, y, clf.inference_config_, c)
@@ -138,14 +144,14 @@ def _outputs(args: argparse.Namespace, batch: tuple, trials: list[int]):
                 or (plan.ids.sort(1).values.diff(dim=1) == 0).any()):
             raise ValueError("Unexpected budget or repeated within-context support")
         mass = plan.layout.weights(x[n:])
-        for variant, active, logits in _experts(args, clf, x, y, plan, strategy, shared):
+        for variant, active, logits in _experts(args, clf, x, y, plan, strategy, shared, mass):
             counts = torch.stack([torch.bincount(y[i].long(), minlength=c) for i in active.ids])
             shift = (counts / k - overall).abs().sum(1).mean() * 0.5
             info = base | dict(strategy=variant, groups=groups, k=k, trial=trial, profile=profile,
                                fraction=k * groups / n, coverage=active.ids.unique().numel() / n, shift=float(shift))
             for policy in args.policies:
                 weights = route_mass(mass, policy)
-                raw = (weights.unsqueeze(-1) * logits).sum(1)
+                raw = logits if args.messages else (weights.unsqueeze(-1) * logits).sum(1)
                 values = raw.cpu().numpy()[:, shuffle]
                 prediction = clf.softmax(values, axis=-1, temperature=clf.softmax_temperature)
                 stats = info | dict(policy=policy, route_max=float(weights.amax(1).mean()),
@@ -212,7 +218,7 @@ def _validate(df: pd.DataFrame, spec: dict) -> pd.DataFrame:
     dense = df[df.profile == "full"]
     grid = ["profile", "trial", "strategy", "policy"]
     table = ["dataset", "split"]
-    strategies = list(spec["strategies"])
+    strategies = list(MESSAGES) if spec.get("messages") else list(spec["strategies"])
     if spec.get("rare"):
         strategies += list(RARE_RULES) + [s + "_correct" for s in RARE_RULES]
     names = set(spec["datasets"].split(",")) if spec["datasets"] else set(LONGDEV)
@@ -231,7 +237,7 @@ def _validate(df: pd.DataFrame, spec: dict) -> pd.DataFrame:
     if (set(data.dataset) != set(dense.dataset) or not np.allclose(data.fraction, data.k * data.groups / data.n)):
         raise ValueError("Invalid budget or missing reference")
     key = table + ["profile", "trial", "policy"]
-    base = data[data.strategy == spec["strategies"][0]]
+    base = data[data.strategy == strategies[0]]
     for prefix, ref, index in (("d_", dense, table), ("vs_", base, key)):
         paired = data.join(ref.set_index(index)[STATS].add_prefix("ref_"), on=index, validate="many_to_one")
         if paired.ref_auc.isna().any():
@@ -290,6 +296,7 @@ def main() -> None:
     p.add_argument("--rare", action="store_true", help="Reserve context space for classes below 5% support")
     p.add_argument("--balance_jobs", action="store_true", help="Assign complete table and trial pairs to free GPUs")
     p.add_argument("--reuse_contexts", action="store_true", help="Score identical context indices only once per table")
+    p.add_argument("--messages", action="store_true", help="Compare cross-region query communication at fixed support")
     p.add_argument("--max_train", type=int, default=32768)
     p.add_argument("--max_test", type=int, default=2048)
     p.add_argument("--datasets", default="")
@@ -305,6 +312,8 @@ def main() -> None:
         return
     if args.rare and args.strategies != ["cover"]:
         p.error("--rare requires --strategies cover")
+    if args.messages and (args.policies != ["soft"] or len(args.strategies) != 1 or args.rare or args.reuse_contexts):
+        p.error("Use --messages with one layout, --policies soft and no other expert modifications")
     if args.datasets and not set(args.datasets.split(",")) <= set(LONGDEV):
         p.error("Expected long development tasks")
     if (not 0 <= args.shard < args.shards or min(args.max_train, args.max_test) < 0
