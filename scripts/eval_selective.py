@@ -35,6 +35,7 @@ from tabicl._model._evidence import VoteIndex
 from tabicl._model._feature_reader import FeatureReader
 from tabicl._model._rank_memory import RankMemory
 from tabicl._model._metric import MetricMemory
+from tabicl._model._calibrated import CalibratedRead
 
 DATA = Path("/data/yzk/tableicl")
 OFFICIAL = DATA / "checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
@@ -65,7 +66,9 @@ METHODS += [f"{prefix}_{rule}" for prefix in ("raw", "cal", "center")
             for rule in ("pages", "pages_mixed", "blend", "blend_global")]
 RANK_RULES = {f"{m}_cycle_{r}": r for m in ("subset", "reader") for r in ("rank", "guided", "guided_raw")}
 METRIC_RULES = {f"{m}_cycle_{r}": s for m in ("subset", "reader") for r, s in (("l2", 0), ("nca", 16))}
-METHODS += [*RANK_RULES, *METRIC_RULES]
+CALIBRATED = {f"{m}_cycle_{r}": r for m in ("subset", "reader") for r in ("scales", "trust", "capped")}
+LOCAL_RULES = {*RANK_RULES, *METRIC_RULES, *CALIBRATED}
+METHODS += sorted(LOCAL_RULES)
 
 
 # ---- Clock and run identity
@@ -153,7 +156,7 @@ def _predict(
                                else sel.stratified_indices(memory.labels, k, view_seed))
                         chosen = _subset(clf, x, y, idx)
                         base_method = "full"
-                    if (method in RANK_RULES or method in METRIC_RULES) and method.startswith("reader_"):
+                    if method in LOCAL_RULES and method.startswith("reader_"):
                         base_method = "reader_cycle"
                     if method == "cycle_pool":
                         base_method = "cycle"
@@ -201,6 +204,10 @@ def _predict(
                         if method in METRIC_RULES and k < len(y):
                             bank = MetricMemory.fit(x[:len(y)], y, clf.n_classes_, view_seed, METRIC_RULES[method])
                             pred = bank.lookup(x[len(y):]).combine(pred, "pool")
+                            del bank
+                        if method in CALIBRATED and k < len(y):
+                            bank = CalibratedRead.fit(x[:len(y)], y, clf.n_classes_, view_seed)
+                            pred = bank.combine(pred, x[len(y):], CALIBRATED[method], clf.softmax_temperature)
                             del bank
                     elapsed[task] += _clock() - start
                     out = pred.cpu().numpy()[:, shuffle]
