@@ -38,6 +38,7 @@ from tabicl._model._neighborhood_cut import RULES, neighborhood_partition
 from tabicl._model._partition import Partition, route_mass
 from tabicl._model._partition_plan import GATES, build_partition
 from tabicl._model._query_messages import MESSAGES, message_candidates
+from tabicl._model._tiled_context import tiled_logits
 from tabicl._model._support_value import THINNING, thin_partition
 from tabicl._model._rare_allocation import reserve_rare
 from tabicl._model._axis_regions import AXIS_RULES, axis_partition
@@ -70,8 +71,21 @@ def _layout(
         return build_partition(x, y, classes, groups, k, seed, "cover", *GUIDED[strategy])
     if strategy in COMBINED:
         layout = neighborhood_partition(x, y, classes, groups, k, seed, strategy.removesuffix("_value"))
-        return thin_partition(layout, "value")
+        return thin_partition(layout, "value") if groups * k < len(x) else layout
     raise ValueError("Unknown partition strategy")
+
+
+def _context_scores(args: argparse.Namespace, clf: TabICLClassifier, x: Tensor, y: Tensor, plan: Partition) -> Tensor:
+    """Use a bounded direct encoder or the upstream memory manager."""
+    if args.tiled:
+        return torch.stack([
+            tiled_logits(
+                clf.model_, torch.cat((x[ids], x[len(y):]))[None], y[ids][None], clf.inference_config_,
+                clf.n_classes_, "fp32",
+            )[0]
+            for ids in plan.ids
+        ], dim=1)
+    return plan.candidates(clf.model_, x, y, clf.inference_config_, clf.n_classes_)
 
 
 def _experts(
@@ -87,13 +101,13 @@ def _experts(
         return
     if not args.rare:
         if shared is None:
-            yield strategy, plan, plan.candidates(clf.model_, x, y, clf.inference_config_, c)
+            yield strategy, plan, _context_scores(args, clf, x, y, plan)
         else:
             # The cache is scoped to exactly one (model, table, query set).
             # Route weights are always recomputed on the actual plan.
             key = (tuple(plan.ids.shape), plan.ids.cpu().numpy().tobytes())
             if key not in shared:
-                shared[key] = plan.candidates(clf.model_, x, y, clf.inference_config_, c)
+                shared[key] = _context_scores(args, clf, x, y, plan)
             yield strategy, plan, shared[key]
         return
     cache = []
@@ -102,7 +116,7 @@ def _experts(
         choice = adjusted.plan if adjusted is not None else plan
         logits = next((v for ids, v in cache if torch.equal(ids, choice.ids)), None)
         if logits is None:
-            logits = choice.candidates(clf.model_, x, y, clf.inference_config_, c)
+            logits = _context_scores(args, clf, x, y, choice)
             cache.append((choice.ids, logits))
         yield variant, choice, logits
         if adjusted is not None:
@@ -130,6 +144,9 @@ def _outputs(args: argparse.Namespace, batch: tuple, trials: list[int]):
     print(name, split, f"{n}+{len(xte)} x {xtr.shape[1]}", flush=True)
     if args.sample_seeds[0] in trials:
         dense = clf.predict_proba(xte)
+        if args.save_scores:
+            with (RESULTS / args.name / f"{name}_{split}_dense.npz").open("xb") as fp:
+                np.savez(fp, probabilities=dense, classes=np.asarray(clf.classes_, dtype=str))
         yield base | dict(strategy="dense", policy="dense", groups=1, k=n, trial=-1, profile="full",
                           coverage=1., fraction=1., route_max=1., visits=1., shift=0.), dense, clf.classes_
     jobs = list(itertools.product(args.profiles, trials, args.strategies))
@@ -146,6 +163,16 @@ def _outputs(args: argparse.Namespace, batch: tuple, trials: list[int]):
         mass = plan.layout.weights(x[n:])
         for variant, active, logits in _experts(args, clf, x, y, plan, strategy, shared, mass):
             counts = torch.stack([torch.bincount(y[i].long(), minlength=c) for i in active.ids])
+            if args.save_scores:
+                filename = f"{name}_{split}_{trial}_{groups}_{percent}_{variant}.npz"
+                with (RESULTS / args.name / filename).open("xb") as fp:
+                    # Store only development scores and aggregate counts. No query labels,
+                    # support records or identifying features enter this archive.
+                    np.savez(
+                        fp, logits=logits.cpu().numpy()[:, :, shuffle], mass=mass.cpu().numpy(),
+                        counts=counts.cpu().numpy()[:, shuffle], prior=overall.cpu().numpy()[shuffle],
+                        temperature=clf.softmax_temperature, layout=type(plan.layout).__name__,
+                    )
             shift = (counts / k - overall).abs().sum(1).mean() * 0.5
             info = base | dict(strategy=variant, groups=groups, k=k, trial=trial, profile=profile,
                                fraction=k * groups / n, coverage=active.ids.unique().numel() / n, shift=float(shift))
@@ -297,6 +324,8 @@ def main() -> None:
     p.add_argument("--balance_jobs", action="store_true", help="Assign complete table and trial pairs to free GPUs")
     p.add_argument("--reuse_contexts", action="store_true", help="Score identical context indices only once per table")
     p.add_argument("--messages", action="store_true", help="Compare cross-region query communication at fixed support")
+    p.add_argument("--tiled", action="store_true", help="Use bounded FP32 column tiles for local contexts")
+    p.add_argument("--save_scores", action="store_true", help="Archive per-context validation logits for diagnostics")
     p.add_argument("--max_train", type=int, default=32768)
     p.add_argument("--max_test", type=int, default=2048)
     p.add_argument("--datasets", default="")
@@ -312,6 +341,8 @@ def main() -> None:
         return
     if args.rare and args.strategies != ["cover"]:
         p.error("--rare requires --strategies cover")
+    if args.save_scores and (args.messages or args.rare or args.max_test):
+        p.error("Saving expert scores requires unmodified logits and --max_test 0")
     if args.messages and (args.policies != ["soft"] or len(args.strategies) != 1 or args.rare or args.reuse_contexts):
         p.error("Use --messages with one layout, --policies soft and no other expert modifications")
     if args.datasets and not set(args.datasets.split(",")) <= set(LONGDEV):
