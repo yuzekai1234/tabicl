@@ -1116,3 +1116,76 @@ RUNNER=study_selective_families GPUS=4,5,6,7 bash scripts/study_selective.sh a18
     --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs
 python scripts/study_selective_families.py --name a181_parts --summary st181_parts
 ```
+
+## a181 补充至 a189 的复现实验
+
+a184_hist 需要检出 7256724，其余融合直方图用 7661042 的四路求和顺序。
+a182 两次队列分别用于准确性和常驻计时，不能将无计时的 13 种子当作重复计时。
+a186 未混合的输出、末端混合和增强过的全量参照共用同一份 S。
+
+```sh
+RUNNER=study_selective_families GPUS=4,5,6 bash scripts/study_selective.sh a181_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --max_train 16384
+python scripts/study_selective_families.py --name a181_medium --summary st181_medium
+RUNNER=study_selective_families GPUS=4,5,6 bash scripts/study_selective.sh a181_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --max_train 8192
+python scripts/study_selective_families.py --name a181_short --summary st181_short
+RUNNER=study_selective_families GPUS=4,5,6 bash scripts/study_selective.sh a181_low --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --inner low
+python scripts/study_selective_families.py --name a181_low --summary st181_low
+GPUS=0,1,2,3 bash scripts/replicate_selective_loo.sh a182_select
+python scripts/summarize_selective_scale.py --runs a182_select_queries --out s182_queries --references \
+    dense/1/0 t1_codes_first/1/0 a1_guided_codesloobase_4096_first/1/f25
+GPUS=4,5,6,7 MODE=resident bash scripts/replicate_selective_loo.sh a182_resident
+python scripts/summarize_selective_scale.py --runs a182_resident_queries --out s182r_queries --references \
+    dense/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0
+python scripts/summarize_selective_scale.py --runs a182_resident_long --out s182r_long --references dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0
+python scripts/summarize_selective_scale.py --runs a182_resident_medium --out s182r_medium --references \
+    dense/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0
+python scripts/match_selective_scale.py --runs a182_resident_queries a182_resident_long a182_resident_medium \
+    --out matched_182r
+RUNNER=study_selective_grouped GPUS=0,1,2,3 bash scripts/study_selective.sh a183_grouped --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs
+python scripts/study_selective_grouped.py --name a183_grouped --summary st183_grouped
+RUNNER=study_selective_fused_histogram GPUS=7 bash scripts/study_selective.sh a184_hist --budgets low wide \
+    --repeats 5
+RUNNER=study_selective_fused_histogram GPUS=7 bash scripts/study_selective.sh a185_hist --budgets low wide \
+    --repeats 5
+RUNNER=study_selective_loo GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a186_sample --profiles 1/4 1/2 \
+    1/8 --sample_seeds 17 71 209 312 873 901 902 903 904 905 906 907 908 --selectors sample --encoder first \
+    --balance_jobs
+python scripts/study_selective_loo.py --name a186_sample --summary st186_sample
+RUNNER=study_selective_loo GPUS=4,5,6,7 bash scripts/study_selective.sh a186_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 16384
+python scripts/study_selective_loo.py --name a186_medium --summary st186_medium
+RUNNER=study_selective_loo GPUS=4,5,6,7 bash scripts/study_selective.sh a186_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 8192
+python scripts/study_selective_loo.py --name a186_short --summary st186_short
+RUNNER=study_selective_loo GPUS=4,5,6,7 bash scripts/study_selective.sh a186_val --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --selectors sample --encoder first --small_validation
+python scripts/study_selective_loo.py --name a186_val --summary st186_val
+python scripts/summarize_selective_path.py --runs st186_sample --out st186_sampledual --selector sample \
+    --method dual --vs subset count only columnsfix late suppdual querydual baredual mismatchdual wrongdual \
+    shift fullblend shallow
+python scripts/summarize_selective_path.py --runs st186_sample --out st186_sampleboth --selector sample \
+    --method both --vs subset count columns support query barewrite mismatch wrong late only fullblend shallow
+RUNNER=study_selective_tied_address GPUS=0,1,2,3 bash scripts/study_selective.sh a187_address --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_tied_address.py --name a187_address --summary st187_address
+RUNNER=study_selective_backend GPUS=0,1,2,3 bash scripts/study_selective.sh a188_backend --caps 16384 0 \
+    --repeats 3 --preloaded
+python scripts/study_selective_backend.py --name a188_backend --summary c188_backend
+RUNNER=study_selective_joint_quota GPUS=4,5,6,7 bash scripts/study_selective.sh a189_quota --profiles 1/4 1/8 \
+    1/2 --sample_seeds 17 71 209 --encoder first --balance_jobs
+python scripts/study_selective_joint_quota.py --name a189_quota --summary st189_quota
+RUNNER=study_selective_joint_quota GPUS=4,5,6,7 bash scripts/study_selective.sh a189_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --encoder first --balance_jobs --max_train 16384
+python scripts/study_selective_joint_quota.py --name a189_medium --summary st189_medium
+RUNNER=study_selective_joint_quota GPUS=4,5,6,7 bash scripts/study_selective.sh a189_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --encoder first --balance_jobs --max_train 8192
+python scripts/study_selective_joint_quota.py --name a189_short --summary st189_short
+RUNNER=study_selective_joint_quota GPUS=4,5,6,7 bash scripts/study_selective.sh a189_val --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --encoder first --small_validation
+python scripts/study_selective_joint_quota.py --name a189_val --summary st189_val
+```
