@@ -86,3 +86,35 @@ def test_constant_hidden_has_no_write_despite_roundoff():
     model = Pullback.fit(h, scores)
     assert torch.count_nonzero(model.read) == torch.count_nonzero(model.write) == 0
     assert not model.message(h, scores).any()
+
+
+@pytest.mark.parametrize("budget", ["none", "low"])
+def test_leave_one_out_posterior_cannot_use_own_label(budget):
+    from tabicl._model._anchor_posterior import OmittedPrior
+
+    gen = torch.Generator().manual_seed(132)
+    x = torch.randn(567, 6, generator=gen)
+    x[5] = x[7]
+    y = torch.randint(3, (526,), generator=gen)
+    k = 101
+
+    def read(labels):
+        return OmittedPrior.fit(
+            x[k:526], y[k:], 3, 614, budget, steps=2, anchors=(x[:k], labels), leave_one_out=True,
+        )
+
+    before = read(y[:k])
+    target = torch.cat((x[:k], x[526:]))
+    logits = before.read(target, k)
+    torch.testing.assert_close(logits[:k], before.read(x[:k], k))
+    torch.testing.assert_close(logits[k:], before.read(x[526:]))
+    for i in (5, 13):
+        other = y[:k].clone()
+        other[i] = (other[i] + 1) % 3
+        after = read(other)
+        torch.testing.assert_close(before.reader.weights, after.reader.weights)
+        result = after.read(target, k)
+        torch.testing.assert_close(result[i], logits[i])
+        assert not torch.allclose(result, logits)
+    with pytest.raises(ValueError, match="prefix"):
+        before.read(target, k - 1)

@@ -16,6 +16,7 @@ from torch import Tensor
 
 from ._anchor_calibration import Calibration, RetrievalCalibration, _center
 from ._anchor_distinct import DistinctIndex, LeafMemory
+from ._anchor_exclusion import exclude_labels
 from ._anchor_order import ConditionalOrder
 
 
@@ -35,6 +36,7 @@ class OmittedPrior:
     companion: DistinctIndex | None = None
     second_offset: Tensor | None = None
     halves: tuple[Tensor, Tensor] | None = None
+    exclusion: tuple[Tensor, Tensor] | None = None
 
     @staticmethod
     def _design(index: DistinctIndex, offset: Tensor, tree: LeafMemory | None, x: Tensor) -> dict:
@@ -55,8 +57,11 @@ class OmittedPrior:
         limit: int = 2048,
         steps: int = 16,
         anchors: tuple[Tensor, Tensor] | None = None,
+        leave_one_out: bool = False,
     ) -> OmittedPrior:
         """Use held-out labels inside U to learn reliability of different scales."""
+        if leave_one_out and anchors is None:
+            raise ValueError("Leave-one-out reads need active anchors")
         if len(x) < 256 or y.shape != (len(x),) or limit < 1:
             raise ValueError("Expected a sufficient omitted support bank")
         gen = torch.Generator(device=x.device).manual_seed(seed + 140)
@@ -75,13 +80,11 @@ class OmittedPrior:
         if anchors is None:
             return cls(book, prior, reader, tree, fit, holdout)
         # Freeze the calibration before reintroducing the holdout to the
-        # address books. Each active row will see only the opposite half.
+        # address books. The reader itself never sees any active labels.
         features, labels = anchors
         if (len(labels) < 2 or labels.shape != (len(features),)
                 or features.shape[1:] != x.shape[1:]):
             raise ValueError("Expected at least two matching active rows")
-        gen.manual_seed(seed + 143)
-        halves = torch.randperm(len(labels), generator=gen, device=x.device).tensor_split(2)
         del book, design
 
         def restore(inside: Tensor) -> tuple[DistinctIndex, Tensor]:
@@ -92,19 +95,40 @@ class OmittedPrior:
             offset = _center((torch.bincount(truth.long(), minlength=classes).float() + 1.).log())
             return archive, offset
 
+        if leave_one_out:
+            ids = torch.arange(len(labels), device=x.device)
+            single, offset = restore(ids)
+            counts = torch.bincount(torch.cat((y, labels)).long(), minlength=classes)
+            return cls(single, offset, reader, tree, fit, holdout, exclusion=(labels, counts))
+
+        gen.manual_seed(seed + 143)
+        halves = torch.randperm(len(labels), generator=gen, device=x.device).tensor_split(2)
         first, prior = restore(halves[0])
         second, offset = restore(halves[1])
         return cls(first, prior, reader, tree, fit, holdout, second, offset, halves)
 
     @torch.no_grad()
     def read(self, x: Tensor, active: int = 0) -> Tensor:
-        """Read the active prefix once and average both archives for new rows.
+        """Read the active prefix once. Average archives only in paired mode.
 
         If active is positive, the first rows must be the complete, ordered K
         passed to fit. The tree is shared and evaluated only once per row.
         """
         if not len(x) or not 0 <= active <= len(x):
             raise ValueError("Expected a nonempty query and valid active prefix")
+        if self.exclusion is not None and active:
+            y, counts = self.exclusion
+            if len(y) != active:
+                raise ValueError("Leave-one-out reads need the entire active prefix")
+            n = len(self.index.book.x)
+            positions = torch.arange(n - active, n, device=x.device)
+            features = exclude_labels(self.index, positions, y, counts)
+            if active < len(x):
+                query = self._design(self.index, self.offset, None, x[active:])
+                features = {k: torch.cat((v, query[k])) for k, v in features.items()}
+            if self.tree is not None:
+                features.update(self.tree.terms(x))
+            return self.reader.apply(features)
         if self.halves is None:
             return self.reader.apply(self._design(self.index, self.offset, self.tree, x))
         if active and sum(map(len, self.halves)) != active:
@@ -137,6 +161,8 @@ class OmittedPrior:
             values.extend(self.tree.tensors())
         if self.halves is not None and self.companion is not None and self.second_offset is not None:
             values.extend([*self.companion.tensors(), self.second_offset, *self.halves])
+        if self.exclusion is not None:
+            values.extend(self.exclusion)
         return values
 
 

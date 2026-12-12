@@ -512,7 +512,8 @@ def test_posterior_recipe_options(monkeypatch, tiny):
 
 
 @pytest.mark.parametrize("gain, blend", [(.5, .25), (0., .25), (.5, 0.)])
-def test_cross_read_one_context_cache_and_shift(monkeypatch, tiny, gain, blend):
+@pytest.mark.parametrize("address", [True, "loo"])
+def test_cross_read_one_context_cache_and_shift(monkeypatch, tiny, gain, blend, address):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     from study_selective_anchor import DeepLedger
 
@@ -522,12 +523,13 @@ def test_cross_read_one_context_cache_and_shift(monkeypatch, tiny, gain, blend):
     recipe = AnchorClassifier(
         tiny, 149, "guided", "direct", 80, metric_steps=3, device="cpu", sample_seed=19, row_memory="local",
         feature_groups="repeats", min_class_rows=80, representation="hybrid", use_amp=False,
-        cross_read=True, prior_shift=True, blend=blend, row_gain=gain,
+        cross_read=address, prior_shift="both" if blend and address == "loo" else True, blend=blend, row_gain=gain,
     )
     joint = clone(recipe).fit(x[:600], y)
     cached = clone(recipe).set_params(cache="index").fit(x[:600], y)
     assert not len(cached.probes_) and cached.cache_bytes_ > cached.kv_.storage_bytes
-    assert joint.posterior_.companion is not None
+    assert (joint.posterior_.companion is not None) == (address is True)
+    assert (joint.posterior_.exclusion is not None) == (address == "loo")
     ledger = DeepLedger(joint.engine_.model_.icl_predictor)
     prob, counts = ledger.measure(lambda: joint.predict_proba(x[600:]))
     assert counts["support"] == [149] * 2 and counts["query"] == [40] * 2
@@ -538,10 +540,11 @@ def test_cross_read_one_context_cache_and_shift(monkeypatch, tiny, gain, blend):
         deep, shallow = cached._forward(query)
         total = torch.bincount(joint.labels_.long(), minlength=3)
         kept = torch.bincount(joint.labels_[joint.ids_].long(), minlength=3)
-        expected = (1. - blend) * (deep + ((total + 1.) / (kept + 1.)).log()) + blend * shallow
+        adjust = ((total + 1.) / (total - kept + 1.)).log() if recipe.prior_shift == "both" else 0.
+        expected = (1. - blend) * (deep + ((total + 1.) / (kept + 1.)).log()) + blend * (shallow + adjust)
         torch.testing.assert_close(cached._correct(query, deep, shallow).softmax(1), expected.softmax(1))
     cached.set_params(active_rows=600).fit(x[:600], y)
-    assert cached.shift_ is None and cached.posterior_ is None
+    assert cached.shift_ is None and cached.posterior_ is None and cached.shallow_shift_ is None
     assert np.isfinite(cached.predict_proba(x[600:])).all()
     for config in (dict(row_memory="none"), dict(blend=1.1), dict(readout="posterior"), dict(cross_read=1)):
         with pytest.raises(ValueError):
@@ -562,3 +565,19 @@ def test_cross_read_recipe(monkeypatch, tiny):
         assert model.readout == "direct" and model.row_gain == gain
         assert model.cross_read == (mode != "mix") and model.blend == factor and model.prior_shift == shift
         assert model.min_class_rows == 2048 and model.row_memory == "wide" and model.cache == "index"
+
+
+def test_direct_row_models_account_for_all_deep_rows(monkeypatch, tiny):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import benchmark_selective_real as real
+    import benchmark_selective_scale as scale
+    import summarize_selective_scale as summary
+
+    args = Namespace(target=8192, ckpt=tiny, seed=42)
+    for mode, (_, gain, readout, floor, _) in real.ROW_MODES.items():
+        assert (mode in summary.DIRECT) == (readout == "direct")
+        method, cfg = scale._resolve(args, f"a1_guided_{mode}_4096_first/1/f25", 31287, "amp")
+        model = scale._new(method, cfg, 17)
+        assert model.readout == readout and model.row_gain == gain and model.min_class_rows == floor
+        assert (model.cross_read == "loo") == mode.startswith("codesloo")
+        assert (model.prior_shift == "both") == (mode in real.BOTH_PRIORS)

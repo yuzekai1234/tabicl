@@ -34,7 +34,8 @@ DIRECT = {
     "codesprojectbase",
     "codescross", "codescrossshift", "codescrossblend", "codescrossbase",
     "codescrossfree", "codescrossmix", "codesmix", "codescrosslocal",
-    "codescrossbare",
+    "codescrossbare", "codescrossboth", "codesloo", "codeslooshift", "codeslooblend",
+    "codeslooboth", "codesloobase", "codesloolocal", "codesloolow",
 }
 
 

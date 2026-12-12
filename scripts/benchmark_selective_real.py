@@ -111,6 +111,14 @@ ANCHOR_FLOOR.update({name: ("hybrid", "repeats", spec[0]) for name, spec in LEAF
 # and retains exactly the same two-parameter output calibration.
 ROW_MODES = {
     # memory, gain, readout, minimum class quota, omitted axis group
+    "codesloo": ("wide", .5, "direct", 2048, "repeats"),
+    "codeslooshift": ("wide", .5, "direct", 2048, "repeats"),
+    "codeslooblend": ("wide", .5, "direct", 2048, "repeats"),
+    "codeslooboth": ("wide", .5, "direct", 2048, "repeats"),
+    "codesloobase": ("wide", 0., "direct", 2048, "repeats"),
+    "codesloolocal": ("local", .5, "direct", 2048, "repeats"),
+    "codesloolow": ("low", .5, "direct", 2048, "repeats"),
+    "codescrossboth": ("wide", .5, "direct", 2048, "repeats"),
     "codescross": ("wide", .5, "direct", 2048, "repeats"),
     "codescrossshift": ("wide", .5, "direct", 2048, "repeats"),
     "codescrossblend": ("wide", .5, "direct", 2048, "repeats"),
@@ -130,11 +138,13 @@ ROW_MODES = {
     "codesposteriorfloor": ("wide", .5, "posterior", 2048, "repeats"),
     "codesdualmemory": ("wide", .5, "unique", 2048, "repeats"),
 }
-BLENDED = {
+BOTH_PRIORS = {"codeslooboth", "codesloobase", "codesloolocal", "codesloolow", "codescrossboth"}
+BLENDED = BOTH_PRIORS | {
+    "codeslooblend",
     "codescrossblend", "codescrossbase", "codescrossmix", "codesmix",
     "codescrosslocal", "codescrossbare",
 }
-ADJUSTED = BLENDED | {"codescrossshift"}
+ADJUSTED = BLENDED | {"codescrossshift", "codeslooshift"}
 ANCHOR_FLOOR.update({name: ("hybrid", spec[4], spec[2]) for name, spec in ROW_MODES.items()})
 ANCHOR_FLOOR.update({m + "idx": v for m, v in ANCHOR_FLOOR.items() if not m.endswith("raw")})
 ANCHORS = {
@@ -263,8 +273,9 @@ def _new(method: str, args: argparse.Namespace, seed: int):
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
             readout=readout, cache="index" if mode.endswith("idx") else mode.endswith("kv"),
             feature_groups=groups, min_class_rows=floor, representation=representation,
-            row_memory=row_memory, row_gain=gain, cross_read=spec.startswith("codescross"),
-            prior_shift=spec in ADJUSTED, blend=.25 if spec in BLENDED else 0.,
+            row_memory=row_memory, row_gain=gain,
+            cross_read="loo" if spec.startswith("codesloo") else spec.startswith("codescross"),
+            prior_shift="both" if spec in BOTH_PRIORS else spec in ADJUSTED, blend=.25 if spec in BLENDED else 0.,
             preprocessing=next((m for m in ("codes", "device") if mode.startswith(m)), "official"),
             leaf_memory=budget, leaf_replay=replay, leaf_graph=graph,
             inverted_min_keys=65536 if spec.endswith(("search", "fast", "scan", "dualmemory")) else 0,
