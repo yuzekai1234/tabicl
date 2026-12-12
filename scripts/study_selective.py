@@ -38,10 +38,11 @@ from tabicl._model._neighborhood_cut import RULES, neighborhood_partition
 from tabicl._model._partition import Partition, route_mass
 from tabicl._model._support_value import THINNING, thin_partition
 from tabicl._model._rare_allocation import reserve_rare
+from tabicl._model._axis_regions import AXIS_RULES, axis_partition
 
 
 # ---- Policies
-STRATEGIES = ("cover", *RULES, *THINNING)
+STRATEGIES = ("cover", *RULES, *THINNING, *AXIS_RULES)
 RARE_RULES = ("rare_local", "rare_double", "rare_all")
 POLICIES = ("soft", "top2", "hard", "uniform", "mass90")
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,6 +60,8 @@ def _layout(
         return neighborhood_partition(x, y, classes, groups, k, seed, strategy)
     if strategy in THINNING:
         return thin_partition(Partition.fit(x, y, classes, groups, k, seed, "cover"), strategy)
+    if strategy in AXIS_RULES:
+        return axis_partition(x, y, classes, groups, k, seed, strategy)
     raise ValueError("Unknown partition strategy")
 
 
