@@ -74,3 +74,15 @@ def test_cross_read_excludes_each_active_labels_and_shares_query_reference(budge
         prior.read(target, k - 1)
     with pytest.raises(ValueError, match="active"):
         OmittedPrior.fit(x[k:510], y[k:], 3, seed, "none", steps=3, anchors=(x[:1], y[:1]))
+
+
+def test_constant_hidden_has_no_write_despite_roundoff():
+    """Replicated float32 rows need not equal their rounded mean."""
+    from tabicl._model._anchor_posterior import Pullback
+
+    gen = torch.Generator().manual_seed(155)
+    h = torch.randn(1, 32, generator=gen).expand(149, -1).contiguous()
+    scores = torch.randn(len(h), 3, generator=gen)
+    model = Pullback.fit(h, scores)
+    assert torch.count_nonzero(model.read) == torch.count_nonzero(model.write) == 0
+    assert not model.message(h, scores).any()

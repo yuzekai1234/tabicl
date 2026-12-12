@@ -163,10 +163,16 @@ class Pullback:
             center, offset = h.float().mean(0), scores.float().mean(0)
             x, y = h.float() - center, scores.float() - offset
             cov = x.T @ x
-            scale = cov.diagonal().mean().clamp_min(1e-5)
+            energy = cov.diagonal().mean()
+            # With identical rows, float32 centering can leave a constant
+            # roundoff residual. A second inversion would amplify it. In
+            # that case no feature direction is identifiable; write zero.
+            noise = (8. * torch.finfo(x.dtype).eps) ** 2 * center.square().mean() * len(h)
+            scale = energy.clamp_min(1e-5)
             matrix = cov.clone()
             matrix.diagonal().add_(ridge * scale)
             read = torch.linalg.solve_ex(matrix, x.T @ y).result
+            read = torch.where(energy > noise, read, 0.)
             write = read
             if metric == "covariance":
                 write = cov @ read / scale
