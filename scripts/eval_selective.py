@@ -36,6 +36,7 @@ from tabicl._model._feature_reader import FeatureReader
 from tabicl._model._rank_memory import RankMemory
 from tabicl._model._metric import MetricMemory
 from tabicl._model._calibrated import CalibratedRead
+from tabicl._model._budget import BudgetChoice, profile_budgets
 
 DATA = Path("/data/yzk/tableicl")
 OFFICIAL = DATA / "checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
@@ -118,12 +119,21 @@ def _predict(
     elapsed = dict.fromkeys(tasks, 0.0)
     errors = {}
     encoding, n_views = 0.0, 0
+    budgets, pilot_sec = {}, 0.0
     for key, (xs, ys) in transformed.items():
         for x_view, y_view, shuffle in zip(xs, ys, generator.class_shuffles_[key]):
             x = torch.as_tensor(x_view, device=clf.device_, dtype=torch.float32)
             y = torch.as_tensor(y_view, device=clf.device_, dtype=torch.float32)
             n_views += 1
             view_seed = bench._seed(seed, n_views) if args.vary_view_seed else seed
+            if n_views == 1:
+                if args.adaptive_budget:
+                    started = _clock()
+                    budgets = profile_budgets(x[:len(y)], y.long(), clf.n_classes_, args.ks, seed, args.n_estimators)
+                    pilot_sec = _clock() - started
+                else:
+                    budgets = {k: BudgetChoice(min(k, len(y))) for k in args.ks}
+                budgets[0] = BudgetChoice(len(y))
             start = _clock()
             probes = None
             if any(m.startswith("cal_") for m in args.methods):
@@ -137,7 +147,8 @@ def _predict(
             for task in tasks:
                 if task in errors:
                     continue
-                method, k = task
+                method, cap = task
+                k = budgets[cap].active if cap else 0
                 try:
                     start = _clock()
                     chosen = memory
@@ -230,7 +241,14 @@ def _predict(
             logits = np.mean(outputs[task], axis=0)
             p = clf.softmax(logits, axis=-1, temperature=clf.softmax_temperature)
             probabilities[task] = p / p.sum(axis=-1, keepdims=True)
-    return probabilities, {task: dict(overhead, read_sec=t) for task, t in elapsed.items()}, errors
+    stats = {}
+    for task, t in elapsed.items():
+        method, cap = task
+        choice = budgets[cap]
+        stats[task] = dict(overhead, read_sec=t, planned_k=choice.active,
+                           pilot_sec=pilot_sec if cap else 0, pilot_probes=choice.probes,
+                           pilot_skill=choice.skill, pilot_missed=choice.missed, pilot_se=choice.stderr)
+    return probabilities, stats, errors
 
 
 def _evaluate(args: argparse.Namespace, out: Path) -> None:
@@ -289,7 +307,8 @@ def _evaluate(args: argparse.Namespace, out: Path) -> None:
             records = [dict(base, method="failed", error=f"{type(exc).__name__}: {exc}"[:350])]
             torch.cuda.empty_cache()
         columns = [*base, "method", "k", "fit_sec", "prep_sec", "views", "encode_sec", "read_sec",
-                   "acc", "auc", "logloss", "error"]
+                   "acc", "auc", "logloss", "error", "planned_k", "pilot_sec", "pilot_probes",
+                   "pilot_skill", "pilot_missed", "pilot_se"]
         pd.DataFrame(records, columns=columns).to_csv(out, mode="a", index=False, header=not out.exists())
         print(f"  {_clock() - started:.2f}s, errors={sum(bool(r['error']) for r in records)}", flush=True)
     print(f"DONE shard={args.shard} eligible={index}", flush=True)
@@ -307,6 +326,8 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--sample_seed", type=int, default=0)
     p.add_argument("--vary_view_seed", action="store_true", help="Sample different supports per ensemble view.")
+    p.add_argument("--adaptive_budget", action="store_true",
+                   help="Use a support-only neighborhood pilot to choose K within each requested cap.")
     p.add_argument("--n_estimators", type=int, default=1)
     p.add_argument("--n_splits", type=int, default=2)
     p.add_argument("--tabarena_repeats", type=int, default=1)
@@ -329,6 +350,10 @@ def main() -> None:
         p.error("Use a single directory name.")
     if args.check and "full" not in args.methods:
         p.error("--check requires full")
+    eligible = {"full", "shared", "reader_delta", "cycle", "reader_cycle", "reader_cycle_pool",
+                "subset_cycle", "subset_cycle_pool", *LOCAL_RULES}
+    if args.adaptive_budget and not set(args.methods) <= eligible:
+        p.error("Only fixed per-view deep budgets support the adaptive pilot")
     if len(set(args.ks)) != len(args.ks) or len(set(args.methods)) != len(args.methods):
         p.error("Repeated method or context budget.")
     args.max_train = args.max_train or None
