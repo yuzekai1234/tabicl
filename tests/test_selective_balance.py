@@ -41,7 +41,7 @@ def test_nonincreasing_class_error(monkeypatch, k):
     def gap(ix: torch.Tensor) -> torch.Tensor:
         hot = torch.nn.functional.one_hot(y, 4).float()
         target = (hot.T @ x) * (hot[ix].sum(0) / hot.sum(0))[:, None]
-        return ((hot[ix].T @ x) - target).square().sum(1)
+        return ((hot[ix].T @ x[ix]) - target).square().sum(1)
 
     last = gap(ids)
     for j in range(1, 7):
