@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import torch
@@ -58,6 +59,7 @@ class AnchorKV:
         classes: int,
         precision: str,
         extra_groups: Tensor | None = None,
+        row_message: Callable[[Tensor], Tensor] | None = None,
     ) -> tuple[AnchorKV, Tensor]:
         """Update K supports once. Return held-out probe logits without retaining probe keys."""
         if (model.training or x.ndim != 2 or y.ndim != 1 or not 0 < len(y) <= len(x)
@@ -68,9 +70,12 @@ class AnchorKV:
         h = tiled_rows(
             model, x[None], y[None], config, precision, extra_groups=extra_groups, column_cache=columns,
         )
+        delta = row_message(h) if row_message is not None else None
         head = model.icl_predictor
         with torch.autocast(x.device.type, enabled=config.ICL_CONFIG.use_amp):
             h = head.prepare_repr_cache(h, y[None])
+            if delta is not None:
+                h = (h.float() + delta).to(h.dtype)
             for block in head.tf_icl.blocks:
                 h, key, value = block(h, train_size=k, need_kv=True)
                 if key.size(-2) != k or value.size(-2) != k:
@@ -83,6 +88,7 @@ class AnchorKV:
     @torch.no_grad()
     def logits(
         self, model: TabICL, x: Tensor, config: InferenceConfig, extra_groups: Tensor | None = None,
+        row_message: Callable[[Tensor], Tensor] | None = None,
     ) -> Tensor:
         """Encode only new rows and read the same K real supports for each one."""
         head = model.icl_predictor
@@ -93,6 +99,8 @@ class AnchorKV:
             model, x[None], x.new_empty(1, 0), config, self.precision,
             extra_groups=extra_groups, column_cache=self.columns,
         )
+        if row_message is not None:
+            h = (h.float() + row_message(h)).to(h.dtype)
         with torch.autocast(x.device.type, enabled=config.ICL_CONFIG.use_amp):
             for block, entry in zip(head.tf_icl.blocks, self.deep):
                 h = block(h, cached_kv=entry)

@@ -106,10 +106,27 @@ LEAF_MODES = {
 }
 LEAF_MODES.update({"codes" + name: spec for name, spec in LEAF_MODES.items()})
 ANCHOR_FLOOR.update({name: ("hybrid", "repeats", spec[0]) for name, spec in LEAF_MODES.items()})
+# Single bank consumed by K-row posterior projection. Direct variants
+# spend no neural probe budget. The "prior" variant disables the write
+# and retains exactly the same two-parameter output calibration.
+ROW_MODES = {
+    # memory, gain, readout, minimum class quota, omitted axis group
+    "codesproject": ("wide", .5, "direct", 0, "repeats"),
+    "codesprojectfloor": ("wide", .5, "direct", 2048, "repeats"),
+    "codesprojectlocal": ("local", .5, "direct", 0, "repeats"),
+    "codesprojectonly": ("wide", .5, "direct", 0, "none"),
+    "codesprojectbase": ("none", .5, "direct", 0, "repeats"),
+    "codesprior": ("wide", 0., "posterior", 0, "repeats"),
+    "codesposterior": ("wide", .5, "posterior", 0, "repeats"),
+    "codesposteriorfloor": ("wide", .5, "posterior", 2048, "repeats"),
+    "codesdualmemory": ("wide", .5, "unique", 2048, "repeats"),
+}
+ANCHOR_FLOOR.update({name: ("hybrid", spec[4], spec[2]) for name, spec in ROW_MODES.items()})
 ANCHOR_FLOOR.update({m + "idx": v for m, v in ANCHOR_FLOOR.items() if not m.endswith("raw")})
 ANCHORS = {
     f"a1_{rule}_{mode}_{limit}_{encoder}": (rule, mode, limit, encoder)
     for rule in RULES for mode in (*READOUTS, "condkv", "condidx", *ANCHOR_GROUPS, *ANCHOR_FLOOR)
+    if mode != "posterior"
     for limit in (256, 512, 1024, 1536, 2048, 4096, 8192) for encoder in PRECISIONS
 }
 ENSEMBLES = {"am": "independent", "ash": "shared", "acy": "cycle"}
@@ -222,14 +239,20 @@ def _new(method: str, args: argparse.Namespace, seed: int):
         representation, groups, readout = ANCHOR_FLOOR.get(
             mode, ("linear", ANCHOR_GROUPS.get(mode, "none"), readout),
         )
-        _, budget, replay, graph = LEAF_MODES.get(mode.removesuffix("idx"), (None, "none", False, False))
+        spec = mode.removesuffix("idx")
+        _, budget, replay, graph = LEAF_MODES.get(spec, (None, "none", False, False))
+        floor = 2048 if mode in ANCHOR_FLOOR else 0
+        row_memory, gain, _, floor, _ = ROW_MODES.get(spec, ("none", .5, readout, floor, groups))
+        if spec == "codesdualmemory":
+            budget, replay, graph = "wide", True, True
         template = AnchorClassifier(
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
             readout=readout, cache="index" if mode.endswith("idx") else mode.endswith("kv"),
-            feature_groups=groups, min_class_rows=2048 if mode in ANCHOR_FLOOR else 0, representation=representation,
+            feature_groups=groups, min_class_rows=floor, representation=representation,
+            row_memory=row_memory, row_gain=gain,
             preprocessing=next((m for m in ("codes", "device") if mode.startswith(m)), "official"),
             leaf_memory=budget, leaf_replay=replay, leaf_graph=graph,
-            inverted_min_keys=65536 if mode.removesuffix("idx").endswith(("search", "fast", "scan")) else 0,
+            inverted_min_keys=65536 if spec.endswith(("search", "fast", "scan", "dualmemory")) else 0,
             encoder=encoder, sample_seed=seed, **common,
         )
         if method in MULTI:

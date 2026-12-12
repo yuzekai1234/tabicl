@@ -1,4 +1,4 @@
-"""Estimate a task-specific prior using only omitted training examples.
+"""Alternative feature-group and row projection ablations on the omitted bank.
 
 The held-out rows inside U never reach neural computation. The outer probe
 fold P, active IDs K and production queries Q are absent from the fit. This
@@ -8,63 +8,14 @@ Used by study_selective_posterior.py.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import torch
 from torch import Tensor
 
-from tabicl._model._anchor_calibration import Calibration, RetrievalCalibration, _center
-from tabicl._model._anchor_distinct import DistinctIndex, LeafMemory
+from tabicl._model._anchor_calibration import _center
 from tabicl._model._anchor_groups import GroupScale
-from tabicl._model._anchor_order import ConditionalOrder
+from tabicl._model._anchor_posterior import OmittedPrior
 
-
-# ---- Internal support split and fitted prior
-@dataclass
-class OmittedPrior:
-    """A prior learned on a strict subset of U with internal held-out calibration."""
-
-    index: DistinctIndex
-    offset: Tensor
-    reader: Calibration
-    tree: LeafMemory | None
-    fit_ids: Tensor
-    validation_ids: Tensor
-
-    @staticmethod
-    def _design(index: DistinctIndex, offset: Tensor, tree: LeafMemory | None, x: Tensor) -> dict:
-        result = index.terms(x, offset.expand(len(x), -1))
-        if tree is not None:
-            result.update(tree.terms(x))
-        return result
-
-    @classmethod
-    @torch.no_grad()
-    def fit(
-        cls, x: Tensor, y: Tensor, classes: int, seed: int, budget: str, limit: int = 2048, steps: int = 16,
-    ) -> OmittedPrior:
-        """Use held-out labels inside U to learn reliability of different scales."""
-        if len(x) < 256 or y.shape != (len(x),) or limit < 1:
-            raise ValueError("Expected a sufficient omitted support bank")
-        gen = torch.Generator(device=x.device).manual_seed(seed + 140)
-        holdout = torch.randperm(len(x), generator=gen, device=x.device)[:min(limit, len(x) // 5)]
-        empty = holdout[:0]
-        mem = RetrievalCalibration.fit(x, y, classes, empty, holdout, seed, steps, True, "hybrid")
-        fit = mem.visible
-        order = ConditionalOrder.fit(x[fit], y[fit], classes, seed, mem.column)
-        # Even active-support lookups use a bounded list count. No allocation
-        # proportional to the product of K and the full size of U.
-        book = DistinctIndex.build(mem, order, "unique", seed, True, inverted_min_keys=1)
-        tree = LeafMemory.fit(mem, seed, budget, False, x.is_cuda) if budget != "none" else None
-        prior = _center((torch.bincount(y[fit].long(), minlength=classes).float() + 1.).log())
-        design = cls._design(book, prior, tree, x[holdout])
-        reader = Calibration.fit(design, y[holdout], ("pool", "pair", "exact", "tree"), 24.)
-        return cls(book, prior, reader, tree, fit, holdout)
-
-    @torch.no_grad()
-    def read(self, x: Tensor) -> Tensor:
-        """Predict independent log odds for every row in K, P and Q."""
-        return self.reader.apply(self._design(self.index, self.offset, self.tree, x))
+__all__ = ["OmittedPrior", "encode_prior", "align_prior"]
 
 
 # ---- Encode the prior as ordinary input features or a row displacement

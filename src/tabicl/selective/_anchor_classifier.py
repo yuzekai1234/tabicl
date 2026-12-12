@@ -20,6 +20,7 @@ from tabicl._model._anchor_index import EvidenceIndex, WindowIndex
 from tabicl._model._anchor_metric import MAPS
 from tabicl._model._anchor_order import ConditionalOrder
 from tabicl._model._anchor_policy import RULES, AnchorPlan
+from tabicl._model._anchor_posterior import OmittedPrior, RowMessage
 from tabicl._model._tiled_context import PRECISIONS, tiled_logits
 from tabicl._sklearn.sklearn_utils import validate_data
 
@@ -28,6 +29,8 @@ from . import _device_table
 
 READOUTS = {
     "hold": (),
+    "direct": (),
+    "posterior": ("posterior",),
     "temp": ("empty",),
     "local": ("pool", "delta"),
     "axis": ("pool", "delta", "axis"),
@@ -52,7 +55,11 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         uses estimated deletion effects within fixed class quotas. "guided"
         selects between these policies using support-only local log gains.
     readout : str, default="conditional"
-        "hold" gives exactly the K-only model with the same IDs, "temp" adjusts
+        "hold" skips probe updates and keeps the calibration fold separate.
+        "direct" returns the original decoder outputs and makes all N-K
+        non-active rows available to the input memory. "posterior" uses
+        two coefficients to calibrate deep logits and the omitted-class
+        estimate on P, and requires row_memory. "temp" adjusts
         the temperature, "local" adds multiscale full and missing neighbor
         evidence. "axis" and "conditional" also retrieve labels in sorted rank
         windows with one or two support-selected coordinates.
@@ -117,6 +124,16 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         For "unique" and "expand", use an approximate local search when
         the number of distinct keys reaches this limit. Set to zero for
         exact search. Only the shallow neighbor channel is approximated.
+    row_memory : {"none", "local", "low", "wide", "deep"}, default="none"
+        Learn a class posterior solely from omitted examples, calibrating
+        it on an internal split. "local" uses proximity, ordered and equal
+        keys. Other enabled values add the named leaf budget. At least 256
+        omitted examples are required when K < N. The active representations
+        are used to learn a regularized map to these scores and back.
+    row_gain : float, default=0.5
+        Scale the posterior innovation applied to both active rows and
+        queries before ICL. A zero gain retains the shallow estimate as
+        an output-only control when readout is "posterior".
 
     Notes
     -----
@@ -150,6 +167,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         leaf_replay: bool = False,
         leaf_graph: bool = False,
         inverted_min_keys: int = 0,
+        row_memory: str = "none",
+        row_gain: float = .5,
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -172,6 +191,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.leaf_replay = leaf_replay
         self.leaf_graph = leaf_graph
         self.inverted_min_keys = inverted_min_keys
+        self.row_memory = row_memory
+        self.row_gain = row_gain
 
     def _tensor(self, array: np.ndarray | Tensor) -> Tensor:
         return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
@@ -189,6 +210,9 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 or not isinstance(self.min_class_rows, int) or self.min_class_rows < 0 or self.representation not in MAPS
                 or self.feature_groups not in ("none", "axis", "joint", "repeats")
                 or self.preprocessing not in ("official", "device", "codes")
+                or self.row_memory not in ("none", "local", "low", "wide", "deep")
+                or (self.readout == "posterior" and self.row_memory == "none")
+                or not isinstance(self.row_gain, (float, int)) or not np.isfinite(self.row_gain)
                 or (views != 1 and self.preprocessing != "official")
                 or self.leaf_memory not in ("none", *LEAF_BUDGETS)
                 or type(self.inverted_min_keys) is not int or self.inverted_min_keys < 0
@@ -241,6 +265,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.lookup_, self.input_tables_ = None, None
         self.probe_lookup_, self.leaves_ = None, None
         self.repeats_ = None
+        self.posterior_, self.projection_ = None, None
         self.selected_by_ = "full"
         if n <= self.active_rows:
             self.ids_ = torch.arange(n, device=self.labels_.device)
@@ -253,19 +278,36 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             )
             self.ids_, self.probes_, self.selected_by_ = plan.ids, plan.probes, plan.effective
             self.reserved_ = plan.probes
-            if self.feature_groups != "none" and len(plan.ids) + len(plan.probes) < n:
+            if self.readout == "direct":
+                self.probes_ = self.probes_[:0].clone()
+            available = n - len(plan.ids) - len(self.probes_)
+            if self.row_memory != "none" and available < 256:
+                raise ValueError("Row memory needs at least 256 omitted support rows")
+            if self.feature_groups != "none" and available:
                 self.groups_ = RankGroups.fit(
-                    self.support_, self.labels_, engine.n_classes_, plan.ids, plan.probes, self.sample_seed,
+                    self.support_, self.labels_, engine.n_classes_, plan.ids, self.probes_, self.sample_seed,
                     pairs=self.feature_groups == "joint",
                 )
                 if self.feature_groups == "repeats":
                     bank = EqualRows.build(self.groups_.x, self.groups_.y, engine.n_classes_, self.sample_seed)
                     if bank.repeated >= .01:
                         self.repeats_ = bank
+            if self.row_memory != "none":
+                if self.groups_ is not None:
+                    bank_x, bank_y = self.groups_.x, self.groups_.y
+                else:
+                    keep = torch.ones(n, dtype=torch.bool, device=self.ids_.device)
+                    keep[self.ids_] = False
+                    keep[self.probes_] = False
+                    bank_x, bank_y = self.support_[keep], self.labels_[keep]
+                budget = "none" if self.row_memory == "local" else self.row_memory
+                self.posterior_ = OmittedPrior.fit(
+                    bank_x, bank_y, engine.n_classes_, self.sample_seed, budget, steps=self.metric_steps,
+                )
             if self.readout == "hold":
                 # Reserve the same rows for the matched control but never execute them.
                 self.probes_ = self.probes_[:0].clone()
-            elif self.readout != "temp":
+            elif self.readout not in ("temp", "direct", "posterior"):
                 self._build_index(plan.order)
         if self.cache:
             self._prefill()
@@ -282,12 +324,16 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 secondary = WindowIndex.build(source.x, source.y, source.classes, (*cols, source.order.second))
             self.input_tables_, self.groups_ = (primary, secondary), None
         x = self.support_[torch.cat((self.ids_, self.probes_))]
+        message = self._message(x, len(self.ids_))
         self.kv_, raw = AnchorKV.prefill(
             engine.model_, x, self.labels_[self.ids_], engine.inference_config_, engine.n_classes_, self.precision_,
-            extra_groups=self._extra(x, fit=True),
+            extra_groups=self._extra(x, fit=True), row_message=message if self.row_gain else None,
         )
+        if message is not None:
+            self.projection_ = message.projection
         if len(self.probes_):
-            self.calibration_ = self._calibrate(raw / engine.softmax_temperature)
+            prior = message.scores[len(self.ids_):] if message is not None else None
+            self.calibration_ = self._calibrate(raw / engine.softmax_temperature, prior)
             self.probe_lookup_ = None
         if self.cache == "index" and self.memory_ is not None:
             self.lookup_ = EvidenceIndex.build(self.memory_, self.order_)
@@ -359,6 +405,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 tensors.extend(self.memory_.mapping.tensors())
         if self.calibration_ is not None:
             tensors.append(self.calibration_.weights)
+        if self.posterior_ is not None:
+            tensors.extend(self.posterior_.tensors())
+        if self.projection_ is not None:
+            tensors.extend(vars(self.projection_).values())
         if self.groups_ is not None:
             tensors.extend((self.groups_.x, self.groups_.y))
         if self.repeats_ is not None:
@@ -385,20 +435,39 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         views = engine.ensemble_generator_.transform(values, mode="test")
         return self._tensor(next(iter(views.values()))[0][0])
 
-    def _deep(self, query: Tensor) -> Tensor:
+    def _message(self, x: Tensor, k: int) -> RowMessage | None:
+        if self.posterior_ is None:
+            return None
+        return RowMessage(self.posterior_.read(x), k, self.row_gain, None if k else self.projection_)
+
+    def _forward(self, query: Tensor) -> tuple[Tensor, Tensor | None]:
         x, y = self.support_, self.labels_
         engine = self.engine_
+        k = len(self.ids_) if self.kv_ is None else 0
+        rows = torch.cat((x[self.ids_], x[self.probes_], query)) if k else query
+        message = self._message(rows, k)
+        update = message if self.row_gain else None
         if self.kv_ is not None:
-            raw = self.kv_.logits(engine.model_, query, engine.inference_config_, extra_groups=self._extra(query))
-            return raw / engine.softmax_temperature
-        rows = torch.cat((x[self.ids_], x[self.probes_], query))
-        logits = tiled_logits(
-            engine.model_, rows[None], y[self.ids_][None], engine.inference_config_,
-            engine.n_classes_, self.precision_, extra_groups=self._extra(rows),
-        )
-        return logits[0].float() / engine.softmax_temperature
+            raw = self.kv_.logits(
+                engine.model_, query, engine.inference_config_, extra_groups=self._extra(query), row_message=update,
+            )
+        else:
+            raw = tiled_logits(
+                engine.model_, rows[None], y[self.ids_][None], engine.inference_config_,
+                engine.n_classes_, self.precision_, extra_groups=self._extra(rows), row_message=update,
+            )[0].float()
+        prior = message.scores[k:] if message is not None else None
+        return raw / engine.softmax_temperature, prior
 
-    def _evidence(self, query: Tensor, logits: Tensor, holdout: bool) -> dict[str, Tensor]:
+    def _deep(self, query: Tensor) -> Tensor:
+        return self._forward(query)[0]
+
+    def _evidence(
+        self, query: Tensor, logits: Tensor, holdout: bool, prior: Tensor | None = None,
+    ) -> dict[str, Tensor]:
+        if self.readout == "posterior" and self.posterior_ is not None:
+            shallow = prior if prior is not None else self.posterior_.read(query)
+            return {"deep": logits - logits.mean(1, keepdim=True), "posterior": shallow}
         if self.lookup_ is not None:
             lookup = self.probe_lookup_ if holdout else self.lookup_
             if lookup is None:
@@ -418,25 +487,28 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             terms.update(self.order_.terms(x, y, query, self.engine_.n_classes_))
         return terms
 
-    def _calibrate(self, logits: Tensor) -> Calibration:
-        fit = self._evidence(self.support_[self.probes_], logits, True)
+    def _calibrate(self, logits: Tensor, prior: Tensor | None = None) -> Calibration:
+        fit = self._evidence(self.support_[self.probes_], logits, True, prior)
         return Calibration.fit(fit, self.labels_[self.probes_], READOUTS[self.readout], self.penalty)
 
-    def _correct(self, query: Tensor, logits: Tensor) -> Tensor:
+    def _correct(self, query: Tensor, logits: Tensor, prior: Tensor | None = None) -> Tensor:
         if self.calibration_ is not None:
-            return self.calibration_.apply(self._evidence(query, logits, False))
+            return self.calibration_.apply(self._evidence(query, logits, False, prior))
         p = len(self.probes_)
         if not p:
             return logits
-        model = self._calibrate(logits[:p])
-        return model.apply(self._evidence(query, logits[p:], False))
+        model = self._calibrate(logits[:p], None if prior is None else prior[:p])
+        return model.apply(self._evidence(query, logits[p:], False, None if prior is None else prior[p:]))
 
     @torch.no_grad()
     def predict_proba(self, X) -> np.ndarray:
         """Predict independent test rows and return probabilities in training label order."""
         check_is_fitted(self, "ids_")
         query = self._query(X)
-        scores = self._correct(query, self._deep(query))
+        if self.readout == "posterior":
+            scores = self._correct(query, *self._forward(query))
+        else:
+            scores = self._correct(query, self._deep(query))
         order = next(iter(self.engine_.ensemble_generator_.class_shuffles_.values()))[0]
         return scores.softmax(1).cpu().numpy()[:, order]
 

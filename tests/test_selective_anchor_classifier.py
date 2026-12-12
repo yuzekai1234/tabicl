@@ -435,3 +435,77 @@ def test_leaf_recipes_and_invalid_settings(monkeypatch, tiny):
                      dict(leaf_memory="deep"), dict(leaf_replay=1)):
         with pytest.raises(ValueError):
             AnchorClassifier(tiny, **settings).fit(x, y)
+
+
+@pytest.mark.parametrize("readout", ["direct", "posterior", "unique"])
+@pytest.mark.parametrize("memory", ["local", "low"])
+def test_posterior_writes_in_joint_and_prefill(monkeypatch, tiny, readout, memory):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from study_selective_anchor import DeepLedger
+
+    rng = np.random.default_rng(719)
+    x = rng.normal(size=(641, 8))
+    y = rng.integers(0, 3, size=600)
+    base = AnchorClassifier(
+        tiny, 150, "guided", readout, 80, metric_steps=3, device="cpu", sample_seed=19, row_memory=memory,
+        feature_groups="repeats", representation="hybrid", use_amp=False,
+    )
+    first = clone(base).fit(x[:600], y)
+    assert len(first.reserved_) == 80
+    p = 0 if readout == "direct" else 80
+    assert len(first.probes_) == p and first.projection_ is None
+    prior = first.posterior_
+    assert len(prior.fit_ids) + len(prior.validation_ids) == 600 - 150 - p
+    ledger = DeepLedger(first.engine_.model_.icl_predictor)
+    prob, counts = ledger.measure(lambda: first.predict_proba(x[600:]))
+    assert counts["support"] == [150] * 2
+    assert counts["query"] == [41 + p] * 2
+    assert np.allclose(prob.sum(1), 1.) and first.projection_ is None
+    refit = clone(base).set_params(cache="index").fit(x[:600], y)
+    assert refit.projection_ is not None
+    assert refit.cache_bytes_ > refit.kv_.storage_bytes
+    torch.testing.assert_close(refit.ids_, first.ids_)
+    np.testing.assert_allclose(prob, refit.predict_proba(x[600:]), rtol=2e-4, atol=3e-5)
+    np.testing.assert_allclose(prob[7:8], refit.predict_proba(x[607:608]), rtol=2e-4, atol=3e-5)
+    refit.set_params(active_rows=650).fit(x[:600], y)
+    assert refit.posterior_ is None and refit.projection_ is None
+    assert np.isfinite(refit.predict_proba(x[600:])).all()
+
+
+def test_posterior_two_parameter_readout_excludes_probes(tiny):
+    rng = np.random.default_rng(27)
+    x = rng.normal(size=(650, 6))
+    y = rng.integers(0, 3, size=600)
+    base = AnchorClassifier(tiny, 121, "guided", "posterior", 75, device="cpu", cache=True,
+                            row_memory="local", use_amp=False)
+    first = clone(base).fit(x[:600], y)
+    perm = y.copy()
+    idx = first.probes_.numpy()
+    perm[idx] = (y[idx] + 1) % 3
+    second = clone(base).fit(x[:600], perm)
+    assert first.calibration_.names == ("deep", "posterior")
+    assert not torch.equal(first.calibration_.weights, second.calibration_.weights)
+    torch.testing.assert_close(first.posterior_.reader.weights, second.posterior_.reader.weights)
+    torch.testing.assert_close(first.projection_.read, second.projection_.read)
+    with torch.no_grad():
+        torch.testing.assert_close(first._deep(first._query(x[600:])), second._deep(second._query(x[600:])))
+    for params in (dict(row_memory="none"), dict(row_gain=float("inf")), dict(row_memory="other")):
+        with pytest.raises(ValueError):
+            clone(base).set_params(**params).fit(x[:600], y)
+    with pytest.raises(ValueError, match="256"):
+        clone(base).fit(x[:200], y[:200])
+
+
+def test_posterior_recipe_options(monkeypatch, tiny):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import benchmark_selective_scale as scale
+
+    args = Namespace(target=8192, ckpt=tiny, seed=42)
+    for spec, readout, floor, gain in (
+        ("project", "direct", 0, .5), ("projectfloor", "direct", 2048, .5),
+        ("posterior", "posterior", 0, .5), ("prior", "posterior", 0, 0.), ("dualmemory", "unique", 2048, .5),
+    ):
+        method, cfg = scale._resolve(args, f"a1_guided_codes{spec}idx_4096_first/1/f25", 31287, "amp")
+        model = scale._new(method, cfg, 17)
+        assert model.readout == readout and model.row_gain == gain
+        assert model.min_class_rows == floor and model.row_memory == "wide" and model.cache == "index"

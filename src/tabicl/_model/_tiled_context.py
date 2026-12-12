@@ -8,6 +8,8 @@ execution path for a complete, unpartitioned support set as a speed control.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import torch
 from torch import Tensor
 
@@ -160,12 +162,18 @@ def tiled_logits(
     precision: str = "inherit",
     cell_limit: int = 1 << 19,
     extra_groups: Tensor | None = None,
+    row_message: Callable[[Tensor], Tensor] | None = None,
 ) -> Tensor:
     """Use the standard ICL head after fixed-size encoder tiles."""
     if not 2 <= classes <= model.max_classes or x.size(1) <= y.size(1):
         raise ValueError("Expected at least one query and a native class count")
     rows = tiled_rows(model, x, y, config, precision, cell_limit, extra_groups)
     k = y.size(1)
+    delta = row_message(rows) if row_message is not None else None
     with torch.autocast(x.device.type, enabled=config.ICL_CONFIG.use_amp):
         support = model.icl_predictor.prepare_repr_cache(rows[:, :k].clone(), y)
-        return read_context(model.icl_predictor, support, rows[:, k:], classes)
+        query = rows[:, k:]
+        if delta is not None:
+            support = (support.float() + delta[:, :k]).to(support.dtype)
+            query = (query.float() + delta[:, k:]).to(query.dtype)
+        return read_context(model.icl_predictor, support, query, classes)
