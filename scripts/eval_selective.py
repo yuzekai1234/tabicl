@@ -37,6 +37,7 @@ from tabicl._model._rank_memory import RankMemory
 from tabicl._model._metric import MetricMemory
 from tabicl._model._calibrated import CalibratedRead
 from tabicl._model._budget import BudgetChoice, profile_budgets
+from tabicl._model._fusion import EvidenceFusion
 
 DATA = Path("/data/yzk/tableicl")
 OFFICIAL = DATA / "checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
@@ -58,6 +59,7 @@ METHODS = [
     "reader_unaligned",
     "cycle", "reader_cycle", "reader_cycle_pool",
     "reader_features", "reader_uniform",
+    "reader_fusion", "reader_fusion_pool", "reader_fusion_delta", "reader_fusion_nca",
     "cycle_pool", "subset_pool", "subset_cycle", "subset_cycle_pool",
     "prefix1", "prefix2", "prefix4", "prefix6", "prefix8", "prefix10", "prefix11",
 ] + [f"transfer_{m}_{i}" for m in ("static", "class", "near", "same") for i in (0, 4, 6, 8)]
@@ -171,7 +173,14 @@ def _predict(
                         base_method = "reader_cycle"
                     if method == "cycle_pool":
                         base_method = "cycle"
-                    if method == "reader_sketch_matched" and k < len(y):
+                    if method.startswith("reader_fusion") and k < len(y):
+                        ids = cyclic_indices(memory.labels, k, seed, n_views - 1)
+                        only = {"reader_fusion_pool": "pool", "reader_fusion_delta": "delta"}.get(method, "both")
+                        pred = args.reader.logits(
+                            clf.model_, x, y, ids, clf.inference_config_, clf.n_classes_, view_seed,
+                            nca=method == "reader_fusion_nca", only=only, temperature=clf.softmax_temperature,
+                        )
+                    elif method == "reader_sketch_matched" and k < len(y):
                         from tabicl._model._column_memory import matched_column_logits
 
                         ids = sel.stratified_indices(memory.labels, k, view_seed)
@@ -367,11 +376,17 @@ def main() -> None:
     if any(m.startswith("reader_") for m in args.methods):
         ckpt = torch.load(args.ckpt, map_location="cpu", weights_only=True)
         data = ckpt["reader"]
-        metric = ckpt["selective"]["mode"] == "reader_features"
-        if any(metric != (m in ("reader_features", "reader_uniform"))
-               for m in args.methods if m.startswith("reader_")):
-            p.error("Requested methods do not match the reader architecture")
-        args.reader = (FeatureReader if metric else sel.ResidualReader)(**data["config"])
+        mode = ckpt["selective"]["mode"]
+        reader_types = {"reader_features": FeatureReader, "reader_fusion": EvidenceFusion}
+        reader_type = reader_types.get(mode, sel.ResidualReader)
+        for m in args.methods:
+            if not m.startswith("reader_"):
+                continue
+            expected = (FeatureReader if m in ("reader_features", "reader_uniform")
+                        else EvidenceFusion if m.startswith("reader_fusion") else sel.ResidualReader)
+            if expected is not reader_type:
+                p.error("Requested methods do not match the reader architecture")
+        args.reader = reader_type(**data["config"])
         args.reader.load_state_dict(data["state_dict"])
         args.reader.cuda().eval()
     _evaluate(args, out)

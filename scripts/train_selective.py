@@ -29,6 +29,7 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 
 from tabicl._model._panels import panel_logits
 from tabicl._model._feature_reader import FeatureReader
+from tabicl._model._fusion import EvidenceFusion
 from tabicl._model._pages import batched_pages
 from tabicl._model._prefix import prefix_logits
 from tabicl._model._reader import ResidualReader
@@ -53,7 +54,7 @@ def _micros(
         if data["sha256"] != sha or data["file"] != idx or len(data["micros"]) != 8:
             raise ValueError("Invalid row shard or incompatible teacher")
         source = None
-        if args.selective_mode in ("reader_geometry", "reader_features"):
+        if args.selective_mode in ("reader_geometry", "reader_features", "reader_fusion"):
             source = LoadPriorDataset(
                 data["source"], batch_size=8, start_from=idx, delete_after_load=False, timeout=0,
             )
@@ -91,14 +92,14 @@ class Student(nn.Module):
         self,
         predictor: ICLearning,
         mode: str,
-        reader: ResidualReader | FeatureReader | None = None,
+        reader: ResidualReader | FeatureReader | EvidenceFusion | None = None,
         encoder: TabICL | None = None,
     ):
         super().__init__()
         self.predictor = predictor
         self.mode = mode
         self.reader = reader
-        if isinstance(reader, FeatureReader):
+        if isinstance(reader, (FeatureReader, EvidenceFusion)):
             if encoder is None:
                 raise ValueError("The feature reader requires a frozen active-row encoder")
             self.col, self.row = encoder.col_embedder, encoder.row_interactor
@@ -123,7 +124,7 @@ class Student(nn.Module):
     def forward(self, rows: Tensor, labels: Tensor, ids: Tensor, seed: int, raw: Tensor | None = None) -> Tensor:
         """Return query logits without access to query targets or teacher predictions."""
         n = labels.size(1)
-        if isinstance(self.reader, FeatureReader):
+        if isinstance(self.reader, (FeatureReader, EvidenceFusion)):
             if raw is None:
                 raise ValueError("Expected original feature memory")
             encoded = self._encode_active(raw, labels, ids)
@@ -229,7 +230,11 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
     model.load_state_dict(ckpt["state_dict"])
     model.requires_grad_(False).eval()
     reader = None
-    if args.selective_mode == "reader_features":
+    if args.selective_mode == "reader_fusion":
+        if ckpt["config"]["dropout"] or not args.freeze_icl:
+            raise ValueError("The evidence readout requires a frozen, deterministic backbone")
+        reader = EvidenceFusion(args.reader_width)
+    elif args.selective_mode == "reader_features":
         if ckpt["config"]["dropout"] or not args.freeze_icl:
             raise ValueError("The metric reader assumes a frozen zero-dropout backbone")
         reader = FeatureReader(
