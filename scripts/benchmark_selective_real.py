@@ -13,6 +13,7 @@ estimator. Timing is synchronized. Checkpoints and datasets are read-only.
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import gc
 import hashlib
@@ -35,6 +36,26 @@ from tabicl.selective import SelectiveClassifier
 
 
 # ---- Estimators
+METHODS = ("dense", "reader", "compact", "kv", "repr", "reader_cache", "compact_cache")
+
+
+def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace]]:
+    """Resolve an optional list of method/view-count/K operating points."""
+    if not args.points:
+        return {method: (method, args) for method in args.methods}
+    grid = {}
+    for spec in args.points:
+        method, v, k = spec.split("/")
+        selective = method.startswith(("compact", "reader"))
+        config = copy.copy(args)
+        config.n_estimators, config.k = int(v), int(k)
+        if (method not in METHODS or config.n_estimators <= 0 or config.k < 0
+                or selective != bool(config.k) or spec in grid or spec != f"{method}/{int(v)}/{int(k)}"):
+            raise ValueError("Expected unique method/views/K, K=0 only for full models")
+        grid[spec] = method, config
+    return grid
+
+
 def _new(method: str, args: argparse.Namespace, seed: int):
     common = dict(
         n_estimators=args.n_estimators, random_state=args.seed, device="cuda:0", use_amp=args.amp
@@ -87,12 +108,14 @@ def _measure(
         peak = torch.cuda.max_memory_allocated() - start_mem
         second = estimator.predict_proba(xte)
         t3 = _now()
+    engine = estimator.engine_ if isinstance(estimator, SelectiveClassifier) else estimator
+    n_views = sum(map(len, engine.ensemble_generator_.class_shuffles_.values()))
     if not np.isfinite(probs).all() or not np.isfinite(second).all():
         raise ValueError("Nonfinite prediction")
     stats = dict(
         fit_ms=(t1 - t0) * 1000, predict_ms=(t2 - t1) * 1000, cold_ms=(t2 - t0) * 1000,
         repeat_ms=(t3 - t2) * 1000, peak_mib=peak / 2**20, cache_mib=_storage(estimator) / 2**20,
-        repeat_diff=np.max(np.abs(second - probs)),
+        repeat_diff=np.max(np.abs(second - probs)), actual_views=n_views,
     )
     return stats, probs, estimator.classes_
 
@@ -125,9 +148,15 @@ def main() -> None:
     p.add_argument("--dense_fp32_columns", action="store_true", help="Full-precision columns for dense baselines.")
     p.add_argument("--shard", type=int, default=0)
     p.add_argument("--shards", type=int, default=1)
-    p.add_argument("--methods", nargs="+", default=["dense", "reader", "kv", "repr", "reader_cache"],
-                   choices=("dense", "reader", "kv", "repr", "reader_cache", "compact", "compact_cache"))
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--methods", nargs="+", default=["dense", "reader", "kv", "repr", "reader_cache"],
+                       choices=METHODS)
+    group.add_argument("--points", nargs="+", help="Interleave budgets, e.g. dense/2/0 compact/4/8192")
     args = p.parse_args()
+    try:
+        points = _points(args)
+    except ValueError as exc:
+        p.error(str(exc))
     if (not args.name or Path(args.name).name != args.name or args.name in (".", "..")
             or min(args.k, args.repeats, args.warmup) < 1 or not 0 <= args.shard < args.shards
             or (not args.pool and args.pool_metric != "angular")):
@@ -144,7 +173,8 @@ def main() -> None:
     rng = random.Random(5531 + args.shard)
     columns = ["dataset", "split", "n", "d", "q", "k", "method", "rep", "amp", "views", "sampling", "pool",
                "fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib", "cache_mib", "repeat_diff",
-               "uncached_diff", "auc", "logloss", "acc", "error", "fp32_columns", "pool_metric"]
+               "uncached_diff", "auc", "logloss", "acc", "error", "fp32_columns", "pool_metric",
+               "actual_views", "point"]
     with target.open("x") as fp:
         writer = csv.DictWriter(fp, fieldnames=columns)
         writer.writeheader()
@@ -162,33 +192,36 @@ def main() -> None:
             ref = {}
             failed = set()
             for rep in range(-args.warmup, args.repeats):
-                order = list(args.methods)
+                order = list(points)
                 if rep >= 0:
                     rng.shuffle(order)
-                for method in order:
-                    if method in failed:
+                for point in order:
+                    if point in failed:
                         continue
-                    record = dict(dataset=name, split=split, n=len(ytr), d=xtr.shape[1], q=len(yte), k=args.k,
-                                  method=method, rep=rep, amp=args.amp, views=args.n_estimators, sampling=args.sampling,
+                    method, cfg = points[point]
+                    record = dict(dataset=name, split=split, n=len(ytr), d=xtr.shape[1], q=len(yte), k=cfg.k,
+                                  method=method, point=point, rep=rep, amp=args.amp, views=cfg.n_estimators,
+                                  sampling=args.sampling,
                                   pool=args.pool and method.startswith(("reader", "compact")),
                                   pool_metric=args.pool_metric if method.startswith(("reader", "compact")) else "",
                                   fp32_columns=(args.fp32_columns if method.startswith(("reader", "compact"))
                                                 else args.dense_fp32_columns))
                     try:
-                        stats, probs, train_classes = _measure(args, method, seed, xtr, ytr, xte)
+                        stats, probs, train_classes = _measure(cfg, method, seed, xtr, ytr, xte)
                         if method in ("dense", "reader", "compact"):
-                            ref[method] = probs
+                            ref[method, cfg.n_estimators, cfg.k] = probs
                         if rep >= 0:
                             key = method.removesuffix("_cache") if method.endswith("_cache") else method
                             if key in ("kv", "repr"):
                                 key = "dense"
-                            diff = np.abs(ref[key] - probs).max() if key in ref else None
+                            anchor = ref.get((key, cfg.n_estimators, cfg.k))
+                            diff = np.abs(anchor - probs).max() if anchor is not None else None
                             scores = bench.metrics(yte, train_classes, probs, classes)
                             writer.writerow(dict(**record, **stats, **scores, uncached_diff=diff))
                     except Exception as exc:
                         traceback.print_exc()
                         writer.writerow(dict(**record, error=f"{type(exc).__name__}: {exc}"[:320]))
-                        failed.add(method)
+                        failed.add(point)
                         torch.cuda.empty_cache()
                     fp.flush()
                 print(f"{name} {split} rep={rep} failed={sorted(failed)}", flush=True)

@@ -3,9 +3,12 @@
 Usage from the deployed project root (activate tabicl and run under tmux):
     python scripts/benchmark_selective_frontier.py --name a43_front --ks 4096 8192 \
         --modes fp32 mixed protected --ckpt /path/to/reader.ckpt
+    python scripts/benchmark_selective_frontier.py --name a49_time --ckpt /path/to/reader.ckpt \
+        --modes fp32 mixed --points dense/1/0 dense/2/0 dense/4/0 compact/4/8192 compact/4/16384
 
 Each independent unit is one table, all methods and all repeated calls at a
-fixed K and precision. Run the slowest units first on an eight-worker queue.
+fixed precision, optionally varying both views and K within the same process.
+Run the slowest units first on an eight-worker queue.
 The same process, CUDA device and warm-up policy are used within each unit.
 Pair ratios within a unit. Do not infer small cross-device time differences.
 """
@@ -58,6 +61,7 @@ class Job:
     mode: str
     k: int
     shard: int
+    points: tuple[str, ...] = ()
 
     @property
     def cost(self) -> float:
@@ -66,13 +70,14 @@ class Job:
 
     def command(self, args: argparse.Namespace) -> list[str]:
         """Derive the common estimator and data protocol from a36_speed."""
+        methods = ["--points", *self.points] if self.points else ["--methods", *METHODS]
         return [
             sys.executable, "-u", str(SCRIPT), "--name", self.name, "--suite", "longdev",
             "--ckpt", str(args.ckpt), "--k", str(self.k), "--sampling", "cycle", "--pool",
             "--pool_metric", args.pool_metric, "--sample_seed", str(args.sample_seed),
             "--repeats", str(args.repeats), "--warmup", "1", "--max_train", str(args.max_train),
             "--max_test", str(args.max_test), "--n_estimators", str(args.views),
-            "--shard", str(self.shard), "--shards", "8", *FLAGS[self.mode], "--methods", *METHODS,
+            "--shard", str(self.shard), "--shards", "8", *FLAGS[self.mode], *methods,
         ]
 
     def verify(self, repeats: int) -> None:
@@ -80,10 +85,10 @@ class Job:
         path = RESULTS / self.name / f"real_{self.shard:02d}.csv"
         with path.open() as fp:
             rows = list(csv.DictReader(fp))
-        expected = set(itertools.product(METHODS, range(repeats)))
+        expected = set(itertools.product(self.points or METHODS, range(repeats)))
         if (len(rows) != len(expected) or any(r["error"] for r in rows)
                 or len({r["dataset"] for r in rows}) != 1
-                or {(r["method"], int(r["rep"])) for r in rows} != expected):
+                or {(r["point"], int(r["rep"])) for r in rows} != expected):
             raise ValueError(f"Incomplete benchmark at {path}")
         for row in rows:
             if not all(math.isfinite(float(row[key])) for key in ("auc", "logloss", "cold_ms", "repeat_ms")):
@@ -119,7 +124,9 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--name", required=True)
     p.add_argument("--ckpt", required=True, type=Path)
-    p.add_argument("--ks", nargs="+", type=int, default=[4096, 8192])
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--ks", nargs="+", type=int, default=[4096, 8192])
+    group.add_argument("--points", nargs="+", help="Paired real-time grid, each entry is method/views/K")
     p.add_argument("--modes", choices=FLAGS, nargs="+", default=["fp32", "mixed", "protected"])
     p.add_argument("--pool_metric", choices=["angular", "l2", "nca"], default="nca")
     p.add_argument("--sample_seed", type=int, default=17)
@@ -133,7 +140,18 @@ def main() -> None:
             or max(args.ks) >= args.max_train or len(set(args.modes)) != len(args.modes)
             or len(set(args.ks)) != len(args.ks)):
         p.error("Invalid benchmark grid")
-    jobs = [Job(f"{args.name}_{m}_{k}", m, k, i) for m, k, i in itertools.product(args.modes, args.ks, range(8))]
+    if args.points:
+        if len(set(args.points)) != len(args.points):
+            p.error("Repeated point")
+        for point in args.points:
+            if not re.fullmatch(r"(dense|kv|repr)/[1-9][0-9]*/0|(compact|reader)(_cache)?/[1-9][0-9]*/[1-9][0-9]*", point):
+                p.error(f"Invalid point: {point}")
+            if int(point.split("/")[-1]) >= args.max_train:
+                p.error("Select a strict budget below the training cap")
+        jobs = [Job(f"{args.name}_{m}_grid", m, 1, i, tuple(args.points))
+                for m, i in itertools.product(args.modes, range(8))]
+    else:
+        jobs = [Job(f"{args.name}_{m}_{k}", m, k, i) for m, k, i in itertools.product(args.modes, args.ks, range(8))]
     if any((RESULTS / job.name).exists() for job in jobs):
         p.error("Choose a fresh run name")
     if not (CHECKOUT / "src/tabicl/_model/_selective.py").is_file():
