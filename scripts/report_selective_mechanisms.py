@@ -118,7 +118,7 @@ def _grid(local: bool) -> dict[str, list[str]]:
     channels = ["channels." + name for name in CHANNELS]
     controls = ["native." + name for name in MAIN[1:]] + external + channels
     grid = {
-        "native.dual": controls,
+        "native.dual": list(controls),
         "channels.two": ["channels.one"],
         "channels.lookup": ["channels.trees", "native.late"],
         "channels.trees": ["native.late"],
