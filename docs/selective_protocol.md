@@ -1517,3 +1517,30 @@ python scripts/summarize_selective_scale.py --runs a225_fixed_long_longdev --out
 CUDA_VISIBLE_DEVICES=1 python -m pytest -q tests/test_selective*.py tests/test_prediction_consistency.py -k \
     'not regression' --disable-warnings --tb=short
 ```
+
+## 写入信号、外部学习器及并发建库的开发对照
+
+独立组的配置和批次故障处理见[冻结方案](selective_transfer_plan.md)。以下脚本只在原生 longdev
+和它的截断版本上运行。a227 并发实现仅用于独立测时，未改动已锁定的估计器。
+a231 额外计算的 K 行只有列和行编码。a232 用叶地址做稀疏校正，不增加神经支持行。
+
+```sh
+RUNNER=study_selective_backend GPUS=1 bash scripts/study_selective.sh a227_overlap --paired --caps 8192 16384 \
+    0 --repeats 3 --preloaded
+python scripts/study_selective_backend.py --paired --name a227_overlap --summary c227_overlap
+RUNNER=study_selective_write_sources GPUS=3 bash scripts/study_selective.sh a228_dev --suites longdev --reader \
+    paired --profiles 1/4 --sample_seeds 17 71 209
+python scripts/study_selective_write_sources.py --name a228_dev --summary st228_dev
+RUNNER=study_selective_boost_write GPUS=3 bash scripts/study_selective.sh a229_dev --suites longdev --reader \
+    paired --profiles 1/4 --sample_seeds 17 71 209
+python scripts/study_selective_boost_write.py --name a229_dev --summary st229_dev
+python scripts/report_selective_mechanisms.py --native a220_trace --channels a228_dev --boost a229_dev --out \
+    mechanisms_233_dev
+RUNNER=study_selective_counterfactual GPUS=1 bash scripts/study_selective.sh a231_counterfactual --profiles \
+    1/4 1/2 1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_counterfactual.py --name a231_counterfactual --summary st231_counterfactual
+RUNNER=study_selective_leaf_newton GPUS=1 bash scripts/study_selective.sh a232_leaf_newton --profiles 1/4 1/2 \
+    1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_leaf_newton.py --name a232_leaf_newton --summary st232_leaf_newton
+python scripts/report_selective_caps.py --runs a225_fixed_long_longdev --out caps_234_dev
+```
