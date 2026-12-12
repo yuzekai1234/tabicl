@@ -126,6 +126,24 @@ def axis_partition(
     if rule == "axis_adaptive" and detail.max() < 0.01:
         return Partition.fit(x, y, classes, groups, k, seed, "cover")
     column = int((level if rule == "axis_gain" else detail).argmax())
+    return ordered_partition(x, y, classes, groups, k, seed, column, rule)
+
+
+@torch.no_grad()
+def ordered_partition(
+    x: Tensor,
+    y: Tensor,
+    classes: int,
+    groups: int,
+    k: int,
+    seed: int,
+    column: int,
+    rule: str = "axis_local",
+) -> Partition:
+    """Build rank intervals for a fixed, previously selected ordering feature."""
+    if (not 0 <= column < x.size(1) or not 2 <= groups <= len(x) or groups & (groups - 1)
+            or not 1 <= k <= len(x) or rule not in AXIS_RULES):
+        raise ValueError("Invalid ordering column, budget or context count")
     index = MetricMemory.fit(x, y, classes, seed, steps=0)
     n = len(x)
     gen = torch.Generator(device=x.device).manual_seed(seed)

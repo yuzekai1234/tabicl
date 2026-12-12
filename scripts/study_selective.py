@@ -36,6 +36,7 @@ from eval_selective import OFFICIAL, RESULTS
 from tabicl import TabICLClassifier
 from tabicl._model._neighborhood_cut import RULES, neighborhood_partition
 from tabicl._model._partition import Partition, route_mass
+from tabicl._model._partition_plan import GATES, build_partition
 from tabicl._model._support_value import THINNING, thin_partition
 from tabicl._model._rare_allocation import reserve_rare
 from tabicl._model._axis_regions import AXIS_RULES, axis_partition
@@ -43,7 +44,8 @@ from tabicl._model._axis_regions import AXIS_RULES, axis_partition
 
 # ---- Policies
 COMBINED = tuple(f"{cut}_value" for cut in RULES)
-STRATEGIES = ("cover", *RULES, *THINNING, *AXIS_RULES, *COMBINED)
+GUIDED = {f"{gate}_{how}": (gate, how) for gate in GATES for how in ("value", "regional")}
+STRATEGIES = ("cover", *RULES, *THINNING, *AXIS_RULES, *COMBINED, *GUIDED)
 RARE_RULES = ("rare_local", "rare_double", "rare_all")
 POLICIES = ("soft", "top2", "hard", "uniform", "mass90")
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,6 +65,8 @@ def _layout(
         return thin_partition(Partition.fit(x, y, classes, groups, k, seed, "cover"), strategy)
     if strategy in AXIS_RULES:
         return axis_partition(x, y, classes, groups, k, seed, strategy)
+    if strategy in GUIDED:
+        return build_partition(x, y, classes, groups, k, seed, "cover", *GUIDED[strategy])
     if strategy in COMBINED:
         layout = neighborhood_partition(x, y, classes, groups, k, seed, strategy.removesuffix("_value"))
         return thin_partition(layout, "value")
@@ -71,11 +75,20 @@ def _layout(
 
 def _experts(
     args: argparse.Namespace, clf: TabICLClassifier, x: Tensor, y: Tensor, plan: Partition, strategy: str,
+    shared: dict[tuple, Tensor] | None = None,
 ):
     """Pair changed prevalence with corrected and uncorrected logits from identical experts."""
     c = clf.n_classes_
     if not args.rare:
-        yield strategy, plan, plan.candidates(clf.model_, x, y, clf.inference_config_, c)
+        if shared is None:
+            yield strategy, plan, plan.candidates(clf.model_, x, y, clf.inference_config_, c)
+        else:
+            # The cache is scoped to exactly one (model, table, query set).
+            # Route weights are always recomputed on the actual plan.
+            key = (tuple(plan.ids.shape), plan.ids.cpu().numpy().tobytes())
+            if key not in shared:
+                shared[key] = plan.candidates(clf.model_, x, y, clf.inference_config_, c)
+            yield strategy, plan, shared[key]
         return
     cache = []
     for variant, copies in zip(("cover", *RARE_RULES), (0, 1, 2, plan.layout.groups)):
@@ -115,6 +128,7 @@ def _outputs(args: argparse.Namespace, batch: tuple, trials: list[int]):
                           coverage=1., fraction=1., route_max=1., visits=1., shift=0.), dense, clf.classes_
     jobs = list(itertools.product(args.profiles, trials, args.strategies))
     random.Random(bench._seed(name, split, "jobs")).shuffle(jobs)
+    shared = {} if args.reuse_contexts else None
     for profile, trial, strategy in jobs:
         groups, percent = map(int, profile.split("/"))
         k = math.ceil(n * percent / (100 * groups))
@@ -124,7 +138,7 @@ def _outputs(args: argparse.Namespace, batch: tuple, trials: list[int]):
                 or (plan.ids.sort(1).values.diff(dim=1) == 0).any()):
             raise ValueError("Unexpected budget or repeated within-context support")
         mass = plan.layout.weights(x[n:])
-        for variant, active, logits in _experts(args, clf, x, y, plan, strategy):
+        for variant, active, logits in _experts(args, clf, x, y, plan, strategy, shared):
             counts = torch.stack([torch.bincount(y[i].long(), minlength=c) for i in active.ids])
             shift = (counts / k - overall).abs().sum(1).mean() * 0.5
             info = base | dict(strategy=variant, groups=groups, k=k, trial=trial, profile=profile,
@@ -275,6 +289,7 @@ def main() -> None:
     p.add_argument("--sample_seeds", nargs="+", type=int, default=[17, 71, 209])
     p.add_argument("--rare", action="store_true", help="Reserve context space for classes below 5% support")
     p.add_argument("--balance_jobs", action="store_true", help="Assign complete table and trial pairs to free GPUs")
+    p.add_argument("--reuse_contexts", action="store_true", help="Score identical context indices only once per table")
     p.add_argument("--max_train", type=int, default=32768)
     p.add_argument("--max_test", type=int, default=2048)
     p.add_argument("--datasets", default="")

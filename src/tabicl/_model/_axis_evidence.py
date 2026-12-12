@@ -39,6 +39,18 @@ class AxisEvidence:
     incremental_se: float
     tie_rate: float
 
+    def prefer_order(self, gate: str) -> bool:
+        """Require reproducible detail, then check its value against a joint metric."""
+        resolved = self.detail > 2 * self.detail_se
+        extra = self.incremental > 2 * self.incremental_se
+        if gate == "gate_strict":
+            return resolved and self.margin > 2 * self.margin_se
+        if gate == "gate_extra":
+            return resolved and extra
+        if gate == "gate_margin":
+            return resolved and extra and self.margin > 0
+        raise ValueError("Unknown evidence gate")
+
 
 def _split(
     n: int,

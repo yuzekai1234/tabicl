@@ -11,7 +11,7 @@ from sklearn.utils.validation import check_is_fitted
 
 from tabicl import TabICLClassifier
 from tabicl._model._partition import route_mass
-from tabicl._model._partition_plan import GEOMETRIES, build_partition
+from tabicl._model._partition_plan import GEOMETRIES, SELECTIONS, build_partition
 from tabicl._model._partition_batch import packed_prediction
 from tabicl._model._selective_cache import storage_bytes
 from tabicl._model._tiled_context import PRECISIONS, tiled_logits
@@ -71,11 +71,15 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         "prior" and "separate" optimize support-neighborhood cuts.
         "axis_gain", "axis_local", "axis_hybrid", "axis_euclidean" and
         "axis_adaptive" use a selected feature ordering.
+        "gate_strict", "gate_extra" and "gate_margin" use the ordering
+        only after checking its added value on disjoint support probes.
+        If the check fails, or N < 128, they use "retain".
         Non-default geometries require allocation="cover".
-    thinning : {"random", "value"}, default="random"
+    thinning : {"random", "value", "regional"}, default="random"
         With fewer deep slots than support rows, "value" attempts to
         preserve the original distribution of labels in shallow
         neighborhoods. It keeps each region's class sample counts fixed.
+        "regional" applies this policy only to multivariate partitions.
 
     Notes
     -----
@@ -133,7 +137,7 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
             raise ValueError("Expected a positive support budget and a feasible power-of-two region count")
         if self.allocation not in ("plain", "cover", "exchange"):
             raise ValueError("Unknown context allocation")
-        if self.geometry not in GEOMETRIES or self.thinning not in ("random", "value"):
+        if self.geometry not in GEOMETRIES or self.thinning not in SELECTIONS:
             raise ValueError("Invalid partition geometry or thinning rule")
         if self.allocation != "cover" and (self.geometry != "pca" or self.thinning != "random"):
             raise ValueError("Guided partitions require allocation='cover'")
