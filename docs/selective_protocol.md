@@ -493,6 +493,70 @@ RUNNER=study_selective_duplicates GPUS=0,1,2,3,4,5,6,7 bash scripts/study_select
     4096
 ```
 
+## 设备端变换、重复地址及定点树对照
+
+```sh
+python -u scripts/queue_selective_scale.py --name a132_device --cases queries/0/0/amp --timed --repeats 3 \
+    --sample_seeds 17 --points dense/1/0 kv/1/0 t1_dense_first/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0 \
+    t1_kv_first/1/0 t1_device_first/1/0 a1_guided_hybrid_4096_first/1/f25 a1_guided_device_4096_first/1/f25 \
+    a1_guided_codes_4096_first/1/bp1250 a1_guided_codesidx_4096_first/1/bp1250 \
+    a1_guided_codes_4096_first/1/f25 a1_guided_codesidx_4096_first/1/f25 a1_guided_codes_4096_first/1/f50 \
+    a1_guided_codesidx_4096_first/1/f50 t1_codessample_first/1/bp1250 t1_codessample_first/1/f25 \
+    t1_codessample_first/1/f35 t1_codessample_first/1/f45 t1_codessample_first/1/f50 \
+    t1_codessample_first/1/f55 t1_codessample_first/1/f65 t1_codessample_first/1/f75 \
+    t1_codessample_first/1/f85
+GPUS=1,2 bash scripts/profile_selective.sh a132_cost --caps 2048 0 --reps 3 --points t1_codes_first/1/0 \
+    t1_codessample_first/1/f25 a1_guided_codesraw_4096_first/1/f25 a1_guided_codes_4096_first/1/bp1250 \
+    a1_guided_codes_4096_first/1/f25 a1_guided_codes_4096_first/1/f50
+python -u scripts/queue_selective_scale.py --name a132_resident --cases queries/0/0/amp --timed --preloaded \
+    --repeats 3 --sample_seeds 17 --points dense/1/0 kv/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0 \
+    a1_guided_codes_4096_first/1/bp1250 a1_guided_codesidx_4096_first/1/bp1250 \
+    a1_guided_codes_4096_first/1/f25 a1_guided_codesidx_4096_first/1/f25 a1_guided_codes_4096_first/1/f50 \
+    a1_guided_codesidx_4096_first/1/f50 t1_codessample_first/1/bp1250 t1_codessample_first/1/f25 \
+    t1_codessample_first/1/f35 t1_codessample_first/1/f45 t1_codessample_first/1/f50 \
+    t1_codessample_first/1/f55 t1_codessample_first/1/f65 t1_codessample_first/1/f75 \
+    t1_codessample_first/1/f85 t1_codesimpact_first/1/bp1250 t1_codesimpact_first/1/f25 \
+    t1_codesimpact_first/1/f35 t1_codesimpact_first/1/f45 t1_codesimpact_first/1/f50 \
+    t1_codesimpact_first/1/f55 t1_codesimpact_first/1/f65 t1_codesimpact_first/1/f75 \
+    t1_codesimpact_first/1/f85
+RUNNER=study_selective_multiplicity GPUS=1,2 bash scripts/study_selective.sh a114b_runs
+RUNNER=study_selective_ties GPUS=3,4,5,6,7 bash scripts/study_selective.sh a133_ties --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 312 873 --selectors floor2048 --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_ties GPUS=3,4,5,6,7 bash scripts/study_selective.sh a133_extra --profiles 1/4 1/8 1/2 \
+    --sample_seeds 901 902 903 904 905 906 907 908 --selectors floor2048 --encoder first --balance_jobs \
+    --limit 4096
+RUNNER=study_selective_boost GPUS=3,4,5,6,7 bash scripts/study_selective.sh a134_boost --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor2048 --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_boost GPUS=3,4,5,6,7 bash scripts/study_selective.sh a134_deep --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 --selectors floor2048 --encoder first --balance_jobs --limit 4096 --stages 4 16 \
+    48 --depth 7 --rate 0.25 --sample 16384 --bins 64 --channels base guided shuffle
+RUNNER=study_selective_boost GPUS=1,2 bash scripts/study_selective.sh a134_extra --profiles 1/4 1/8 1/2 \
+    --sample_seeds 312 873 901 902 903 904 905 906 907 908 --selectors floor2048 --encoder first \
+    --balance_jobs --limit 4096 --stages 4 16 48 --depth 7 --rate 0.25 --sample 16384 --bins 64 --channels \
+    base guided
+RUNNER=study_selective_conditional GPUS=3,4,5,6,7 bash scripts/study_selective.sh a135_gate --profiles 1/4 1/8 \
+    1/2 --sample_seeds 17 71 209 312 873 --selectors floor2048 --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_leaf GPUS=3,4,5,6,7 bash scripts/study_selective.sh a136_leaf --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_leaf GPUS=3,4,5,6,7 bash scripts/study_selective.sh a136_extra --profiles 1/4 1/8 1/2 \
+    --sample_seeds 312 873 901 902 903 904 905 906 907 908 --selectors floor --encoder first --balance_jobs \
+    --limit 4096
+RUNNER=study_selective_leaf GPUS=1,2,3 bash scripts/study_selective.sh a136_low --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --depth 6 --bins 32 \
+    --sample 8192 --stages 2 6 16 --rate 0.35
+RUNNER=study_selective_leaf GPUS=1,2 bash scripts/study_selective.sh a136_wide --profiles 1/4 1/8 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --depth 8 --bins \
+    128 --stages 4 12 32 --rate 0.30
+RUNNER=study_selective_leaf GPUS=4,5,6,7 bash scripts/study_selective.sh a136_long --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --stages 8 32 96 \
+    --rate 0.2
+RUNNER=study_selective_leaf GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a136_small --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --selectors floor --encoder first --small_validation --limit 4096
+RUNNER=study_selective_latency GPUS=3,4,5,6,7 bash scripts/study_selective.sh a137_latency
+RUNNER=study_selective_graph GPUS=0 bash scripts/study_selective.sh a138_graph
+RUNNER=study_selective_tree_precision GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a139_precision
+```
+
 ## 短表压力、种子、列序与预处理（a124 补充、a127–131）
 
 a124、a127、a129 用 study_selective_anchor.py 汇总，a130–131 用 study_selective_device.py。
