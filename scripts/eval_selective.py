@@ -42,6 +42,7 @@ METHODS = [
     "panel", "shuffle", "local_panel", "hybrid_panel",
     "reader_all", "reader_delta", "reader_hybrid", "reader_geometry",
     "reader_lift_ridge", "reader_lift_local",
+    "shared_vote", "shared_pool", "reader_vote", "reader_pool",
     "prefix1", "prefix2", "prefix4", "prefix6", "prefix8", "prefix10", "prefix11",
 ] + [f"transfer_{m}_{i}" for m in ("static", "class", "near", "same") for i in (0, 4, 6, 8)]
 METHODS += [f"{prefix}_{rule}" for prefix in ("active", "reader", "reader_learned")

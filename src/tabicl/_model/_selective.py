@@ -213,6 +213,13 @@ def predict_rows(
     if method == "shared":
         idx = stratified_indices(memory.labels, k, seed)
         return read_context(predictor, memory.support[idx][None], memory.query[None], memory.n_classes)[0]
+    if method in ("shared_vote", "shared_pool", "reader_vote", "reader_pool"):
+        from ._evidence import evidence_logits
+
+        base, mode = method.split("_")
+        if base == "reader" and reader is None:
+            raise ValueError("Expected a fitted reader")
+        return evidence_logits(predictor, reader if base == "reader" else None, memory, k, seed, mode)
     if method.startswith(("active_", "reader_")):
         if method in ("reader_all", "reader_delta", "reader_hybrid", "reader_geometry"):
             ids = stratified_indices(memory.labels, k, seed)
