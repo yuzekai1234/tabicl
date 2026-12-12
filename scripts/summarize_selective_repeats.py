@@ -39,6 +39,7 @@ def _pair(data: pd.DataFrame, reference: str) -> pd.DataFrame:
         ratio = 1 if column == "logloss" else 100
         result["d_" + column] = ratio * (result[column] - result[column + "_ref"])
     result["active_fraction"] = np.where(result.k == 0, 1, result.planned_k / result.n_train)
+    result["total_fraction"] = result.support_slots / (result.n_train * result.views)
     result["coverage"] = result.unique_support / result.n_train
     return result
 
@@ -74,8 +75,9 @@ def _summary(rows: pd.DataFrame, run: str, draws: int) -> tuple[pd.DataFrame, pd
     """Report individual replications and dataset-level means with paired intervals."""
     cols = [
         *DESIGN, *MEASURES, *["d_" + c for c in MEASURES], "active_fraction", "unique_support", "coverage",
-        "support_slots", "route_max", "effective_views",
+        "support_slots", "route_max", "effective_views", "total_fraction",
     ]
+    cols.extend(c for c in ("contexts", "active_queries") if c in rows)
     by_seed = rows.groupby(["method", "k", "view_seed", "trial"], as_index=False)[cols].mean()
     by_table = rows.groupby(["method", "k", "dataset"], as_index=False)[cols].mean()
     summaries = []

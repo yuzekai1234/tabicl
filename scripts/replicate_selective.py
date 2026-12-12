@@ -80,7 +80,8 @@ class Repeat:
             if r.get("support_slots"):
                 slots = int(float(r["support_slots"]))
                 unique = int(float(r["unique_support"]))
-                if slots != int(r["k"]) * int(r["views"]) or not int(r["k"]) <= unique <= min(slots, int(r["n_train"])):
+                contexts = int(float(r.get("contexts") or r["views"]))
+                if slots != int(r["k"]) * contexts or not int(r["k"]) <= unique <= min(slots, int(r["n_train"])):
                     raise ValueError(f"Unexpected number of deep states at {path}")
 
 

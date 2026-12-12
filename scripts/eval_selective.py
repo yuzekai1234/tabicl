@@ -41,6 +41,7 @@ from tabicl._model._fusion import EvidenceFusion
 from tabicl._model._regions import Regions, region_logits
 from tabicl._model._cluster_prompts import ClusterPrompts, centroid_weights
 from tabicl._model._balanced_context import assignment, exchange_rows
+from tabicl._model._partition import Partition, route_mass
 
 DATA = Path("/data/yzk/tableicl")
 OFFICIAL = DATA / "checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
@@ -92,6 +93,13 @@ REGIONAL.update({
     for routing in ("assigned", "owner", "uniform") if kind != "plain" or routing == "assigned"
 })
 METHODS += list(REGIONAL)
+PARTITIONS = {
+    f"single{g}_{allocation}_{policy}": (g, allocation, policy)
+    for g in (2, 4, 8, 16)
+    for allocation in ("plain", "cover", "exchange")
+    for policy in ("soft", "hard", "uniform", "top2", "mass90")
+}
+METHODS += list(PARTITIONS)
 
 
 # ---- Clock and run identity
@@ -144,6 +152,7 @@ def _predict(
     budgets, pilot_sec = {}, 0.0
     total_views = sum(len(pair[0]) for pair in transformed.values())
     regions, contexts, routing, assigned = {}, {}, {}, {}
+    partitions = {}
     for key, (xs, ys) in transformed.items():
         for x_view, y_view, shuffle in zip(xs, ys, generator.class_shuffles_[key]):
             x = torch.as_tensor(x_view, device=clf.device_, dtype=torch.float32)
@@ -199,7 +208,26 @@ def _predict(
                         base_method = "reader_cycle"
                     if method == "cycle_pool":
                         base_method = "cycle"
-                    if method in REGIONAL and k < len(y):
+                    if method in PARTITIONS and k < len(y):
+                        groups, allocation, policy = PARTITIONS[method]
+                        ident = (groups, allocation, k)
+                        if ident not in partitions:
+                            partition = Partition.fit(x[:len(y)], y, clf.n_classes_, groups, k, seed, allocation)
+                            logits = partition.candidates(clf.model_, x, y, clf.inference_config_, clf.n_classes_)
+                            mass = partition.layout.weights(x[len(y):])
+                            partitions[ident] = (partition, logits, mass)
+                        partition, logits, mass = partitions[ident]
+                        weights = route_mass(mass, policy)
+                        pred = (logits * weights.unsqueeze(2)).sum(1)
+                        routing[task] = dict(
+                            unique_support=int(partition.ids.unique().numel()),
+                            support_slots=int(partition.ids.numel()),
+                            contexts=groups,
+                            route_max=float(weights.amax(1).mean()),
+                            effective_views=float(weights.square().sum(1).reciprocal().mean()),
+                            active_queries=float((weights > 0).float().sum(1).mean()),
+                        )
+                    elif method in REGIONAL and k < len(y):
                         base, groups, mode = REGIONAL[method]
                         micp = mode.startswith("micp")
                         learned = not (micp or mode.startswith(("plain", "exchange", "disjoint")))
@@ -262,8 +290,10 @@ def _predict(
                             routing[task] = dict(
                                 unique_support=int(selected.unique().numel()),
                                 support_slots=int(selected.numel()),
+                                contexts=total_views,
                                 route_max=float(weights.amax(1).mean()),
                                 effective_views=float(weights.square().sum(1).reciprocal().mean()),
+                                active_queries=float((weights > 0).float().sum(1).mean()),
                             )
                         # Compensate for averaging over the V views below.
                         pred = pred * weights[:, n_views - 1:n_views] * total_views
@@ -413,7 +443,7 @@ def _evaluate(args: argparse.Namespace, out: Path) -> None:
         columns = [*base, "method", "k", "fit_sec", "prep_sec", "views", "encode_sec", "read_sec",
                    "acc", "auc", "logloss", "error", "planned_k", "pilot_sec", "pilot_probes",
                    "pilot_skill", "pilot_missed", "pilot_se", "unique_support", "support_slots",
-                   "route_max", "effective_views"]
+                   "route_max", "effective_views", "contexts", "active_queries"]
         pd.DataFrame(records, columns=columns).to_csv(out, mode="a", index=False, header=not out.exists())
         print(f"  {_clock() - started:.2f}s, errors={sum(bool(r['error']) for r in records)}", flush=True)
     print(f"DONE shard={args.shard} eligible={index}", flush=True)
@@ -455,6 +485,8 @@ def main() -> None:
         p.error("Use a single directory name.")
     if args.check and "full" not in args.methods:
         p.error("--check requires full")
+    if set(args.methods).intersection(PARTITIONS) and args.n_estimators != 1:
+        p.error("Single preprocessing experiments require exactly one estimator")
     eligible = {"full", "shared", "reader_delta", "cycle", "reader_cycle", "reader_cycle_pool",
                 "subset_cycle", "subset_cycle_pool", *LOCAL_RULES}
     if args.adaptive_budget and not set(args.methods) <= eligible:
