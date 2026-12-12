@@ -254,3 +254,33 @@ python scripts/report_selective_lengths.py --runs a230_wall_long_tabarena a230_w
 python scripts/report_selective_transfer.py --native a244_trace --runs a230_wall_long_tabarena \
     a230_wall_long_talent a230_wall_medium_tabarena a230_wall_medium_talent --out report_230
 ```
+
+## 固定写回，只改变深层支持集合
+
+在尚未读取独立分数时登记的补充归因 a249（e85ccd1）。a239 的增强全量有四份额外的浅层
+估计器。此处单独计时，并增加一个只用一份浅层索引的比较，让同一神经输入可在 K 和 N 之间切换。
+与 a246 的四折桥接不同，这里写回只覆盖选中的真实行和外部查询。其余训练行恢复时仍保留
+它们的原始行表示和标签。无需估计这些行自己的浅层标签概率。
+
+- 同一支持集、顺序、样本种子 17。对 47 张表的 71 个划分，分别完整重建七个模型。
+  每个划分在同一张卡上随机交错预热一次和正式三次。只测含装载的首次 fit + predict_proba，
+  统计相对本组内的参照。诊断输出只在预热中产生，不计时。另在八张开发表检查同一实现。
+- 普通全量、原方法、去掉额外列的原方法、全量加同一末端、四组增强全量分别与已有干预逐项对齐
+  AUC 与 log loss。四组增强全量包含计算相同输出分数所需的第五份浅层模型。
+- carry 与 overlay 均编码原始 N 行，不加额外列，按照完全一致的 K 及顺序估计坐标和更新。
+  预热比较 K+Q 编码、写回及浅层末端 logits 的逐字节哈希。carry 只做 K 个支持键的深层交互，
+  保留 K 到 N 的类别先验补偿。另报告同次前向取消补偿的 unshifted。overlay 在原位置恢复
+  N−K 个深层键，其写回严格为零。因而 unshifted 对 overlay 反映支持集合变化（包括上下文
+  长度缩放、类别比例和行序），不含额外类别校正。overlay 相对 fullblend 反映不压缩也能
+  获得的输入端收益。均用 75% 深层和 25% 相同的浅层读数。
+- 此处只考察单种子的固定归因，不能替换五种子的主精度结果或主测速。
+  在同一表不同折和同一来源内先平均，来源或套件内任务重采样 20 000 次。
+
+```sh
+python scripts/measure_selective_nested.py --name a249_dev --devices 3 --development --execute
+python scripts/measure_selective_nested.py --name a249_dev --summary nested_249_dev --trace a220_trace \
+    --teacher a239_dev
+python scripts/measure_selective_nested.py --name a249_nested --devices 4 5 --execute
+python scripts/measure_selective_nested.py --name a249_nested --summary nested_249 --trace a244_trace \
+    --teacher a239_full
+```
