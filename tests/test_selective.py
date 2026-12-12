@@ -14,6 +14,7 @@ from tabicl._model._selective import (
 from tabicl._model.learning import ICLearning
 from tabicl._model._pages import Pages, read_pages
 from tabicl._model._panels import panel_logits
+from tabicl._model._prefix import prefix_logits
 
 
 @pytest.fixture
@@ -134,3 +135,16 @@ def test_panels_preserve_all_query_keys(case):
     torch.testing.assert_close(actual, expected)
     actual.sum().backward()
     assert torch.isfinite(support.grad).all() and (support.grad.abs().sum(-1) > 0).all()
+
+
+def test_prefix_controls(case):
+    """The depth endpoints are the same subset and dense models; depth one is exact at the cut."""
+    p, m = case
+    ids = stratified_indices(m.labels, 9, 44)[None]
+    args = p, m.support[None], m.query[None], ids
+    torch.testing.assert_close(prefix_logits(*args, 0)[0, :, :3], predict_rows(p, m, "shared", 9, 44))
+    torch.testing.assert_close(prefix_logits(*args, 2)[0, :, :3], predict_rows(p, m, "full", 9, 44))
+    first, second = p.tf_icl.blocks
+    h = first(torch.cat((m.support, m.query))[None], train_size=21)
+    x = second(torch.cat((h[:, ids[0]], h[:, 21:]), dim=1), train_size=9)[:, 9:]
+    torch.testing.assert_close(prefix_logits(*args, 1), p.decoder(p.ln(x) if p.norm_first else x))

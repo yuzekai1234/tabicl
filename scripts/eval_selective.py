@@ -38,6 +38,7 @@ METHODS = [
     "attn", "attn_mixed", "landmarks", "rotate",
     "pages", "pages_mixed", "dual_pages", "dual_pages_mixed",
     "panel", "shuffle", "local_panel", "hybrid_panel",
+    "prefix1", "prefix2", "prefix4", "prefix6", "prefix8", "prefix10", "prefix11",
 ]
 
 

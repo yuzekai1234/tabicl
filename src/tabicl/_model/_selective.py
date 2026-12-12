@@ -193,6 +193,13 @@ def predict_rows(
     if method == "shared":
         idx = stratified_indices(memory.labels, k, seed)
         return read_context(predictor, memory.support[idx][None], memory.query[None], memory.n_classes)[0]
+    if method.startswith("prefix"):
+        from ._prefix import prefix_logits
+
+        idx = stratified_indices(memory.labels, k, seed)
+        depth = int(method.removeprefix("prefix"))
+        pred = prefix_logits(predictor, memory.support[None], memory.query[None], idx[None], depth)
+        return pred[0, :, :memory.n_classes]
     if method in ("landmarks", "rotate"):
         idx = stratified_indices(memory.labels, k, seed)
         return read_with_landmarks(predictor, memory, idx, rotate=method == "rotate")
