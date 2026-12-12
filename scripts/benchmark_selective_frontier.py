@@ -34,6 +34,7 @@ ROOT = Path("/data/yzk/tabicl")
 LOGS = ROOT / "logs/selective"
 RESULTS = ROOT / "results/selective"
 SCRIPT = Path(__file__).with_name("benchmark_selective_real.py")
+CHECKOUT = SCRIPT.absolute().parent.parent
 # Measured seconds per longdev table in the a36_speed orchestration. These
 # values affect only queue order, never a model, sample, precision or metric.
 COST = {
@@ -91,8 +92,11 @@ class Job:
 
 # ---- Independent workers
 def _worker(gpu: int, tasks: Queue, args: argparse.Namespace) -> None:
+    # A pre-existing tmux server may retain the editable installation from a
+    # different checkout. Pin workers to the same sources as this driver.
+    pythonpath = os.pathsep.join([str(CHECKOUT / "src"), str(CHECKOUT), os.environ.get("PYTHONPATH", "")])
     env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu), PYTHONHASHSEED="0", OMP_NUM_THREADS="4",
-               MKL_NUM_THREADS="4", OPENBLAS_NUM_THREADS="1")
+               MKL_NUM_THREADS="4", OPENBLAS_NUM_THREADS="1", PYTHONPATH=pythonpath)
     while True:
         try:
             job = tasks.get_nowait()
@@ -105,7 +109,7 @@ def _worker(gpu: int, tasks: Queue, args: argparse.Namespace) -> None:
         with log.open("x") as fp:
             fp.write(json.dumps(dict(gpu=gpu, command=cmd)) + "\n")
             fp.flush()
-            subprocess.run(cmd, stdout=fp, stderr=subprocess.STDOUT, env=env, check=True)
+            subprocess.run(cmd, cwd=CHECKOUT, stdout=fp, stderr=subprocess.STDOUT, env=env, check=True)
         job.verify(args.repeats)
         print("Finished", gpu, job, round(time.monotonic() - start, 1), flush=True)
 
@@ -132,6 +136,8 @@ def main() -> None:
     jobs = [Job(f"{args.name}_{m}_{k}", m, k, i) for m, k, i in itertools.product(args.modes, args.ks, range(8))]
     if any((RESULTS / job.name).exists() for job in jobs):
         p.error("Choose a fresh run name")
+    if not (CHECKOUT / "src/tabicl/_model/_selective.py").is_file():
+        p.error("Run from the checkout containing the selective model")
     logs = LOGS / args.name
     logs.mkdir(parents=True, exist_ok=False)
     code = 1
