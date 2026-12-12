@@ -39,6 +39,7 @@ METHODS = [
     "pages", "pages_mixed", "dual_pages", "dual_pages_mixed",
     "blend", "blend_global", "blend_wide", "dual_blend", "dual_blend_global", "dual_blend_wide",
     "panel", "shuffle", "local_panel", "hybrid_panel",
+    "reader_all", "reader_delta",
     "prefix1", "prefix2", "prefix4", "prefix6", "prefix8", "prefix10", "prefix11",
 ] + [f"transfer_{m}_{i}" for m in ("static", "class", "near", "same") for i in (0, 4, 6, 8)]
 
@@ -114,7 +115,7 @@ def _predict(
                     with torch.autocast("cuda", enabled=args.amp):
                         pred = sel.predict_rows(
                             clf.model_.icl_predictor, chosen, "full" if method == "subset" else method,
-                            max(k, 1), seed, args.batch_tokens,
+                            max(k, 1), seed, args.batch_tokens, args.reader,
                         )
                     elapsed[task] += _clock() - start
                     out = pred.cpu().numpy()[:, shuffle]
@@ -243,6 +244,12 @@ def main() -> None:
     if out.exists():
         raise FileExistsError(out)
     _record_config(args, out)
+    args.reader = None
+    if any(m.startswith("reader_") for m in args.methods):
+        data = torch.load(args.ckpt, map_location="cpu", weights_only=True)["reader"]
+        args.reader = sel.ResidualReader(**data["config"])
+        args.reader.load_state_dict(data["state_dict"])
+        args.reader.cuda().eval()
     _evaluate(args, out)
 
 

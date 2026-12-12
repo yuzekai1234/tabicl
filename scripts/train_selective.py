@@ -30,6 +30,7 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 from tabicl._model._panels import panel_logits
 from tabicl._model._pages import batched_pages
 from tabicl._model._prefix import prefix_logits
+from tabicl._model._reader import ResidualReader
 from tabicl._model._selective import stratified_indices
 from tabicl._model._transport import transport_logits
 from tabicl._model.learning import ICLearning
@@ -73,16 +74,19 @@ def _batch(micro: dict, k: int, seed: int) -> tuple[Tensor, ...]:
 class Student(nn.Module):
     """Trainable ICL head on frozen support and query row vectors."""
 
-    def __init__(self, predictor: ICLearning, mode: str):
+    def __init__(self, predictor: ICLearning, mode: str, reader: ResidualReader | None = None):
         super().__init__()
         self.predictor = predictor
         self.mode = mode
+        self.reader = reader
 
     def forward(self, rows: Tensor, labels: Tensor, ids: Tensor, seed: int) -> Tensor:
         """Return query logits without access to query targets or teacher predictions."""
         n = labels.size(1)
         keys, query = rows[:, :n], rows[:, n:]
         support = keys + self.predictor.y_encoder(labels.float())
+        if self.reader is not None:
+            return self.reader(self.predictor, support, keys, query, ids, self.mode == "reader_delta")
         if self.mode in ("pages", "pages_mixed", "blend"):
             return batched_pages(
                 self.predictor, support, keys, query, labels, ids.size(1), seed,
@@ -134,11 +138,13 @@ def _report(
 
 
 def _snapshot(
-    model: TabICL, config: dict, args: argparse.Namespace, step: int, sha: str
+    model: TabICL, head: Student, config: dict, args: argparse.Namespace, step: int, sha: str
 ) -> None:
     """Write a fresh, sklearn-loadable checkpoint without touching a previous run."""
     state = dict(config=config, state_dict=model.state_dict(),
                  selective=dict(mode=args.selective_mode, k=args.active_rows, step=step, teacher_sha256=sha))
+    if head.reader is not None:
+        state["reader"] = dict(config=head.reader.config, state_dict=head.reader.state_dict())
     path = Path(args.checkpoint_dir) / f"step-{step}.ckpt"
     with path.open("xb") as fp:
         torch.save(state, fp)
@@ -173,10 +179,22 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
     model = TabICL(**ckpt["config"])
     model.load_state_dict(ckpt["state_dict"])
     model.requires_grad_(False).eval()
-    head = Student(model.icl_predictor.requires_grad_(True), args.selective_mode).cuda().train()
+    reader = None
+    if args.selective_mode in ("reader_all", "reader_delta"):
+        depths = tuple(map(int, args.reader_depths.split(",")))
+        reader = ResidualReader(model.icl_predictor.decoder[0].in_features, depths, width=args.reader_width)
+    if args.freeze_icl and reader is None:
+        raise ValueError("Freezing ICL requires a trainable reader")
+    model.icl_predictor.requires_grad_(not args.freeze_icl)
+    head = Student(model.icl_predictor, args.selective_mode, reader).cuda().train()
     student = DDP(head, device_ids=[torch.cuda.current_device()], gradient_as_bucket_view=True)
+    groups = []
+    if not args.freeze_icl:
+        groups.append(dict(params=head.predictor.parameters(), lr_factor=1.0))
+    if head.reader is not None:
+        groups.append(dict(params=head.reader.parameters(), lr_factor=args.reader_lr / args.lr))
     optimizer = torch.optim.AdamW(
-        student.parameters(), lr=args.lr, betas=(args.beta1, args.beta2), weight_decay=args.weight_decay, fused=True
+        groups, lr=args.lr, betas=(args.beta1, args.beta2), weight_decay=args.weight_decay, fused=True
     )
     if rank == 0:
         config = dict(**vars(args), teacher_sha256=sha, world_size=world)
@@ -203,7 +221,7 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
         batch = _batch(next(stream), args.active_rows, seed)
         lr = _lr(args, step)
         for group in optimizer.param_groups:
-            group["lr"] = lr
+            group["lr"] = lr * group["lr_factor"]
         optimizer.zero_grad(set_to_none=True)
         loss, metrics = _objective(student, batch, args, seed)
         loss.backward()
@@ -219,7 +237,7 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
         if step % args.save_perm_every == 0 or step == args.max_steps:
             _validate(head, validation, args, rank, step)
             if rank == 0:
-                _snapshot(model, ckpt["config"], args, step, sha)
+                _snapshot(model, head, ckpt["config"], args, step, sha)
             dist.barrier()
     if rank == 0:
         if args.wandb_log:

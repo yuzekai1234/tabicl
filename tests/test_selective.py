@@ -16,6 +16,7 @@ from tabicl._model._pages import Pages, batched_pages, read_pages
 from tabicl._model._panels import panel_logits
 from tabicl._model._prefix import prefix_logits
 from tabicl._model._transport import transport_logits
+from tabicl._model._reader import ResidualReader
 
 
 @pytest.fixture
@@ -191,3 +192,24 @@ def test_batched_page_training(case, mode):
         torch.testing.assert_close(out[i], predict_rows(p, one, mode, 6, 71 + i))
     out.sum().backward()
     assert torch.isfinite(support.grad).all() and (support.grad.abs().sum((1, 2)) > 0).all()
+
+
+def test_residual_reader_limits(case):
+    """A zero-initialized reader is the baseline, and a full active set cancels exactly."""
+    p, m = case
+    reader = ResidualReader(16, (0, 1), 2, 8)
+    ids = stratified_indices(m.labels, 6, 31)
+    args = p, m.support[None], m.keys[None], m.query[None]
+    pred = reader(*args, ids[None])
+    torch.testing.assert_close(pred[0, :, :3], predict_rows(p, m, "shared", 6, 31))
+    pred.sum().backward()
+    assert reader.output["0"].weight.grad.abs().sum() > 0
+    for proj in reader.output.values():
+        torch.nn.init.normal_(proj.weight, std=0.1)
+    exact = reader(*args, torch.randperm(21)[None])
+    torch.testing.assert_close(exact[0, :, :3], predict_rows(p, m, "full", 21, 31))
+    one = reader(*args[:3], m.query[None, :1], ids[None])
+    torch.testing.assert_close(one, reader(*args, ids[None])[:, :1])
+    reader.zero_grad()
+    reader(*args[:1], m.support[None].detach(), *args[2:], ids[None]).sum().backward()
+    assert all(v.grad is not None and v.grad.isfinite().all() for v in reader.parameters())

@@ -15,6 +15,7 @@ from torch import Tensor
 from torch.nn import functional as F
 
 from .learning import ICLearning
+from ._reader import ResidualReader
 from .tabicl import TabICL
 
 
@@ -184,6 +185,7 @@ def predict_rows(
     k: int,
     seed: int,
     batch_tokens: int = 32768,
+    reader: ResidualReader | None = None,
 ) -> Tensor:
     """Dispatch matched full, shared and query-dependent contexts for one encoder view."""
     if k < 1 or batch_tokens < 1:
@@ -193,6 +195,14 @@ def predict_rows(
     if method == "shared":
         idx = stratified_indices(memory.labels, k, seed)
         return read_context(predictor, memory.support[idx][None], memory.query[None], memory.n_classes)[0]
+    if method in ("reader_all", "reader_delta"):
+        if reader is None:
+            raise ValueError("Missing learned residual reader")
+        ids = stratified_indices(memory.labels, k, seed)
+        out = reader(
+            predictor, memory.support[None], memory.keys[None], memory.query[None], ids[None], method == "reader_delta"
+        )
+        return out[0, :, :memory.n_classes]
     if method.startswith("prefix"):
         from ._prefix import prefix_logits
 

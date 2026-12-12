@@ -17,6 +17,11 @@ VAL_STEPS=${VAL_STEPS:-8}
 TEACHER_WEIGHT=${TEACHER_WEIGHT:-0.9}
 TEMP=${TEMP:-1.0}
 SEED=${SEED:-42}
+# Auxiliary readers are trained faster than the pretrained ICL weights.
+FREEZE_ICL=${FREEZE_ICL:-False}
+READER_LR=${READER_LR:-1e-3}
+READER_DEPTHS=${READER_DEPTHS:-3,6,8,10}
+READER_WIDTH=${READER_WIDTH:-32}
 DATA=/data/yzk/tableicl
 ROOT=/data/yzk/tabicl
 ROW_CACHE=${ROW_CACHE:-$DATA/graph_enc/rars_rows_fp32}
@@ -69,6 +74,10 @@ torchrun \
     --weight_decay 0.0 \
     --selective_mode "$MODE" \
     --active_rows "$K" \
+    --freeze_icl "$FREEZE_ICL" \
+    --reader_lr "$READER_LR" \
+    --reader_depths "$READER_DEPTHS" \
+    --reader_width "$READER_WIDTH" \
     --teacher_weight "$TEACHER_WEIGHT" \
     --teacher_temp "$TEMP" \
     --wandb_log True \
