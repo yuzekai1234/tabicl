@@ -434,3 +434,61 @@ python -u scripts/queue_selective_scale.py --name a102_cache --cases queries/0/0
     a1_impact_conditional_4096_first/1/f50 a1_impact_condkv_4096_first/1/f50 \
     a1_sample_condkv_4096_first/1/f50
 ```
+
+## 固定行输入、输出与缓存对照的复现命令（a103–a110）
+
+开发实验继续仅使用 longdev 的 train/val。汇总脚本与前述 a101、a102 相同，
+批次检查另用 study_selective_stability.py。日志和输出使用唯一目录，每个程序完成后再启动下一个。
+
+```sh
+RUNNER=study_selective_groups GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a103_null --profiles \
+    1/4 1/2 1/8 --sample_seeds 17 71 209 312 873 --selectors guided --encoder first --balance_jobs --limit \
+    4096 --modes base zero code shuffle axis pair joint
+python -u scripts/queue_selective_scale.py --name a103_speed --cases queries/0/0/amp native/0/2048/amp \
+    --timed --repeats 3 --sample_seeds 17 --points dense/1/0 kv/1/0 t1_dense_first/1/0 t1_kv_first/1/0 \
+    t1_sample_first/1/f25 t1_sample_first/1/f35 t1_sample_first/1/f40 t1_sample_first/1/f50 \
+    t1_sample_first/1/f60 t1_sample_first/1/f70 t1_sample_first/1/f80 t1_sample_first/1/f90 \
+    t1_impact_first/1/f25 t1_impact_first/1/f35 t1_impact_first/1/f40 t1_impact_first/1/f50 \
+    t1_impact_first/1/f60 t1_impact_first/1/f70 t1_impact_first/1/f80 t1_impact_first/1/f90 \
+    a1_guided_hold_4096_first/1/f25 a1_guided_inputraw_4096_first/1/f25 \
+    a1_guided_conditional_4096_first/1/f25 a1_guided_input_4096_first/1/f25 \
+    a1_guided_inputkv_4096_first/1/f25 a1_guided_joint_4096_first/1/f25 a1_guided_hold_4096_first/1/f50 \
+    a1_guided_inputraw_4096_first/1/f50 a1_guided_conditional_4096_first/1/f50 \
+    a1_guided_input_4096_first/1/f50 a1_guided_inputkv_4096_first/1/f50 a1_guided_joint_4096_first/1/f50 \
+    a1_guided_input_4096_first/1/f35 a1_guided_input_1024_first/1/f25
+GPUS=0,1,2,3,4,5,6,7 bash scripts/profile_selective.sh a103_cost --caps 2048 0 --reps 3 --points \
+    t1_dense_first/1/0 a1_guided_hold_4096_first/1/f25 a1_guided_inputraw_4096_first/1/f25 \
+    a1_guided_conditional_4096_first/1/f25 a1_guided_input_4096_first/1/f25 \
+    a1_guided_input_4096_first/1/f50
+RUNNER=study_selective_frequency GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a104_freq --profiles \
+    1/4 1/2 --sample_seeds 17 71 209 --selectors guided --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_frequency GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a104_bins --profiles \
+    1/4 1/8 --sample_seeds 17 71 209 --selectors guided --encoder first --balance_jobs --limit 4096 --bins \
+    4 --depth 7 --modes axis dual shuffle
+python -u scripts/queue_selective_scale.py --name a105_index --cases queries/0/0/amp native/0/2048/amp \
+    point/0/64/amp --timed --repeats 3 --sample_seeds 17 --points kv/1/0 t1_kv_first/1/0 \
+    a1_guided_inputkv_4096_first/1/f25 a1_guided_inputidx_4096_first/1/f25 \
+    a1_guided_condkv_4096_first/1/f25 a1_guided_condidx_4096_first/1/f25 \
+    a1_guided_inputkv_4096_first/1/f50 a1_guided_inputidx_4096_first/1/f50 \
+    a1_guided_condkv_4096_first/1/f50 a1_guided_condidx_4096_first/1/f50
+RUNNER=study_selective_agreement GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a106_exact \
+    --profiles 1/4 1/2 --sample_seeds 17 71 209 --selectors guided --encoder first --balance_jobs --limit \
+    4096
+RUNNER=study_selective_agreement GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a106_coarse \
+    --profiles 1/4 1/2 --sample_seeds 17 71 209 --selectors guided --encoder first --balance_jobs --limit \
+    4096 --columns 8 --bins 6 --modes axis dual shuffle
+RUNNER=study_selective_ivf GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a107_ivf --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors guided --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_ivf GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a107_upper --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors guided --encoder first --balance_jobs --limit 4096 \
+    --max_train 32768 --max_test 4096 --modes axis dual exhaustive
+RUNNER=study_selective_probe GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a108_states --profiles \
+    1/4 1/2 --sample_seeds 17 71 209 --selectors guided --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_probe GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a108_probe --profiles \
+    1/4 1/8 --sample_seeds 17 71 209 --selectors guided --encoder first --balance_jobs --limit 1024
+RUNNER=study_selective_stability GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a109_batch --draws \
+    128
+RUNNER=study_selective_duplicates GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a110_dup --profiles \
+    1/4 1/2 --sample_seeds 17 71 209 312 873 --selectors guided --encoder first --balance_jobs --limit \
+    4096
+```
