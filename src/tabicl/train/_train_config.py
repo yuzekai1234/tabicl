@@ -396,6 +396,10 @@ def build_selective_parser() -> argparse.ArgumentParser:
     model.add_argument("--reader_depths", type=str, default="3,6,8,10", help="Zero-based memory read blocks")
     model.add_argument("--reader_width", type=int, default=32, help="Read-only memory channels per head")
     model.add_argument(
+        "--feature_limit", type=int, default=64,
+        help="Maximum number of support-selected axes in the cheap feature reader only.",
+    )
+    model.add_argument(
         "--reader_guidance", type=str2bool, default=False,
         help="Guide memory addresses with key-label covariance from the full and active supports.",
     )

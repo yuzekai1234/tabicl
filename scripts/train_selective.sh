@@ -25,6 +25,7 @@ READER_WIDTH=${READER_WIDTH:-32}
 READER_SCOPE=${READER_SCOPE:-both}
 READER_DYNAMIC=${READER_DYNAMIC:-True}
 READER_GUIDANCE=${READER_GUIDANCE:-False}
+FEATURE_LIMIT=${FEATURE_LIMIT:-64}
 ACTIVE_SCHEDULE=${ACTIVE_SCHEDULE:-}
 DATA=/data/yzk/tableicl
 ROOT=/data/yzk/tabicl
@@ -87,6 +88,7 @@ torchrun \
     --reader_scope "$READER_SCOPE" \
     --reader_dynamic "$READER_DYNAMIC" \
     --reader_guidance "$READER_GUIDANCE" \
+    --feature_limit "$FEATURE_LIMIT" \
     --teacher_weight "$TEACHER_WEIGHT" \
     --teacher_temp "$TEMP" \
     --wandb_log True \

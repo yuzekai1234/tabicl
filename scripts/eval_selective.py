@@ -30,6 +30,7 @@ import eval_clf as bench
 import _selective_splits as splits
 from tabicl import TabICLClassifier
 from tabicl._model import _selective as sel
+from tabicl._model._feature_reader import FeatureReader
 
 DATA = Path("/data/yzk/tableicl")
 OFFICIAL = DATA / "checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
@@ -48,6 +49,7 @@ METHODS = [
     "reader_static",
     "reader_unguided",
     "cycle", "reader_cycle", "reader_cycle_pool",
+    "reader_features", "reader_uniform",
     "prefix1", "prefix2", "prefix4", "prefix6", "prefix8", "prefix10", "prefix11",
 ] + [f"transfer_{m}_{i}" for m in ("static", "class", "near", "same") for i in (0, 4, 6, 8)]
 METHODS += [f"{prefix}_{rule}" for prefix in ("active", "reader", "reader_learned")
@@ -129,7 +131,12 @@ def _predict(
                     chosen = memory
                     if method == "subset" and k < len(y):
                         chosen = _subset(clf, x, y, memory, k, view_seed)
-                    if method in ("subset_gate", "reader_gate") and k < len(y):
+                    if method in ("reader_features", "reader_uniform") and k < len(y):
+                        pred = args.reader.logits(
+                            clf.model_, x, y, clf.inference_config_, clf.n_classes_, k, view_seed,
+                            uniform=method == "reader_uniform",
+                        )
+                    elif method in ("subset_gate", "reader_gate") and k < len(y):
                         from tabicl._model._gate import gated_logits
 
                         pred = gated_logits(
@@ -281,8 +288,13 @@ def main() -> None:
     _record_config(args, out)
     args.reader = None
     if any(m.startswith("reader_") for m in args.methods):
-        data = torch.load(args.ckpt, map_location="cpu", weights_only=True)["reader"]
-        args.reader = sel.ResidualReader(**data["config"])
+        ckpt = torch.load(args.ckpt, map_location="cpu", weights_only=True)
+        data = ckpt["reader"]
+        metric = ckpt["selective"]["mode"] == "reader_features"
+        if any(metric != (m in ("reader_features", "reader_uniform"))
+               for m in args.methods if m.startswith("reader_")):
+            p.error("Requested methods do not match the reader architecture")
+        args.reader = (FeatureReader if metric else sel.ResidualReader)(**data["config"])
         args.reader.load_state_dict(data["state_dict"])
         args.reader.cuda().eval()
     _evaluate(args, out)

@@ -28,11 +28,12 @@ from torch.nn import functional as F
 from torch.nn.parallel import DistributedDataParallel as DDP
 
 from tabicl._model._panels import panel_logits
+from tabicl._model._feature_reader import FeatureReader
 from tabicl._model._pages import batched_pages
 from tabicl._model._prefix import prefix_logits
 from tabicl._model._reader import ResidualReader
 from tabicl._model._selective import stratified_indices
-from tabicl._model._transport import transport_logits
+from tabicl._model._transport import _gather, transport_logits
 from tabicl._model.learning import ICLearning
 from tabicl._model.tabicl import TabICL
 from tabicl.prior._genload import LoadPriorDataset
@@ -52,7 +53,7 @@ def _micros(
         if data["sha256"] != sha or data["file"] != idx or len(data["micros"]) != 8:
             raise ValueError("Invalid row shard or incompatible teacher")
         source = None
-        if args.selective_mode == "reader_geometry":
+        if args.selective_mode in ("reader_geometry", "reader_features"):
             source = LoadPriorDataset(
                 data["source"], batch_size=8, start_from=idx, delete_after_load=False, timeout=0,
             )
@@ -86,15 +87,47 @@ def _batch(micro: dict, k: int, seed: int) -> tuple[Tensor, ...]:
 class Student(nn.Module):
     """Trainable ICL head on frozen support and query row vectors."""
 
-    def __init__(self, predictor: ICLearning, mode: str, reader: ResidualReader | None = None):
+    def __init__(
+        self,
+        predictor: ICLearning,
+        mode: str,
+        reader: ResidualReader | FeatureReader | None = None,
+        encoder: TabICL | None = None,
+    ):
         super().__init__()
         self.predictor = predictor
         self.mode = mode
         self.reader = reader
+        if isinstance(reader, FeatureReader):
+            if encoder is None:
+                raise ValueError("The feature reader requires a frozen active-row encoder")
+            self.col, self.row = encoder.col_embedder, encoder.row_interactor
+
+    @torch.no_grad()
+    def _encode_active(self, raw: Tensor, labels: Tensor, ids: Tensor) -> Tensor:
+        """Re-encode the actual limited context, matching the inputs at evaluation."""
+        n = labels.size(1)
+        x = torch.cat((_gather(raw[:, :n], ids), raw[:, n:]), dim=1)
+        target = labels.gather(1, ids).float()
+        with torch.autocast(raw.device.type, enabled=False):
+            # Use the batched path even in validation. The frozen official
+            # checkpoint has zero dropout. Bound peak memory for longer tasks.
+            chunk = max(1, min(8, 8192 // x.size(1)))
+            parts = []
+            for features, y in zip(x.split(chunk), target.split(chunk)):
+                cols = self.col._train_forward(features.float(), y, d=None, embed_with_test=False)
+                parts.append(self.row._train_forward(cols, d=None))
+                del cols
+            return torch.cat(parts, dim=0)
 
     def forward(self, rows: Tensor, labels: Tensor, ids: Tensor, seed: int, raw: Tensor | None = None) -> Tensor:
         """Return query logits without access to query targets or teacher predictions."""
         n = labels.size(1)
+        if isinstance(self.reader, FeatureReader):
+            if raw is None:
+                raise ValueError("Expected original feature memory")
+            encoded = self._encode_active(raw, labels, ids)
+            return self.reader(self.predictor, encoded, raw, labels, ids)
         keys, query = rows[:, :n], rows[:, n:]
         support = keys + self.predictor.y_encoder(labels.float())
         if self.reader is not None:
@@ -196,7 +229,14 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
     model.load_state_dict(ckpt["state_dict"])
     model.requires_grad_(False).eval()
     reader = None
-    if args.selective_mode in ("reader_all", "reader_delta", "reader_hybrid", "reader_geometry"):
+    if args.selective_mode == "reader_features":
+        if ckpt["config"]["dropout"] or not args.freeze_icl:
+            raise ValueError("The metric reader assumes a frozen zero-dropout backbone")
+        reader = FeatureReader(
+            model.icl_predictor.decoder[0].in_features, model.max_classes,
+            tuple(map(int, args.reader_depths.split(","))), limit=args.feature_limit, scope=args.reader_scope,
+        )
+    elif args.selective_mode in ("reader_all", "reader_delta", "reader_hybrid", "reader_geometry"):
         depths = tuple(map(int, args.reader_depths.split(",")))
         reader = ResidualReader(
             model.icl_predictor.decoder[0].in_features, depths, width=args.reader_width,
@@ -206,16 +246,14 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
             dynamic=args.reader_dynamic,
             guidance=args.reader_guidance,
         )
-        if "reader" in ckpt:
-            if ckpt["reader"]["config"] != reader.config:
-                raise ValueError("Reader architecture changed between training stages")
-            reader.load_state_dict(ckpt["reader"]["state_dict"])
-    elif "reader" in ckpt:
-        raise ValueError("Refusing to discard a reader from the input checkpoint")
+    if "reader" in ckpt:
+        if reader is None or ckpt["reader"]["config"] != reader.config:
+            raise ValueError("Reader architecture changed between training stages")
+        reader.load_state_dict(ckpt["reader"]["state_dict"])
     if args.freeze_icl and reader is None:
         raise ValueError("Freezing ICL requires a trainable reader")
     model.icl_predictor.requires_grad_(not args.freeze_icl)
-    head = Student(model.icl_predictor, args.selective_mode, reader).cuda().train()
+    head = Student(model.icl_predictor, args.selective_mode, reader, model).cuda().train()
     student = DDP(head, device_ids=[torch.cuda.current_device()], gradient_as_bucket_view=True)
     groups = []
     if not args.freeze_icl:
