@@ -112,3 +112,49 @@ def test_cache_method_matches_single_view(monkeypatch, tiny):
         model = scale._new(method, cfg, 19)
         assert model.cache and model.use_amp and model.readout == "conditional" and model.encoder == "first"
         assert model.active_rows == (2**62 if spec.startswith("t1") else 5001)
+
+@pytest.mark.parametrize("group", ["axis", "joint"])
+@pytest.mark.parametrize("readout", ["conditional", "hold"])
+def test_guided_input_matches_cached_and_singleton(tiny, group, readout):
+    from tabicl._model._anchor_policy import AnchorPlan
+    x = np.random.default_rng(142).normal(size=(454, 7)).round(1)
+    y = np.arange(439) % 3
+    kwargs = dict(
+        model_path=tiny, active_rows=108, selection="guided", feature_groups=group, readout=readout,
+        sample_seed=31, device="cpu", probe_rows=95,
+    )
+    reference = AnchorClassifier(**kwargs).fit(x[:439], y)
+    prediction = reference.predict_proba(x[439:])
+    model = AnchorClassifier(cache=True, **kwargs).fit(x[:439], y)
+    plan = AnchorPlan.build(model.support_, model.labels_, 3, 108, 31, 95, "guided")
+    assert model.selected_by_ == plan.effective
+    torch.testing.assert_close(model.ids_, plan.ids)
+    mask = torch.ones(439, dtype=torch.bool)
+    mask[torch.cat((plan.ids, plan.probes))] = False
+    torch.testing.assert_close(model.groups_.x, model.support_[mask])
+    torch.testing.assert_close(model.groups_.y, model.labels_[mask])
+    assert len(model.groups_.x) == 439 - 108 - 95
+    assert model.cache_bytes_ > reference.cache_bytes_
+    np.testing.assert_allclose(model.predict_proba(x[439:]), prediction, atol=3e-5)
+    np.testing.assert_allclose(model.predict_proba(x[441:442]), prediction[2:3], atol=3e-5)
+    model.set_params(active_rows=439).fit(x[:439], y)
+    assert model.selected_by_ == "full" and model.groups_ is None and model.scale_ is None
+
+
+def test_input_policy_and_phase_hooks(monkeypatch, tiny):
+    from contextlib import ExitStack
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import benchmark_selective_scale as scale
+    from profile_selective import _Timer
+
+    args = Namespace(target=8192, ckpt=tiny, seed=42)
+    for mode, cache, readout in (("input", False, "conditional"), ("inputkv", True, "conditional"),
+                                 ("inputraw", False, "hold")):
+        method, cfg = scale._resolve(args, f"a1_guided_{mode}_4096_first/1/f25", 20001, "amp")
+        model = scale._new(method, cfg, 19)
+        assert model.cache == cache and model.readout == readout and model.feature_groups == "axis"
+        assert model.selection == "guided" and model.active_rows == 5001
+    with ExitStack() as stack:
+        timer = _Timer()
+        timer.track(stack)
+        assert "selection" in timer.calls and "input_votes" in timer.calls

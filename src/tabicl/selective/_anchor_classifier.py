@@ -13,8 +13,9 @@ from torch import Tensor
 from tabicl import TabICLClassifier
 from tabicl._model._anchor_cache import AnchorKV
 from tabicl._model._anchor_calibration import Calibration, RetrievalCalibration
-from tabicl._model._anchor_order import ConditionalOrder, reserved_selection
-from tabicl._model._anchor_selection import SELECTORS
+from tabicl._model._anchor_groups import GroupScale, RankGroups
+from tabicl._model._anchor_order import ConditionalOrder
+from tabicl._model._anchor_policy import RULES, AnchorPlan
 from tabicl._model._tiled_context import PRECISIONS, tiled_logits
 from tabicl._sklearn.sklearn_utils import validate_data
 
@@ -40,7 +41,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         the estimator uses all rows without reserving a calibration fold.
     selection : str, default="impact"
         Anchor selection policy. "sample" uses stratified sampling. "impact"
-        uses estimated deletion effects within fixed class quotas.
+        uses estimated deletion effects within fixed class quotas. "guided"
+        selects between these policies using support-only local log gains.
     readout : str, default="conditional"
         "hold" gives exactly the K-only model with the same IDs, "temp" adjusts
         the temperature, "local" adds multiscale full and missing neighbor
@@ -68,6 +70,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     cache : bool, default=False
         Run K support and P calibration rows once in fit. Retain only the K
         deep keys and values, inducing summaries and readout coefficients.
+    feature_groups : str, default="none"
+        "axis" appends multiscale rank votes from rows outside K and P to
+        the pretrained column groups. "joint" also resolves ties using a
+        second ordering. No extra neural support tokens are added.
 
     Notes
     -----
@@ -93,6 +99,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         random_state: int = 42,
         sample_seed: int = 0,
         cache: bool = False,
+        feature_groups: str = "none",
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -107,6 +114,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.random_state = random_state
         self.sample_seed = sample_seed
         self.cache = cache
+        self.feature_groups = feature_groups
 
     def _tensor(self, array: np.ndarray) -> Tensor:
         return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
@@ -114,7 +122,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     @torch.no_grad()
     def fit(self, X, y) -> AnchorClassifier:
         """Fit preprocessing, draw a probe fold, then select and index support rows."""
-        if (not isinstance(self.active_rows, int) or self.active_rows < 1 or self.selection not in SELECTORS
+        if (not isinstance(self.active_rows, int) or self.active_rows < 1 or self.selection not in RULES
+                or self.feature_groups not in ("none", "axis", "joint")
                 or self.readout not in READOUTS or not isinstance(self.probe_rows, int) or self.probe_rows < 1
                 or not isinstance(self.metric_steps, int) or self.metric_steps < 0
                 or self.penalty <= 0 or not np.isfinite(self.penalty)):
@@ -143,19 +152,26 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.support_slots_ = self.unique_support_ = min(n, self.active_rows)
         self.memory_, self.order_ = None, None
         self.kv_, self.calibration_ = None, None
+        self.groups_, self.scale_ = None, None
+        self.selected_by_ = "full"
         if n <= self.active_rows:
             self.ids_ = torch.arange(n, device=self.labels_.device)
             self.probes_ = self.ids_[:0]
         else:
-            self.ids_, self.probes_ = reserved_selection(
+            plan = AnchorPlan.build(
                 self.support_, self.labels_, engine.n_classes_, self.support_slots_, self.sample_seed,
                 self.probe_rows, self.selection,
             )
+            self.ids_, self.probes_, self.selected_by_ = plan.ids, plan.probes, plan.effective
+            if self.feature_groups != "none" and len(plan.ids) + len(plan.probes) < n:
+                self.groups_ = RankGroups.fit(
+                    self.support_, self.labels_, engine.n_classes_, plan.ids, plan.probes, self.sample_seed,
+                )
             if self.readout == "hold":
                 # Reserve the same rows for the matched control but never execute them.
                 self.probes_ = self.probes_[:0].clone()
             elif self.readout != "temp":
-                self._build_index()
+                self._build_index(plan.order)
         if self.cache:
             self._prefill()
         return self
@@ -165,18 +181,33 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         x = self.support_[torch.cat((self.ids_, self.probes_))]
         self.kv_, raw = AnchorKV.prefill(
             engine.model_, x, self.labels_[self.ids_], engine.inference_config_, engine.n_classes_, self.precision_,
+            extra_groups=self._extra(x, fit=True),
         )
         if len(self.probes_):
             self.calibration_ = self._calibrate(raw / engine.softmax_temperature)
 
-    def _build_index(self) -> None:
+    def _extra(self, target: Tensor, fit: bool = False) -> Tensor | None:
+        if self.groups_ is None:
+            return None
+        col = self.engine_.model_.col_embedder
+        width = col.feature_group_size if col.feature_group else 1
+        if self.scale_ is None and not fit:
+            return self.groups_.retrieve(target, len(self.ids_), width, self.feature_groups)
+        data = self.groups_.features(target, width, self.feature_groups)
+        if fit:
+            self.scale_ = GroupScale.fit(data, len(self.ids_))
+        return self.scale_.transform(data)
+
+    def _build_index(self, order: ConditionalOrder | None = None) -> None:
         cls = self.engine_.n_classes_
         memory = RetrievalCalibration.fit(
             self.support_, self.labels_, cls, self.ids_, self.probes_, self.sample_seed,
-            self.metric_steps, self.readout in ("axis", "conditional"),
+            self.metric_steps, order is None and self.readout in ("axis", "conditional"),
         )
+        if order is not None and self.readout in ("axis", "conditional"):
+            memory.column = order.first
         if self.readout == "conditional" and memory.column is not None:
-            self.order_ = ConditionalOrder.fit(
+            self.order_ = order or ConditionalOrder.fit(
                 self.support_[memory.visible], self.labels_[memory.visible], cls, self.sample_seed, memory.column,
             )
             # There is no single-axis feature in the conditional model.
@@ -192,6 +223,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             tensors += [self.memory_.visible, *[v for v in vars(self.memory_.memory).values() if isinstance(v, Tensor)]]
         if self.calibration_ is not None:
             tensors.append(self.calibration_.weights)
+        if self.groups_ is not None:
+            tensors.extend((self.groups_.x, self.groups_.y))
+        if self.scale_ is not None:
+            tensors.extend((self.scale_.mean, self.scale_.scale))
         used = sum({t.untyped_storage().data_ptr(): t.untyped_storage().nbytes() for t in tensors}.values())
         return used + (self.kv_.storage_bytes if self.kv_ is not None else 0)
 
@@ -206,12 +241,12 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         x, y = self.support_, self.labels_
         engine = self.engine_
         if self.kv_ is not None:
-            raw = self.kv_.logits(engine.model_, query, engine.inference_config_)
+            raw = self.kv_.logits(engine.model_, query, engine.inference_config_, extra_groups=self._extra(query))
             return raw / engine.softmax_temperature
         rows = torch.cat((x[self.ids_], x[self.probes_], query))
         logits = tiled_logits(
             engine.model_, rows[None], y[self.ids_][None], engine.inference_config_,
-            engine.n_classes_, self.precision_,
+            engine.n_classes_, self.precision_, extra_groups=self._extra(rows),
         )
         return logits[0].float() / engine.softmax_temperature
 

@@ -32,6 +32,7 @@ from _selective_splits import SUITES, iter_tables
 from eval_selective import OFFICIAL, RESULTS
 from tabicl import TabICLClassifier
 from tabicl._model._active import cyclic_indices
+from tabicl._model._anchor_policy import RULES
 from tabicl._model._metric import MetricMemory
 from tabicl._model._support_value import _contest, row_value
 from tabicl._model._selective_cache import storage_bytes
@@ -57,9 +58,12 @@ SUBSETS = {
     for kind, thinning in (("sample", "random"), ("impact", "value")) for encoder in PRECISIONS
 }
 TILED.update(SUBSETS)
+ANCHOR_GROUPS = {
+    "input": "axis", "inputkv": "axis", "inputraw": "axis", "joint": "joint", "jointkv": "joint",
+}
 ANCHORS = {
     f"a1_{rule}_{mode}_{limit}_{encoder}": (rule, mode, limit, encoder)
-    for rule in ("sample", "impact", "spread", "blend") for mode in (*READOUTS, "condkv")
+    for rule in RULES for mode in (*READOUTS, "condkv", *ANCHOR_GROUPS)
     for limit in (256, 512, 1024, 1536, 2048, 4096, 8192) for encoder in PRECISIONS
 }
 REGIONS = ("regions", "regions_cache")
@@ -132,9 +136,10 @@ def _new(method: str, args: argparse.Namespace, seed: int):
     if method in ANCHORS:
         selection, mode, limit, encoder = ANCHORS[method]
         common.pop("n_estimators")
+        readout = mode if mode in READOUTS else ("hold" if mode == "inputraw" else "conditional")
         return AnchorClassifier(
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
-            readout="conditional" if mode == "condkv" else mode, cache=mode == "condkv",
+            readout=readout, cache=mode.endswith("kv"), feature_groups=ANCHOR_GROUPS.get(mode, "none"),
             encoder=encoder, sample_seed=seed, **common,
         )
     if method in TILED:

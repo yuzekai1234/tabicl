@@ -49,7 +49,13 @@ class RankGroups:
     @torch.no_grad()
     def retrieve(self, x: Tensor, k: int, width: int, mode: str) -> Tensor:
         """Form K-normalized local evidence for existing K, P and Q rows."""
-        if not 0 < k <= len(x) or width < 1:
+        data = self.features(x, width, mode)
+        return GroupScale.fit(data, k).transform(data)
+
+    @torch.no_grad()
+    def features(self, x: Tensor, width: int, mode: str) -> Tensor:
+        """Read local votes without standardizing on production queries."""
+        if not len(x) or width < 1:
             raise ValueError("Invalid group or context shape")
         y = self.y
         gen = torch.Generator(device=x.device).manual_seed(self.seed + 7)
@@ -57,7 +63,7 @@ class RankGroups:
             y = y[torch.randperm(len(y), generator=gen, device=y.device)]
         c = self.classes if self.classes > 2 else 1
         if mode == "zero":
-            return x.new_zeros(1, len(x), c, width)
+            return x.new_zeros(len(x), c, width)
         if mode == "code":
             j = self.order.first
             values = self.x[:, j].reshape(1, -1).contiguous().sort().values
@@ -77,5 +83,24 @@ class RankGroups:
                 raise ValueError("Unknown grouping rule")
             values = list(terms.values())
             data = torch.stack([values[i % len(values)][:, -c:] for i in range(width)], -1)
+        return data
+
+
+@dataclass
+class GroupScale:
+    """Normalization shared across predictions, fitted only on the K real rows."""
+
+    mean: Tensor
+    scale: Tensor
+
+    @classmethod
+    def fit(cls, data: Tensor, k: int) -> GroupScale:
+        """Estimate the population mean and scale on the active prefix."""
+        if data.ndim != 3 or not 0 < k <= len(data):
+            raise ValueError("Invalid group or context shape")
         std, mean = torch.std_mean(data[:k], dim=0, correction=0)
-        return ((data - mean) / std.clamp_min(1e-4)).clamp(-6, 6)[None]
+        return cls(mean, std.clamp_min(1e-4))
+
+    def transform(self, data: Tensor) -> Tensor:
+        """Return clipped feature groups with a single view dimension."""
+        return ((data - self.mean) / self.scale).clamp(-6, 6)[None]

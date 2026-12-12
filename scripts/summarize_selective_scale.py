@@ -79,7 +79,7 @@ def _validate(raw: pd.DataFrame, args: dict) -> pd.DataFrame:
         raise ValueError("Missing calibration cost or unexpected probe rows")
     for row in raw[anchors].itertuples():
         _, _, readout, limit, _ = row.method.split("_")
-        count = min(int(limit), max(1, (row.n - row.k) // 3)) if readout != "hold" else 0
+        count = 0 if readout in ("hold", "inputraw") else min(int(limit), max(1, (row.n - row.k) // 3))
         if row.probes != count or row.contexts != 1 or row.unique_support != row.k:
             raise ValueError("Invalid single-context probe or support count")
     metrics = QUALITY + (TIMES if timed else [])

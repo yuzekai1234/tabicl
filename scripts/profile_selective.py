@@ -33,12 +33,12 @@ from _selective_splits import LONGDEV, iter_tables
 from benchmark_selective_scale import OFFICIAL, RESULTS, _new, _resolve
 from study_selective_anchor import DeepLedger
 from tabicl import TabICLClassifier
-from tabicl._model import _anchor_calibration, _anchor_order, _anchor_selection
+from tabicl._model import _anchor_calibration, _anchor_groups, _anchor_order, _anchor_policy, _anchor_selection
 from tabicl._model import _partition_plan, _support_value, _tiled_context
 from tabicl._model.interaction import RowInteraction
 from tabicl._sklearn import classifier
 from tabicl.selective import AnchorClassifier, PartitionClassifier
-from tabicl.selective import _anchor_classifier, _partition_classifier
+from tabicl.selective import _partition_classifier
 
 
 # ---- Resource attribution
@@ -82,10 +82,14 @@ class _Timer:
             ("thin", _partition_plan, "thin_partition"),
             ("influence", _support_value, "row_value"),
             ("influence", _anchor_selection, "row_value"),
-            ("selection", _anchor_classifier, "reserved_selection"),
+            ("selection", _anchor_policy.AnchorPlan, "build"),
+            ("input_fit", _anchor_groups.RankGroups, "fit"),
+            ("input_votes", AnchorClassifier, "_extra"),
             ("index", AnchorClassifier, "_build_index"),
             ("metric", _anchor_calibration.MetricMemory, "fit"),
             ("primary", _anchor_calibration, "column_scale_gain"),
+            ("primary", _anchor_policy, "column_scale_gain"),
+            ("primary", _anchor_groups, "column_scale_gain"),
             ("secondary", _anchor_order.ConditionalOrder, "fit"),
             ("queries", AnchorClassifier, "_query"),
             ("correct", AnchorClassifier, "_correct"),
@@ -132,6 +136,8 @@ def _measure(cfg: argparse.Namespace, data: tuple, name: str, count: int) -> dic
     with ExitStack() as stack:
         profile.track(stack)
         estimator = _new(method, args, seed)
+        if isinstance(estimator, AnchorClassifier) and estimator.cache:
+            raise ValueError("Stage attribution uses a joint support and query forward. Use scale for KV latency.")
         torch.cuda.reset_peak_memory_stats()
         start = _clock()
         estimator.fit(train, labels)
