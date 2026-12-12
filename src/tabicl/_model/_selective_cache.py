@@ -8,6 +8,7 @@ import torch
 from torch import Tensor
 
 from ._reader import ReaderCache, ResidualReader
+from ._active import choose_active
 from ._selective import stratified_indices
 from .inference_config import InferenceConfig
 from .kv_cache import KVCache, KVCacheEntry
@@ -46,6 +47,7 @@ class SelectiveCache:
         k: int,
         seed: int,
         subtract_active: bool = True,
+        sampling: str = "stratified",
     ) -> SelectiveCache:
         """Encode every labeled support, then cache K deep keys and values per layer."""
         if model.training or x.ndim != 2 or y.ndim != 1 or len(x) != len(y):
@@ -54,12 +56,15 @@ class SelectiveCache:
         count = len(classes)
         if not 2 <= count <= model.max_classes or not torch.equal(classes, torch.arange(count, device=y.device)):
             raise ValueError("Use contiguous native class IDs starting at zero")
-        ids = stratified_indices(y.long(), min(k, len(y)), seed)
         columns = KVCache()
         hidden = model.col_embedder.forward_with_cache(
             x[None], columns, y_train=y.float()[None], store_cache=True, mgr_config=config.COL_CONFIG
         )
         keys = model.row_interactor(hidden, mgr_config=config.ROW_CONFIG).to(x.device)
+        if sampling == "stratified":
+            ids = stratified_indices(y.long(), min(k, len(y)), seed)
+        else:
+            ids = choose_active(keys[0], y.long(), min(k, len(y)), seed, sampling)
         amp = config.ICL_CONFIG.use_amp
         with torch.autocast(x.device.type, enabled=amp):
             support = model.icl_predictor.prepare_repr_cache(keys.clone(), y[None])

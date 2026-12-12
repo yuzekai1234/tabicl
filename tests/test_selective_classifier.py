@@ -1,0 +1,77 @@
+"""Estimator contracts including feature normalization, class shuffles and independent queries."""
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+from sklearn.base import clone
+
+from tabicl import TabICLClassifier
+from tabicl._model._reader import ResidualReader
+from tabicl._model.tabicl import TabICL
+from tabicl.selective import SelectiveClassifier
+
+
+@pytest.fixture(scope="module")
+def tiny_checkpoint(tmp_path_factory) -> Path:
+    """A local test-only snapshot independent of the official model."""
+    torch.manual_seed(337)
+    cfg = dict(
+        max_classes=5, embed_dim=16, col_num_blocks=2, col_nhead=2, col_num_inds=8, row_num_blocks=2,
+        row_nhead=2, row_num_cls=2, icl_num_blocks=2, icl_nhead=2,
+    )
+    model = TabICL(**cfg)
+    reader = ResidualReader(32, (0, 1), 2, 8)
+    for layer in [*reader.route.values(), *reader.output.values()]:
+        torch.nn.init.normal_(layer.weight, std=0.1)
+    ckpt = tmp_path_factory.mktemp("selective") / "tiny.ckpt"
+    torch.save(dict(config=cfg, state_dict=model.state_dict(),
+                    reader=dict(config=reader.config, state_dict=reader.state_dict()),
+                    selective=dict(mode="reader_delta")), ckpt)
+    return ckpt
+
+
+@pytest.fixture
+def table():
+    """Mix column types and use non-integer labels."""
+    g = np.random.default_rng(9)
+    x = pd.DataFrame({
+        "a": g.normal(size=61), "b": g.choice(["red", "blue", "black"], size=61),
+        "c": g.normal(size=61), "d": g.random(61),
+    })
+    x.loc[[1, 56], "d"] = np.nan
+    y = np.tile(["z", "a", "b"], 17)
+    return x.iloc[:51], y, x.iloc[51:]
+
+
+@pytest.mark.parametrize("sampling", ["stratified", "cells", "coverage", "conflict"])
+def test_cached_predictions(tiny_checkpoint, table, sampling):
+    """Both inference paths must unshuffle the same classes and handle unseen query subsets."""
+    x, y, test = table
+    estimator = SelectiveClassifier(
+        tiny_checkpoint, active_rows=19, sampling=sampling, n_estimators=4, device="cpu", sample_seed=121,
+    )
+    cached = clone(estimator).set_params(cache=True).fit(x, y)
+    estimator.fit(x, y)
+    assert estimator.cache_bytes_ == 0 < cached.cache_bytes_
+    assert list(cached.classes_) == ["a", "b", "z"]
+    expected = estimator.predict_proba(test)
+    np.testing.assert_allclose(cached.predict_proba(test), expected, atol=2e-5)
+    np.testing.assert_allclose(cached.predict_proba(test.iloc[[4]]), expected[[4]], atol=2e-5)
+    np.testing.assert_allclose(expected.sum(-1), 1., atol=1e-6)
+    np.testing.assert_array_equal(cached.predict(test), cached.classes_[expected.argmax(-1)])
+
+
+@pytest.mark.parametrize("cache", [False, True])
+def test_full_coverage_delegates(tiny_checkpoint, table, cache):
+    """Support counts within the active budget should use the original estimator."""
+    x, y, test = table
+    actual = SelectiveClassifier(tiny_checkpoint, active_rows=51, cache=cache, device="cpu").fit(x, y)
+    expected = TabICLClassifier(
+        model_path=tiny_checkpoint, allow_auto_download=False, kv_cache=cache, device="cpu",
+        use_amp=False, use_fa3=False, n_estimators=2,
+    ).fit(x, y)
+    np.testing.assert_allclose(actual.predict_proba(test), expected.predict_proba(test), atol=1e-6)
+    assert (actual.cache_bytes_ > 0) == cache

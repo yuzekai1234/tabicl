@@ -1,0 +1,176 @@
+"""Scikit-learn interface for the experimental full-memory reader."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import torch
+from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.utils.validation import check_is_fitted
+
+from tabicl import TabICLClassifier
+from tabicl._model._reader import ResidualReader
+from tabicl._model._selective import RowMemory, predict_rows
+from tabicl._model._selective_cache import SelectiveCache, storage_bytes
+from tabicl._model.tabicl import TabICL
+from tabicl._sklearn.sklearn_utils import validate_data
+
+
+class _Engine(TabICLClassifier):
+    """Load both components in one read, retaining the upstream feature transformations."""
+
+    def _load_model(self) -> None:
+        path = Path(self.model_path)
+        state = torch.load(path, map_location="cpu", weights_only=True)
+        if "reader" not in state or "selective" not in state:
+            raise ValueError("A trained reader checkpoint from scripts/train_selective.py is required")
+        self.model_path_, self.model_config_ = path, state["config"]
+        self.model_ = TabICL(**self.model_config_)
+        self.model_.load_state_dict(state["state_dict"])
+        self.model_.eval()
+        self.reader_ = ResidualReader(**state["reader"]["config"])
+        self.reader_.load_state_dict(state["reader"]["state_dict"])
+        self.reader_.to(self.device_).eval()
+        self.mode_ = state["selective"]["mode"]
+        if self.mode_ not in ("reader_delta", "reader_all", "reader_hybrid"):
+            raise ValueError("Unknown reader mode")
+
+
+class SelectiveClassifier(ClassifierMixin, BaseEstimator):
+    """Read a full support table with at most K deep support states per view.
+
+    Parameters
+    ----------
+    model_path : str or pathlib.Path
+        A local classification snapshot with a trained residual reader.
+    active_rows : int, default=2048
+        Upper bound on deep support rows in each view. At or below this
+        size the model uses the original dense forward.
+    sampling : {"stratified", "cells", "conflict", "coverage"}
+        Active set construction using only support data.
+    n_estimators : int, default=2
+        Number of original TabICL views. Each view has its own memory.
+    cache : bool, default=False
+        Build column and selective key/value caches during fit.
+    device : str, optional
+        Torch device; use "cuda" for the A800 evaluation recipe.
+    use_amp : bool, default=False
+        Enable mixed precision. FP32 is the reference quality setting.
+    random_state : int, default=42
+        Seed for the original preprocessing and ensemble views.
+    sample_seed : int, default=0
+        Seed for active support selection, independent of query order.
+    """
+
+    def __init__(
+        self,
+        model_path: str | Path,
+        active_rows: int = 2048,
+        sampling: str = "stratified",
+        n_estimators: int = 2,
+        cache: bool = False,
+        device: str | None = None,
+        use_amp: bool = False,
+        random_state: int = 42,
+        sample_seed: int = 0,
+    ):
+        self.model_path = model_path
+        self.active_rows = active_rows
+        self.sampling = sampling
+        self.n_estimators = n_estimators
+        self.cache = cache
+        self.device = device
+        self.use_amp = use_amp
+        self.random_state = random_state
+        self.sample_seed = sample_seed
+
+    @torch.no_grad()
+    def fit(self, X, y) -> SelectiveClassifier:
+        """Fit preprocessing on support only. No model parameters are optimized."""
+        if not isinstance(self.active_rows, int) or self.active_rows < 1 or self.n_estimators < 1:
+            raise ValueError("active_rows and n_estimators must be positive integers")
+        if self.sampling not in ("stratified", "cells", "conflict", "coverage"):
+            raise ValueError("Unknown active-row sampling method")
+        if not 2 <= len(np.unique(y)) <= 10:
+            raise ValueError("Only native classification with 2 to 10 classes is supported")
+        self.dense_ = len(y) <= self.active_rows
+        engine = _Engine(
+            model_path=self.model_path, device=self.device, n_estimators=self.n_estimators,
+            kv_cache=self.cache and self.dense_, allow_auto_download=False, support_many_classes=False,
+            use_amp=self.use_amp, use_fa3=False, random_state=self.random_state,
+        ).fit(X, y)
+        if engine.mode_ == "reader_all" and self.sampling != "stratified":
+            raise ValueError("Direct-only reader snapshots use stratified sampling")
+        self.engine_ = engine
+        self.classes_, self.n_features_in_ = engine.classes_, engine.n_features_in_
+        if hasattr(engine, "feature_names_in_"):
+            self.feature_names_in_ = engine.feature_names_in_
+        elif hasattr(self, "feature_names_in_"):
+            del self.feature_names_in_
+        self.caches_ = {}
+        if self.cache and not self.dense_:
+            for key, (xs, ys) in engine.ensemble_generator_.transform(X=None, mode="train").items():
+                self.caches_[key] = [
+                    SelectiveCache.prefill(
+                        engine.model_, engine.reader_, self._tensor(x), self._tensor(y_view), engine.inference_config_,
+                        self.active_rows, self.sample_seed, engine.mode_ != "reader_all", self.sampling,
+                    )
+                    for x, y_view in zip(xs, ys)
+                ]
+        return self
+
+    def _tensor(self, x: np.ndarray) -> torch.Tensor:
+        return torch.as_tensor(x, device=self.engine_.device_, dtype=torch.float32)
+
+    @property
+    def cache_bytes_(self) -> int:
+        """Count tensor storage in model caches, excluding estimator weights and preprocessing."""
+        check_is_fitted(self, "engine_")
+        if self.dense_ and self.engine_.model_kv_cache_:
+            return sum(
+                storage_bytes([*c.col_cache.kv.values(), *c.icl_cache.kv.values()], c.row_repr)
+                for c in self.engine_.model_kv_cache_.values()
+            )
+        return sum(c.storage_bytes for group in self.caches_.values() for c in group)
+
+    @torch.no_grad()
+    def predict_proba(self, X) -> np.ndarray:
+        """Predict independent query probabilities with upstream class unshuffling and temperature."""
+        check_is_fitted(self, "engine_")
+        engine = self.engine_
+        if self.dense_:
+            return engine.predict_proba(X)
+        X = validate_data(engine, X, reset=False, dtype=None, skip_check_array=True)
+        transformed = engine.X_encoder_.transform(X)
+        gen = engine.ensemble_generator_
+        views = gen.transform(transformed, mode="test" if self.caches_ else "both")
+        outputs = []
+        for key, data in views.items():
+            for i, (x, order) in enumerate(zip(data[0], gen.class_shuffles_[key])):
+                if self.caches_:
+                    logits = self.caches_[key][i].logits(
+                        engine.model_, engine.reader_, self._tensor(x), engine.inference_config_
+                    )
+                else:
+                    memory = RowMemory.encode(
+                        engine.model_, self._tensor(x), self._tensor(data[1][i]),
+                        engine.inference_config_, engine.n_classes_,
+                    )
+                    amp = engine.inference_config_.ICL_CONFIG.use_amp
+                    method = engine.mode_ if self.sampling == "stratified" else f"reader_{self.sampling}"
+                    with torch.autocast(memory.keys.device.type, enabled=amp):
+                        logits = predict_rows(
+                            engine.model_.icl_predictor, memory, method, self.active_rows,
+                            self.sample_seed, reader=engine.reader_,
+                        )
+                    del memory
+                outputs.append(logits.cpu().numpy()[:, order])
+        logits = np.mean(outputs, axis=0)
+        p = engine.softmax(logits, axis=-1, temperature=engine.softmax_temperature)
+        return p / p.sum(axis=1, keepdims=True)
+
+    def predict(self, X) -> np.ndarray:
+        """Predict labels in the original class order."""
+        check_is_fitted(self, "engine_")
+        return self.classes_[self.predict_proba(X).argmax(axis=1)]
