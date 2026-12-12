@@ -91,3 +91,38 @@ python scripts/report_selective_transfer.py --native a226_trace --out report_226
 如果某任务发生显存、输入或指标异常，保留该失败和具体分母，修复工程问题后按原口径单独重跑，
 不按结果调整预算、替换样本或另选最好种子。独立成绩不能用于调整此方案的超参数。
 新实验如接触过这些分数，需明确标为事后分析，不能宣称对同一批表作第二次盲测。
+
+## 补充机制对照
+
+提交 9d7d88d、fefaf31。以下两组在 a226 执行期间制定，已检查设备负载、形状、
+进度和运行状态，尚未读取任何独立预测得分。这两组不改变最初六组，也不产生新的主方法。
+按相同的 47 表、71 划分、四分之一支持行、前三个种子执行。预先规定分来源和分套件的
+平均配对差与表级分布。比较很多，区间只作描述。若遇工程故障则保持相同预算复测并披露。
+
+- a228_channels 用与主方案完全相同的输入特征、行顺序、末端浅层 logits、神经先验修正。
+  仅改变写入向量的来源。比较原先的写回、关闭写回、仅在写入端打乱 U 的标签。
+  又从 U 均匀抽取嵌套的 K、2K 行分别重建写入路径，和全部 U 比较。最后在同一地址表
+  和相同半折上分别重新估计只用树、只用查找、只用近邻、去掉近邻、去掉排序、去掉等值
+  证据的浅层分数。完整重算必须与原分数一致。先检验全写入相对关闭和标签置换的收益，
+  再看数量、查找与树各自的增量。不能由置换损失单独推出正确写入优于关闭。
+- a229_boost 将 a154 的 XGBoost GPU hist 作为额外监督学习器。全部比较固定深度 6、
+  学习率 0.1、最后第 256 轮，同一个预处理视图。在 N 上训练的外部模型只给查询打分，
+  比较单独使用、配全量深层、配原始 K、配 K 和额外列组、再配主方案写回。另一个模型
+  只在 U 上训练，才可以给 K 和 Q 同时打分。比较相同 U 模型参与输出时开启和关闭写回，
+  以及只替换写入、保留主方案原始末端分数。预计若同一写入方法能作用于外部学习器，
+  可以分别分析后验预测器本身和写入方式。共用计算的归因运行不提供端到端加速证据。
+
+```sh
+RUNNER=study_selective_write_sources GPUS=1 bash scripts/study_selective.sh a228_dev --suites longdev --reader \
+    paired --profiles 1/4 --sample_seeds 17 71 209
+python scripts/study_selective_write_sources.py --name a228_dev --summary st228_dev
+RUNNER=study_selective_boost_write GPUS=1 bash scripts/study_selective.sh a229_dev --suites longdev --reader \
+    paired --profiles 1/4 --sample_seeds 17 71 209
+python scripts/study_selective_boost_write.py --name a229_dev --summary st229_dev
+RUNNER=study_selective_write_sources GPUS=2,3 bash scripts/study_selective.sh a228_channels --suites tabarena \
+    talent --reader paired --profiles 1/4 --sample_seeds 17 71 209
+python scripts/study_selective_write_sources.py --name a228_channels --summary st228_channels
+RUNNER=study_selective_boost_write GPUS=2,3 bash scripts/study_selective.sh a229_boost --suites tabarena \
+    talent --reader paired --profiles 1/4 --sample_seeds 17 71 209
+python scripts/study_selective_boost_write.py --name a229_boost --summary st229_boost
+```
