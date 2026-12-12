@@ -9,7 +9,7 @@ into the native row space before the first in-context block.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import torch
 from torch import Tensor
@@ -30,6 +30,11 @@ class OmittedPrior:
     tree: LeafMemory | None
     fit_ids: Tensor
     validation_ids: Tensor
+    # Optional paired address books. The metric, ordered axes, tree and
+    # linear readout still come from U, never from active or probe labels.
+    companion: DistinctIndex | None = None
+    second_offset: Tensor | None = None
+    halves: tuple[Tensor, Tensor] | None = None
 
     @staticmethod
     def _design(index: DistinctIndex, offset: Tensor, tree: LeafMemory | None, x: Tensor) -> dict:
@@ -41,7 +46,15 @@ class OmittedPrior:
     @classmethod
     @torch.no_grad()
     def fit(
-        cls, x: Tensor, y: Tensor, classes: int, seed: int, budget: str, limit: int = 2048, steps: int = 16,
+        cls,
+        x: Tensor,
+        y: Tensor,
+        classes: int,
+        seed: int,
+        budget: str,
+        limit: int = 2048,
+        steps: int = 16,
+        anchors: tuple[Tensor, Tensor] | None = None,
     ) -> OmittedPrior:
         """Use held-out labels inside U to learn reliability of different scales."""
         if len(x) < 256 or y.shape != (len(x),) or limit < 1:
@@ -59,18 +72,71 @@ class OmittedPrior:
         prior = _center((torch.bincount(y[fit].long(), minlength=classes).float() + 1.).log())
         design = cls._design(book, prior, tree, x[holdout])
         reader = Calibration.fit(design, y[holdout], ("pool", "pair", "exact", "tree"), 24.)
-        return cls(book, prior, reader, tree, fit, holdout)
+        if anchors is None:
+            return cls(book, prior, reader, tree, fit, holdout)
+        # Freeze the calibration before reintroducing the holdout to the
+        # address books. Each active row will see only the opposite half.
+        features, labels = anchors
+        if (len(labels) < 2 or labels.shape != (len(features),)
+                or features.shape[1:] != x.shape[1:]):
+            raise ValueError("Expected at least two matching active rows")
+        gen.manual_seed(seed + 143)
+        halves = torch.randperm(len(labels), generator=gen, device=x.device).tensor_split(2)
+        del book, design
+
+        def restore(inside: Tensor) -> tuple[DistinctIndex, Tensor]:
+            z, truth = torch.cat((x, features[inside])), torch.cat((y, labels[inside]))
+            rows = torch.arange(len(z), device=x.device)
+            local = replace(mem, x=z, y=truth, visible=rows)
+            archive = DistinctIndex.build(local, order, "unique", seed, False, inverted_min_keys=1)
+            offset = _center((torch.bincount(truth.long(), minlength=classes).float() + 1.).log())
+            return archive, offset
+
+        first, prior = restore(halves[0])
+        second, offset = restore(halves[1])
+        return cls(first, prior, reader, tree, fit, holdout, second, offset, halves)
 
     @torch.no_grad()
-    def read(self, x: Tensor) -> Tensor:
-        """Predict independent log odds for every row in K, P and Q."""
-        return self.reader.apply(self._design(self.index, self.offset, self.tree, x))
+    def read(self, x: Tensor, active: int = 0) -> Tensor:
+        """Read the active prefix once and average both archives for new rows.
+
+        If active is positive, the first rows must be the complete, ordered K
+        passed to fit. The tree is shared and evaluated only once per row.
+        """
+        if not len(x) or not 0 <= active <= len(x):
+            raise ValueError("Expected a nonempty query and valid active prefix")
+        if self.halves is None:
+            return self.reader.apply(self._design(self.index, self.offset, self.tree, x))
+        if active and sum(map(len, self.halves)) != active:
+            raise ValueError("Cross-read requires the entire active prefix")
+        if self.companion is None or self.second_offset is None:
+            raise ValueError("Incomplete paired archive")
+        terms = {}
+        for book, prior, outside in (
+            (self.index, self.offset, self.halves[1]),
+            (self.companion, self.second_offset, self.halves[0]),
+        ):
+            rows = torch.cat((x[outside], x[active:])) if active else x
+            partial = self._design(book, prior, None, rows)
+            if not terms:
+                terms = {k: v.new_zeros((len(x), v.size(1))) for k, v in partial.items() if k in self.reader.names}
+            for name, out in terms.items():
+                values = partial[name]
+                if active:
+                    out[outside] = values[:len(outside)]
+                    values = values[len(outside):]
+                out[active:].add_(values, alpha=.5)
+        if self.tree is not None:
+            terms.update(self.tree.terms(x))
+        return self.reader.apply(terms)
 
     def tensors(self) -> list[Tensor]:
         """Enumerate the fitted archive. The caller deduplicates storages."""
         values = [self.offset, self.reader.weights, self.fit_ids, self.validation_ids, *self.index.tensors()]
         if self.tree is not None:
             values.extend(self.tree.tensors())
+        if self.halves is not None and self.companion is not None and self.second_offset is not None:
+            values.extend([*self.companion.tensors(), self.second_offset, *self.halves])
         return values
 
 

@@ -32,6 +32,9 @@ TIMES = ["fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib", "cache_mib"
 DIRECT = {
     "hold", "direct", "codesproject", "codesprojectfloor", "codesprojectlocal", "codesprojectonly",
     "codesprojectbase",
+    "codescross", "codescrossshift", "codescrossblend", "codescrossbase",
+    "codescrossfree", "codescrossmix", "codesmix", "codescrosslocal",
+    "codescrossbare",
 }
 
 

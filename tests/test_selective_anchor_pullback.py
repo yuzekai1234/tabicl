@@ -42,3 +42,35 @@ def test_pullback_rank_deficiency(monkeypatch):
         Pullback.fit(h, scores, inverse=0.)
     with pytest.raises(ValueError):
         obj.message(h, scores[:, :2])
+
+
+@pytest.mark.parametrize("budget", ["none", "low"])
+def test_cross_read_excludes_each_active_labels_and_shares_query_reference(budget):
+    from tabicl._model._anchor_posterior import OmittedPrior
+
+    gen = torch.Generator().manual_seed(775)
+    x = torch.randn(549, 8, generator=gen)
+    y = torch.randint(3, (510,), generator=gen)
+    k, seed = 101, 113
+
+    def fit(labels):
+        return OmittedPrior.fit(x[k:510], y[k:], 3, seed, budget, steps=3, anchors=(x[:k], labels))
+
+    prior = fit(y[:k])
+    target = torch.cat((x[:k], x[510:]))
+    z = prior.read(target, k)
+    torch.testing.assert_close(prior.read(x[510:]), z[k:])
+    torch.testing.assert_close(prior.read(x[[536, 520]]), z[k:][[26, 10]])
+    changed = y[:k].clone()
+    inside, outside = prior.halves
+    changed[inside] = (changed[inside] + 1) % 3
+    other = fit(changed)
+    after = other.read(target, k)
+    torch.testing.assert_close(after[inside], z[inside])
+    assert not torch.allclose(after[outside], z[outside])
+    torch.testing.assert_close(other.reader.weights, prior.reader.weights)
+    assert len(prior.tensors()) > len(prior.index.tensors()) + len(prior.companion.tensors())
+    with pytest.raises(ValueError, match="prefix"):
+        prior.read(target, k - 1)
+    with pytest.raises(ValueError, match="active"):
+        OmittedPrior.fit(x[k:510], y[k:], 3, seed, "none", steps=3, anchors=(x[:1], y[:1]))

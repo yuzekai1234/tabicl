@@ -133,7 +133,18 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     row_gain : float, default=0.5
         Scale the posterior innovation applied to both active rows and
         queries before ICL. A zero gain retains the shallow estimate as
-        an output-only control when readout is "posterior".
+        an output-only control with a posterior readout or a score blend.
+    cross_read : bool, default=False
+        After fitting the shallow posterior on omitted records, restore
+        its internal holdout and one half of K to each address book. Active
+        rows look up the opposite half. Other rows average the two reads.
+        Both active halves share a single deep context.
+    prior_shift : bool, default=False
+        Adjust direct logits by the log class-frequency ratio of full
+        versus selected supports. Does not change the native labels.
+    blend : float, default=0
+        Fixed weight of the same shallow logits in a direct readout. Use
+        zero to isolate the contribution of the input-side write.
 
     Notes
     -----
@@ -169,6 +180,9 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         inverted_min_keys: int = 0,
         row_memory: str = "none",
         row_gain: float = .5,
+        cross_read: bool = False,
+        prior_shift: bool = False,
+        blend: float = 0.,
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -193,6 +207,9 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.inverted_min_keys = inverted_min_keys
         self.row_memory = row_memory
         self.row_gain = row_gain
+        self.cross_read = cross_read
+        self.prior_shift = prior_shift
+        self.blend = blend
 
     def _tensor(self, array: np.ndarray | Tensor) -> Tensor:
         return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
@@ -211,7 +228,11 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 or self.feature_groups not in ("none", "axis", "joint", "repeats")
                 or self.preprocessing not in ("official", "device", "codes")
                 or self.row_memory not in ("none", "local", "low", "wide", "deep")
-                or (self.readout == "posterior" and self.row_memory == "none")
+                or not isinstance(self.cross_read, bool) or not isinstance(self.prior_shift, bool)
+                or not isinstance(self.blend, (float, int)) or not 0 <= self.blend <= 1
+                or ((self.prior_shift or self.blend) and self.readout != "direct")
+                or ((self.readout == "posterior" or self.cross_read or self.blend) and self.row_memory == "none")
+                or (self.cross_read and self.active_rows < 2)
                 or not isinstance(self.row_gain, (float, int)) or not np.isfinite(self.row_gain)
                 or (views != 1 and self.preprocessing != "official")
                 or self.leaf_memory not in ("none", *LEAF_BUDGETS)
@@ -264,7 +285,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.groups_, self.scale_ = None, None
         self.lookup_, self.input_tables_ = None, None
         self.probe_lookup_, self.leaves_ = None, None
-        self.repeats_ = None
+        self.repeats_, self.shift_ = None, None
         self.posterior_, self.projection_ = None, None
         self.selected_by_ = "full"
         if n <= self.active_rows:
@@ -280,6 +301,13 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             self.reserved_ = plan.probes
             if self.readout == "direct":
                 self.probes_ = self.probes_[:0].clone()
+            if self.prior_shift:
+                def prevalence(labels: Tensor) -> Tensor:
+                    freq = torch.bincount(labels.long(), minlength=engine.n_classes_)
+                    return (freq + 1.).log()
+
+                delta = prevalence(self.labels_) - prevalence(self.labels_[self.ids_])
+                self.shift_ = delta - delta.mean()
             available = n - len(plan.ids) - len(self.probes_)
             if self.row_memory != "none" and available < 256:
                 raise ValueError("Row memory needs at least 256 omitted support rows")
@@ -303,6 +331,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 budget = "none" if self.row_memory == "local" else self.row_memory
                 self.posterior_ = OmittedPrior.fit(
                     bank_x, bank_y, engine.n_classes_, self.sample_seed, budget, steps=self.metric_steps,
+                    anchors=(self.support_[self.ids_], self.labels_[self.ids_]) if self.cross_read else None,
                 )
             if self.readout == "hold":
                 # Reserve the same rows for the matched control but never execute them.
@@ -407,6 +436,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             tensors.append(self.calibration_.weights)
         if self.posterior_ is not None:
             tensors.extend(self.posterior_.tensors())
+        if self.shift_ is not None:
+            tensors.append(self.shift_)
         if self.projection_ is not None:
             tensors.extend(vars(self.projection_).values())
         if self.groups_ is not None:
@@ -438,7 +469,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     def _message(self, x: Tensor, k: int) -> RowMessage | None:
         if self.posterior_ is None:
             return None
-        return RowMessage(self.posterior_.read(x), k, self.row_gain, None if k else self.projection_)
+        return RowMessage(self.posterior_.read(x, k), k, self.row_gain, None if k else self.projection_)
 
     def _forward(self, query: Tensor) -> tuple[Tensor, Tensor | None]:
         x, y = self.support_, self.labels_
@@ -496,6 +527,12 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             return self.calibration_.apply(self._evidence(query, logits, False, prior))
         p = len(self.probes_)
         if not p:
+            if self.shift_ is not None:
+                logits = logits + self.shift_
+            if self.blend and self.posterior_ is not None:
+                if prior is None or logits.shape != prior.shape:
+                    raise ValueError("The blend requires paired deep and shallow query logits")
+                logits = (1. - self.blend) * logits + self.blend * prior
             return logits
         model = self._calibrate(logits[:p], None if prior is None else prior[:p])
         return model.apply(self._evidence(query, logits[p:], False, None if prior is None else prior[p:]))
@@ -505,7 +542,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         """Predict independent test rows and return probabilities in training label order."""
         check_is_fitted(self, "ids_")
         query = self._query(X)
-        if self.readout == "posterior":
+        if self.readout == "posterior" or self.blend:
             scores = self._correct(query, *self._forward(query))
         else:
             scores = self._correct(query, self._deep(query))

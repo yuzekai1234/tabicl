@@ -111,6 +111,15 @@ ANCHOR_FLOOR.update({name: ("hybrid", "repeats", spec[0]) for name, spec in LEAF
 # and retains exactly the same two-parameter output calibration.
 ROW_MODES = {
     # memory, gain, readout, minimum class quota, omitted axis group
+    "codescross": ("wide", .5, "direct", 2048, "repeats"),
+    "codescrossshift": ("wide", .5, "direct", 2048, "repeats"),
+    "codescrossblend": ("wide", .5, "direct", 2048, "repeats"),
+    "codescrossbase": ("wide", 0., "direct", 2048, "repeats"),
+    "codescrossfree": ("wide", .5, "direct", 0, "repeats"),
+    "codescrossmix": ("wide", .5, "direct", 0, "repeats"),
+    "codesmix": ("wide", .5, "direct", 2048, "repeats"),
+    "codescrosslocal": ("local", .5, "direct", 2048, "repeats"),
+    "codescrossbare": ("wide", .5, "direct", 2048, "none"),
     "codesproject": ("wide", .5, "direct", 0, "repeats"),
     "codesprojectfloor": ("wide", .5, "direct", 2048, "repeats"),
     "codesprojectlocal": ("local", .5, "direct", 0, "repeats"),
@@ -121,6 +130,11 @@ ROW_MODES = {
     "codesposteriorfloor": ("wide", .5, "posterior", 2048, "repeats"),
     "codesdualmemory": ("wide", .5, "unique", 2048, "repeats"),
 }
+BLENDED = {
+    "codescrossblend", "codescrossbase", "codescrossmix", "codesmix",
+    "codescrosslocal", "codescrossbare",
+}
+ADJUSTED = BLENDED | {"codescrossshift"}
 ANCHOR_FLOOR.update({name: ("hybrid", spec[4], spec[2]) for name, spec in ROW_MODES.items()})
 ANCHOR_FLOOR.update({m + "idx": v for m, v in ANCHOR_FLOOR.items() if not m.endswith("raw")})
 ANCHORS = {
@@ -249,7 +263,8 @@ def _new(method: str, args: argparse.Namespace, seed: int):
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
             readout=readout, cache="index" if mode.endswith("idx") else mode.endswith("kv"),
             feature_groups=groups, min_class_rows=floor, representation=representation,
-            row_memory=row_memory, row_gain=gain,
+            row_memory=row_memory, row_gain=gain, cross_read=spec.startswith("codescross"),
+            prior_shift=spec in ADJUSTED, blend=.25 if spec in BLENDED else 0.,
             preprocessing=next((m for m in ("codes", "device") if mode.startswith(m)), "official"),
             leaf_memory=budget, leaf_replay=replay, leaf_graph=graph,
             inverted_min_keys=65536 if spec.endswith(("search", "fast", "scan", "dualmemory")) else 0,

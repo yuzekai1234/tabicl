@@ -509,3 +509,56 @@ def test_posterior_recipe_options(monkeypatch, tiny):
         model = scale._new(method, cfg, 17)
         assert model.readout == readout and model.row_gain == gain
         assert model.min_class_rows == floor and model.row_memory == "wide" and model.cache == "index"
+
+
+@pytest.mark.parametrize("gain, blend", [(.5, .25), (0., .25), (.5, 0.)])
+def test_cross_read_one_context_cache_and_shift(monkeypatch, tiny, gain, blend):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from study_selective_anchor import DeepLedger
+
+    rng = np.random.default_rng(115)
+    x = rng.normal(size=(640, 7))
+    y = rng.choice(3, p=[.65, .23, .12], size=600)
+    recipe = AnchorClassifier(
+        tiny, 149, "guided", "direct", 80, metric_steps=3, device="cpu", sample_seed=19, row_memory="local",
+        feature_groups="repeats", min_class_rows=80, representation="hybrid", use_amp=False,
+        cross_read=True, prior_shift=True, blend=blend, row_gain=gain,
+    )
+    joint = clone(recipe).fit(x[:600], y)
+    cached = clone(recipe).set_params(cache="index").fit(x[:600], y)
+    assert not len(cached.probes_) and cached.cache_bytes_ > cached.kv_.storage_bytes
+    assert joint.posterior_.companion is not None
+    ledger = DeepLedger(joint.engine_.model_.icl_predictor)
+    prob, counts = ledger.measure(lambda: joint.predict_proba(x[600:]))
+    assert counts["support"] == [149] * 2 and counts["query"] == [40] * 2
+    np.testing.assert_allclose(cached.predict_proba(x[600:]), prob, rtol=2e-4, atol=4e-5)
+    np.testing.assert_allclose(cached.predict_proba(x[[611, 606]]), prob[[11, 6]], rtol=2e-4, atol=4e-5)
+    with torch.no_grad():
+        query = cached._query(x[600:])
+        deep, shallow = cached._forward(query)
+        total = torch.bincount(joint.labels_.long(), minlength=3)
+        kept = torch.bincount(joint.labels_[joint.ids_].long(), minlength=3)
+        expected = (1. - blend) * (deep + ((total + 1.) / (kept + 1.)).log()) + blend * shallow
+        torch.testing.assert_close(cached._correct(query, deep, shallow).softmax(1), expected.softmax(1))
+    cached.set_params(active_rows=600).fit(x[:600], y)
+    assert cached.shift_ is None and cached.posterior_ is None
+    assert np.isfinite(cached.predict_proba(x[600:])).all()
+    for config in (dict(row_memory="none"), dict(blend=1.1), dict(readout="posterior"), dict(cross_read=1)):
+        with pytest.raises(ValueError):
+            clone(recipe).set_params(**config).fit(x[:600], y)
+
+
+def test_cross_read_recipe(monkeypatch, tiny):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import benchmark_selective_scale as scale
+
+    args = Namespace(target=8192, ckpt=tiny, seed=42)
+    for mode, gain, factor, shift in (
+        ("cross", .5, 0., False), ("crossshift", .5, 0., True), ("crossblend", .5, .25, True),
+        ("crossbase", 0., .25, True), ("mix", .5, .25, True),
+    ):
+        method, cfg = scale._resolve(args, f"a1_guided_codes{mode}idx_4096_first/1/f25", 31287, "amp")
+        model = scale._new(method, cfg, 17)
+        assert model.readout == "direct" and model.row_gain == gain
+        assert model.cross_read == (mode != "mix") and model.blend == factor and model.prior_shift == shift
+        assert model.min_class_rows == 2048 and model.row_memory == "wide" and model.cache == "index"
