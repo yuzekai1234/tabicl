@@ -2,6 +2,8 @@
 
     RUNNER=study_selective_stress GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a179_stress
 
+Pass --structured for string categories, equal keys with conflicting labels,
+query-only levels and classes that occur only a handful of times.
 Checks resource limits only. Random inputs are regenerated identically for
 each method and never treated as evidence of prediction quality or speedup.
 The estimator, dtype, cache policy and synchronization follow the real run.
@@ -36,14 +38,28 @@ POINTS = (
 )
 
 
-def _table(shape: tuple[int, ...], seed: int) -> tuple[pd.DataFrame, np.ndarray, pd.DataFrame]:
+def _table(
+    shape: tuple[int, ...], seed: int, structured: bool = False,
+) -> tuple[pd.DataFrame, np.ndarray, pd.DataFrame]:
     n, q, d, c = shape
     rng = np.random.default_rng(seed)
     x = rng.standard_normal((n + q, d), dtype=np.float32)
     x[:, 0] = rng.integers(0, 64, n + q)
     x[::133, -1] = np.nan
+    y = rng.integers(0, c, n)
+    if structured:
+        x[:, 1] = rng.integers(0, 2048, n + q)
+        x[n::7, 0] = 70
+        x[1:n:5] = x[:n - 1:5]
+        if c > 2:
+            y = rng.integers(0, c - 1, n)
+            y[:5] = c - 1
     frame = pd.DataFrame(x)
-    return frame.iloc[:n], rng.integers(0, c, n), frame.iloc[n:]
+    if structured:
+        frame.columns = [f"x{j}" for j in range(d)]
+        frame["x0"] = pd.Categorical(frame["x0"].astype(int).astype(str))
+        frame["x1"] = frame["x1"].astype(int).astype(str)
+    return frame.iloc[:n], y, frame.iloc[n:]
 
 
 def _jobs(shards: int, points: list[str], shapes: list[int]) -> list[list[tuple]]:
@@ -73,6 +89,7 @@ def main() -> None:
     parser.add_argument("--shards", type=int, default=1)
     parser.add_argument("--points", nargs="+", default=POINTS)
     parser.add_argument("--shapes", type=int, nargs="+", choices=range(len(SHAPES)), default=range(len(SHAPES)))
+    parser.add_argument("--structured", action="store_true", help="Test mixed types, ties and rare classes")
     args = parser.parse_args()
     if not 0 <= args.shard < args.shards or not args.name.replace("_", "").isalnum():
         parser.error("Invalid shard or run name")
@@ -87,11 +104,11 @@ def main() -> None:
             torch.cuda.empty_cache()
             n, q, d, c = shape = SHAPES[index]
             method, spec = _resolve(cfg, point, n, "amp")
-            record = dict(shape=index, n=n, q=q, d=d, classes=c, point=point)
+            record = dict(shape=index, structured=args.structured, n=n, q=q, d=d, classes=c, point=point)
             print("BEGIN", record, flush=True)
             start = time.perf_counter()
             try:
-                stats, prob, classes = _measure(spec, method, 17, *_table(shape, cfg.seed))
+                stats, prob, classes = _measure(spec, method, 17, *_table(shape, cfg.seed, args.structured))
                 if (len(classes) != c or prob.shape != (q, c) or not np.allclose(prob.sum(1), 1, atol=2e-5)
                         or (prob < 0).any() or stats["repeat_diff"] > 2e-3):
                     raise ValueError("Invalid output, class count, or repeat consistency")
