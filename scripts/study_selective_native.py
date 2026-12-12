@@ -8,7 +8,9 @@ A800, conda tabicl. Example on development only:
 Run the same script with --suites tabarena talent for a locked evaluation.
 The default uses R from U. Use --reader fold to fit K logits on complementary
 labels, --reader paired to isolate the active projection as well.
-Add --memory local to exclude trees. Each baseline and each K mask are shared across paired interventions.
+Add --memory local to exclude trees. Add --original_delta to also evaluate
+the frozen a16 reader and full-table row encoding on exactly the same IDs.
+Each baseline and each K mask are shared across paired interventions.
 This is an accuracy and layer accounting study. Use queue_selective_transfer.py
 for end-to-end latency of independent estimators.
 """
@@ -16,6 +18,7 @@ for end-to-end latency of independent estimators.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
 import csv
 import hashlib
 import json
@@ -25,13 +28,18 @@ import re
 
 import numpy as np
 import pandas as pd
+import torch
+from torch import Tensor
 
 import benchmark_selective_scale as scale
 import eval_clf as bench
 import study_selective_anchor as anchor
+import study_selective_fair as fair
 import study_selective_loo as study
 import summarize_selective_scale as report
 from study_selective_label_source import _verify
+from tabicl._model._selective import read_context
+from tabicl._model._tiled_context import tiled_rows
 
 
 # ---- Frozen modalities and data roles
@@ -74,11 +82,52 @@ def _tasks(args: argparse.Namespace) -> list[list[dict]]:
 
 def _manifest(args: argparse.Namespace, jobs: list[dict]) -> dict:
     meta = scale._fingerprint(args, jobs)
+    if args.original_delta:
+        meta["hashes"][str(anchor.READER)] = hashlib.sha256(anchor.READER.read_bytes()).hexdigest()
     meta["tables"] = [(r["suite"], r["dataset"]) for r in jobs]
     for name in ["native", "loo", "label_source", "anchor", "evidence", "fair"]:
         path = CHECKOUT / "scripts" / f"study_selective_{name}.py"
         meta["hashes"][str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
     return meta
+
+
+# ---- Optional controls using every full-table row embedding
+ORIGINAL = ("global", "delta")
+
+
+def _with_original(args: argparse.Namespace, batch: tuple) -> Iterator[tuple]:
+    """Cache only the common encoder for these two controls. Each runs its own 12 deep blocks."""
+    memory = None
+
+    def methods(
+        cfg: argparse.Namespace, clf, x: Tensor, y: Tensor, seed: int, ids: Tensor, probes: Tensor,
+        ledger: anchor.DeepLedger, teacher: Tensor, dense_cost: dict,
+    ) -> Iterator[tuple]:
+        nonlocal memory
+        yield from study._methods(cfg, clf, x, y, seed, ids, probes, ledger, teacher, dense_cost)
+        n, c = len(y), clf.n_classes_
+        model = clf.model_.icl_predictor
+        amp = clf.inference_config_.ICL_CONFIG.use_amp
+        if memory is None:
+            rows = tiled_rows(clf.model_, x[None], y[None], clf.inference_config_, cfg.encoder)
+            with torch.autocast(x.device.type, enabled=amp):
+                support = model.prepare_repr_cache(rows[:, :n].clone(), y[None])
+            memory = (support, rows[:, :n], rows[:, n:], anchor._reader(x.device))
+        support, keys, queries, reader = memory
+
+        def baseline(delta: bool) -> Tensor:
+            with torch.autocast(x.device.type, enabled=amp):
+                if delta:
+                    pred = reader(model, support, keys, queries, ids[None])[:, :, :c]
+                else:
+                    pred = read_context(model, support[:, ids], queries, c)
+            return pred[0].float() / clf.softmax_temperature
+
+        for tag in ORIGINAL:
+            prediction, cost = ledger.measure(lambda: baseline(tag == "delta"))
+            yield tag, prediction, cost
+
+    return fair._outputs(args, batch, args.sample_seeds, methods, study._choose, study._view)
 
 
 # ---- Keep query labels strictly in scoring
@@ -102,7 +151,8 @@ def _run(args: argparse.Namespace) -> None:
                     raise ValueError("Duplicate split")
                 seen.add(split)
                 batch = (name, split, xtr, ytr, xte)
-                cases = study._outputs(args, batch, args.sample_seeds)
+                cases = (_with_original(args, batch) if args.original_delta
+                         else study._outputs(args, batch, args.sample_seeds))
                 row_key = scale._key(suite, name, split, tr, te)
                 classes = np.unique(np.concatenate((ytr, yte)))
                 for details, pred, labels in cases:
@@ -181,9 +231,11 @@ def _paired(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     test = df[df.strategy != "dense"].copy()
     test["sample_seed"] = test.trial
     test["point"] = test.strategy.str.removeprefix("sample_")
-    expected = len(cfg["sample_seeds"]) * len(cfg["profiles"]) * len(study.MODES)
+    extra = ORIGINAL if cfg.get("original_delta") else ()
+    modes = study.MODES + extra
+    expected = len(cfg["sample_seeds"]) * len(cfg["profiles"]) * len(modes)
     if (len(full) != len(df[INDEX].drop_duplicates()) or full.duplicated(INDEX).any()
-            or len(test) != expected * len(full) or set(test.point) != set(study.MODES)
+            or len(test) != expected * len(full) or set(test.point) != set(modes)
             or set(test.sample_seed) != set(cfg["sample_seeds"]) or set(test.profile) != set(cfg["profiles"])
             or test.duplicated([*MASK, "point"]).any() or test.groupby(MASK).active_sha.nunique().max() != 1):
         raise ValueError("Missing arm or changed active IDs")
@@ -201,7 +253,7 @@ def _paired(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
 
     compare(test, full, "dense", INDEX)
     for arm, refs in PAIR_CONTROLS.items():
-        for ref in refs:
+        for ref in refs + (extra if arm == "dual" else ()):
             compare(test[test.point == arm], test[test.point == ref], ref, MASK)
     joined = pd.concat(pairs, ignore_index=True)
     return joined.assign(slots=joined.fraction, single_states=joined.state_ratio, single_pairs=joined.total_pairs)
@@ -237,6 +289,7 @@ def main() -> None:
     p.add_argument("--suites", nargs="+", default=["longdev"], choices=("longdev", "tabarena", "talent"))
     p.add_argument("--min_train", type=int, default=8193)
     p.add_argument("--reader", choices=("loo", "fold", "paired"), default="loo")
+    p.add_argument("--original_delta", action="store_true", help="Compare a16 and global encoding at the same K")
     p.add_argument("--memory", choices=("wide", "local"), default="wide")
     p.add_argument("--max_native", type=int, default=0)
     p.add_argument("--sample_seeds", type=int, nargs="+", default=[17, 71, 209])

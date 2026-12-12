@@ -7,12 +7,13 @@ import pytest
 
 
 # ---- Validate the entire counterfactual grid using small constructed records
-def _records(monkeypatch) -> tuple:
+def _records(monkeypatch, original: bool = False) -> tuple:
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     import study_selective_native as native
 
     data, traces = [], []
-    for point in ("dense", *native.study.MODES):
+    controls = native.ORIGINAL if original else ()
+    for point in ("dense", *native.study.MODES, *controls):
         k = 32 if point in ("dense", "fullblend") else 0 if point == "shallow" else 8
         dense = point == "dense"
         row = dict(suite="test", family="a", strict_source=True, row_key="one", dataset="fake",
@@ -55,3 +56,15 @@ def test_reject_bad_pairing(monkeypatch):
     traces[1]["support"][9] += 1
     with pytest.raises(ValueError, match="Layer count"):
         native._traces(data, traces)
+
+
+def test_same_rows_for_original_delta(monkeypatch):
+    native, data, traces = _records(monkeypatch, original=True)
+    args = dict(profiles=["1/4"], sample_seeds=[17], original_delta=True)
+    raw = native._traces(data, traces)
+    pairs = native._paired(raw, args)
+    primary = pairs[(pairs.point == "dual") & pairs.reference.isin(native.ORIGINAL)]
+    assert len(primary) == 2 and primary.d_auc.eq(0.).all()
+    raw.loc[raw.strategy == "sample_delta", "active_sha"] = "other"
+    with pytest.raises(ValueError, match="active IDs"):
+        native._paired(raw, args)
