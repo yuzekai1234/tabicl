@@ -200,6 +200,16 @@ def predict_rows(
         depth = int(method.removeprefix("prefix"))
         pred = prefix_logits(predictor, memory.support[None], memory.query[None], idx[None], depth)
         return pred[0, :, :memory.n_classes]
+    if method.startswith("transfer_"):
+        from ._transport import transport_logits
+
+        _, mode, start = method.split("_")
+        ids = stratified_indices(memory.labels, k, seed)
+        pred = transport_logits(
+            predictor, memory.support[None], memory.query[None], memory.keys[None],
+            memory.labels[None], ids[None], mode, int(start),
+        )
+        return pred[0, :, :memory.n_classes]
     if method in ("landmarks", "rotate"):
         idx = stratified_indices(memory.labels, k, seed)
         return read_with_landmarks(predictor, memory, idx, rotate=method == "rotate")

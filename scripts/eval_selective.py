@@ -39,7 +39,7 @@ METHODS = [
     "pages", "pages_mixed", "dual_pages", "dual_pages_mixed",
     "panel", "shuffle", "local_panel", "hybrid_panel",
     "prefix1", "prefix2", "prefix4", "prefix6", "prefix8", "prefix10", "prefix11",
-]
+] + [f"transfer_{m}_{i}" for m in ("static", "class", "near", "same") for i in (0, 4, 6, 8)]
 
 
 # ---- Clock and run identity
@@ -208,7 +208,7 @@ def main() -> None:
     p.add_argument("--name", required=True)
     p.add_argument("--suite", choices=bench.SUITES, default="val")
     p.add_argument("--ckpt", type=Path, default=OFFICIAL)
-    p.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
+    p.add_argument("--methods", nargs="+", choices=METHODS, default=["full", "shared", "pages_mixed"])
     p.add_argument("--ks", nargs="+", type=int, default=[128, 512])
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--sample_seed", type=int, default=0)

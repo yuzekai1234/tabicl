@@ -15,6 +15,7 @@ from tabicl._model.learning import ICLearning
 from tabicl._model._pages import Pages, read_pages
 from tabicl._model._panels import panel_logits
 from tabicl._model._prefix import prefix_logits
+from tabicl._model._transport import transport_logits
 
 
 @pytest.fixture
@@ -148,3 +149,18 @@ def test_prefix_controls(case):
     h = first(torch.cat((m.support, m.query))[None], train_size=21)
     x = second(torch.cat((h[:, ids[0]], h[:, 21:]), dim=1), train_size=9)[:, 9:]
     torch.testing.assert_close(prefix_logits(*args, 1), p.decoder(p.ln(x) if p.norm_first else x))
+
+
+@pytest.mark.parametrize("mode", ["static", "class", "near", "same"])
+def test_transport_limits(case, mode):
+    """Reading every active row is exact; no query can affect another query."""
+    p, m = case
+    args = p, m.support[None], m.query[None], m.keys[None], m.labels[None]
+    ids = torch.randperm(len(m.keys))[None]
+    expected = predict_rows(p, m, "full", 1, 0)
+    torch.testing.assert_close(transport_logits(*args, ids, mode, 0)[0, :, :3], expected)
+    ids = ids[:, :7]
+    partial = transport_logits(*args, ids, mode, 1)
+    single = transport_logits(*args[:2], m.query[None, :1], *args[3:], ids, mode, 1)
+    torch.testing.assert_close(single, partial[:, :1])
+    assert torch.isfinite(partial).all()
