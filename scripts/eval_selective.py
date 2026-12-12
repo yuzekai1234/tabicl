@@ -46,6 +46,7 @@ METHODS = [
     "panel", "shuffle", "local_panel", "hybrid_panel",
     "reader_all", "reader_delta", "reader_hybrid", "reader_geometry",
     "reader_lift_ridge", "reader_lift_local",
+    "reader_sketch_columns", "reader_sketch_cls",
     "shared_vote", "shared_pool", "reader_vote", "reader_pool",
     "subset_gate", "reader_gate",
     "reader_query", "reader_support",
@@ -136,6 +137,15 @@ def _predict(
                     start = _clock()
                     chosen = memory
                     base_method = method
+                    if method.startswith("reader_sketch_") and k < len(y):
+                        from tabicl._model._column_memory import column_memory
+
+                        ids = sel.stratified_indices(memory.labels, k, view_seed)
+                        chosen = column_memory(
+                            clf.model_, x, y, ids, clf.inference_config_, clf.n_classes_,
+                            method.removeprefix("reader_sketch_"),
+                        )
+                        base_method = "reader_delta"
                     if method.startswith("subset") and k < len(y):
                         idx = (cyclic_indices(memory.labels, k, seed, n_views - 1) if "cycle" in method
                                else sel.stratified_indices(memory.labels, k, view_seed))
