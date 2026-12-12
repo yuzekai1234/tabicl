@@ -4,6 +4,12 @@
         --caps 16384 0 --repeats 3 --preloaded
     python scripts/study_selective_backend.py --name a188_backend --summary c188_backend
 
+    RUNNER=study_selective_backend GPUS=0 bash scripts/study_selective.sh a227_overlap \
+        --paired --caps 8192 16384 0 --repeats 3 --preloaded
+    python scripts/study_selective_backend.py --paired --name a227_overlap --summary c227_overlap
+
+The paired grid only changes the execution order, streams and optional
+histogram kernel. Compare the tree and probability digest in every case.
 The unabridged fast and reference fits must agree on all tree parameters and
 probability bytes, not only on the ROC-AUC. Save the first call separately.
 Further cases intentionally have a different tree or metric fitting budget.
@@ -50,6 +56,19 @@ GRID = {
     "early": (MODEL, True, 8, 24, 128),
 }
 
+PAIRED_MODEL = "a1_sample_codespaired_4096_first/1/f25"
+PAIRED_GRID = {
+    "full": GRID["full"],
+    **{
+        name: (PAIRED_MODEL, name.endswith("fast"), 16, 32, 128)
+        for name in ("ref", "serial", "metric", "index", "fast", "serialfast", "metricfast", "indexfast")
+    },
+}
+
+
+def _grid(args: argparse.Namespace) -> dict:
+    return PAIRED_GRID if args.paired else GRID
+
 
 def _digest(tree: ResidualTables) -> str:
     h = hashlib.sha256()
@@ -59,7 +78,7 @@ def _digest(tree: ResidualTables) -> str:
 
 
 def _candidate(args: argparse.Namespace, name: str, seed: int, train, labels, query) -> tuple:
-    point, fast, steps, stages, bins = GRID[name]
+    point, fast, steps, stages, bins = _grid(args)[name]
     method, options = scale._resolve(args, point, len(labels), "amp")
     allocate, tree_fit = real._new, distinct.fit_graph
     trees = []
@@ -68,6 +87,8 @@ def _candidate(args: argparse.Namespace, name: str, seed: int, train, labels, qu
         clf = allocate(*values)
         if stages:
             clf.metric_steps = steps
+            if args.paired:
+                clf.fused_histogram = fast
         return clf
 
     def remember(*values, **kwargs) -> ResidualTables:
@@ -76,7 +97,13 @@ def _candidate(args: argparse.Namespace, name: str, seed: int, train, labels, qu
         return tree
 
     with ExitStack() as scope:
-        scope.enter_context(histogram_backend(fast))
+        if args.paired:
+            from _selective_overlap import overlap_tree
+
+            schedule = name.removesuffix("fast") if name not in ("ref", "fast", "full") else "reference"
+            scope.enter_context(overlap_tree(schedule))
+        else:
+            scope.enter_context(histogram_backend(fast))
         scope.enter_context(patch.object(real, "_new", create))
         scope.enter_context(patch.object(distinct, "fit_graph", remember))
         if stages:
@@ -100,9 +127,11 @@ def _study(args: argparse.Namespace) -> None:
     dst = real.RESULTS / args.name
     dst.mkdir(exist_ok=True)
     path = dst / f"backend_{args.shard:02d}.csv"
-    meta = dict(args=vars(args).copy(), grid=GRID)
+    meta = dict(args=vars(args).copy(), grid=_grid(args))
     files = [Path(__file__), Path(__file__).with_name("_selective_fused_histogram.py"),
              Path(real.__file__), Path(scale.__file__), real.OFFICIAL]
+    if args.paired:
+        files.append(Path(__file__).with_name("_selective_overlap.py"))
     for folder in ("_model", "selective"):
         files.extend(sorted((Path(__file__).parents[1] / "src/tabicl" / folder).glob("*.py")))
     meta["sha"] = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
@@ -120,7 +149,7 @@ def _study(args: argparse.Namespace) -> None:
                 seed = bench._seed(name, split, args.sample_seed)
                 all_classes = np.unique(np.concatenate((y, truth)))
                 for rep in range(-1, args.repeats):
-                    for key in rng.sample(list(GRID), len(GRID)):
+                    for key in rng.sample(list(_grid(args)), len(_grid(args))):
                         stats, pred, classes = _candidate(args, key, seed, x, y, query)
                         metrics = bench.metrics(truth, classes, pred, all_classes)
                         record = dict(dataset=name, cap=cap, mode=key, rep=rep, n=len(x), q=len(query), **stats, **metrics)
@@ -139,6 +168,8 @@ def _report(args: argparse.Namespace) -> None:
     parts = sorted(root.glob("backend_*.csv"))
     metas = [json.loads(p.with_suffix(".json").read_text()) for p in parts]
     spec = metas[0]["args"]
+    if args.paired != spec.get("paired", False):
+        raise ValueError("Must summarize the same scheduling grid")
     if len(parts) != spec["shards"] or any(
         m != dict(metas[0], args=dict(spec, shard=i)) for i, m in enumerate(metas)
     ):
@@ -146,11 +177,12 @@ def _report(args: argparse.Namespace) -> None:
     raw = pd.concat([pd.read_csv(p) for p in parts], ignore_index=True)
     keys = ["dataset", "cap", "mode"]
     expected = pd.MultiIndex.from_product(
-        [LONGDEV, spec["caps"], GRID, range(-1, spec["repeats"])], names=keys + ["rep"],
+        [LONGDEV, spec["caps"], _grid(args), range(-1, spec["repeats"])], names=keys + ["rep"],
     )
     if not raw.set_index(keys + ["rep"]).sort_index().index.equals(expected.sort_values()):
         raise ValueError("Missing results")
-    same = raw[raw["mode"].isin(["ref", "fast"])].groupby(keys[:2])[["tree", "prediction"]].nunique()
+    comparable = set(PAIRED_GRID) - {"full"} if args.paired else {"ref", "fast"}
+    same = raw[raw["mode"].isin(comparable)].groupby(keys[:2])[["tree", "prediction"]].nunique()
     repeated = raw.groupby(keys)[["tree", "prediction"]].nunique()
     if not np.isfinite(raw[["cold_ms", "auc", "logloss"]]).all().all():
         raise ValueError("Invalid metric")
@@ -178,6 +210,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--name", required=True)
     parser.add_argument("--summary")
+    parser.add_argument("--paired", action="store_true", help="Check equivalent schedules on the paired reader")
     parser.add_argument("--preloaded", action="store_true")
     parser.add_argument("--shards", type=int, default=1)
     parser.add_argument("--shard", type=int, default=0)
