@@ -4,12 +4,40 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import torch
 from torch import Tensor
 from torch.nn import functional as F
 
 from ._pages import _bisect
 from ._selective import stratified_indices
+
+
+def cyclic_indices(labels: Tensor, k: int, seed: int, view: int) -> Tensor:
+    """Spread K-row contexts across views without duplicating any row until necessary.
+
+    Each class traverses a single shuffled list. Labels may be permuted by
+    ensemble preprocessing, so classes are always ordered by first occurrence.
+    If the quota times the number of views exceeds the class size, the list
+    wraps around and exposure counts within that class differ by at most one.
+    """
+    if view < 0 or not 1 <= k <= len(labels):
+        raise ValueError("Expected a nonnegative view and a valid active budget")
+    y = labels.cpu().numpy()
+    unique, first = np.unique(y, return_index=True)
+    groups = [np.flatnonzero(y == c) for c in unique[first.argsort()]]
+    canonical = np.empty(len(y), dtype=np.int64)
+    for c, rows in enumerate(groups):
+        canonical[rows] = c
+    base = stratified_indices(torch.from_numpy(canonical), k, seed).numpy()
+    quota = np.bincount(canonical[base], minlength=len(groups))
+    rng = np.random.default_rng(seed)
+    parts = []
+    for rows, count in zip(groups, quota):
+        order = rng.permutation(rows)
+        start = view * int(count) % len(order)
+        parts.append(order[(start + np.arange(count)) % len(order)])
+    return torch.as_tensor(np.sort(np.concatenate(parts)), device=labels.device)
 
 
 def _balanced_cells(keys: Tensor, y: Tensor, sample: Tensor, seed: int) -> Tensor:

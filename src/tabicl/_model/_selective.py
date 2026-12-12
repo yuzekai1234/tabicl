@@ -204,6 +204,8 @@ def predict_rows(
     seed: int,
     batch_tokens: int = 32768,
     reader: ResidualReader | None = None,
+    view: int = 0,
+    cycle_seed: int | None = None,
 ) -> Tensor:
     """Dispatch matched full, shared and query-dependent contexts for one encoder view."""
     if k < 1 or batch_tokens < 1:
@@ -213,6 +215,21 @@ def predict_rows(
     if method == "shared":
         idx = stratified_indices(memory.labels, k, seed)
         return read_context(predictor, memory.support[idx][None], memory.query[None], memory.n_classes)[0]
+    if method in ("cycle", "reader_cycle", "reader_cycle_pool"):
+        from ._active import cyclic_indices
+        from ._evidence import evidence_logits
+
+        idx = cyclic_indices(memory.labels, k, seed if cycle_seed is None else cycle_seed, view)
+        if method == "cycle":
+            return read_context(predictor, memory.support[idx][None], memory.query[None], memory.n_classes)[0]
+        if reader is None:
+            raise ValueError("Expected a fitted reader")
+        if method.endswith("_pool"):
+            return evidence_logits(predictor, reader, memory, k, seed, "pool", ids=idx)
+        return reader(
+            predictor, memory.support[None], memory.keys[None], memory.query[None], idx[None],
+            raw=None if memory.raw is None else memory.raw[None],
+        )[0, :, :memory.n_classes]
     if method in ("shared_vote", "shared_pool", "reader_vote", "reader_pool"):
         from ._evidence import evidence_logits
 

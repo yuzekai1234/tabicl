@@ -46,6 +46,7 @@ METHODS = [
     "subset_gate", "reader_gate",
     "reader_query", "reader_support",
     "reader_static",
+    "cycle", "reader_cycle", "reader_cycle_pool",
     "prefix1", "prefix2", "prefix4", "prefix6", "prefix8", "prefix10", "prefix11",
 ] + [f"transfer_{m}_{i}" for m in ("static", "class", "near", "same") for i in (0, 4, 6, 8)]
 METHODS += [f"{prefix}_{rule}" for prefix in ("active", "reader", "reader_learned")
@@ -146,6 +147,7 @@ def _predict(
                             pred = sel.predict_rows(
                                 clf.model_.icl_predictor, chosen, "full" if method == "subset" else method,
                                 max(k, 1), view_seed, args.batch_tokens, args.reader,
+                                view=n_views - 1, cycle_seed=seed,
                             )
                     elapsed[task] += _clock() - start
                     out = pred.cpu().numpy()[:, shuffle]

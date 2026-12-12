@@ -81,11 +81,13 @@ def evidence_logits(
     k: int,
     seed: int,
     mode: str,
+    ids: Tensor | None = None,
 ) -> Tensor:
     """Read real local labels, using either a standard or a distilled deep head."""
     if memory.raw is None:
         raise ValueError("Missing feature rows for retrieval")
-    ids = stratified_indices(memory.labels, k, seed)
+    if ids is None:
+        ids = stratified_indices(memory.labels, k, seed)
     votes = Votes.read(memory.raw, memory.labels, ids, memory.n_classes)
     if reader is None:
         logits = read_context(predictor, memory.support[ids][None], memory.query[None], memory.n_classes)[0]

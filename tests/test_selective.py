@@ -18,7 +18,7 @@ from tabicl._model._prefix import prefix_logits
 from tabicl._model._transport import transport_logits
 from tabicl._model._reader import ResidualReader
 from tabicl._model._selective_cache import SelectiveCache
-from tabicl._model._active import choose_active
+from tabicl._model._active import choose_active, cyclic_indices
 from tabicl._model._routing import routing_pair
 from tabicl._model.inference_config import InferenceConfig
 from tabicl._model.tabicl import TabICL
@@ -55,6 +55,26 @@ def test_full_matches_label_injection_once(case):
     dense = p._icl_predictions(torch.cat((m.keys, m.query))[None], m.labels[None])[0, len(m.keys):, :3]
     for method in ("full", "shared", "cosine", "baked"):
         torch.testing.assert_close(predict_rows(p, m, method, len(m.keys), 1), dense)
+
+
+def test_cyclic_exposure_counts_and_class_equivariance():
+    labels = torch.tensor([2] * 4 + [1] * 16 + [0] * 29)
+    permuted = torch.tensor([2, 0, 1])[labels]
+    ids = [cyclic_indices(labels, 12, 4, v) for v in range(11)]
+    for v, ix in enumerate(ids):
+        assert len(ix) == len(ix.unique()) == 12
+        assert len(labels[ix].unique()) == 3
+        assert torch.equal(ix, cyclic_indices(permuted, 12, 4, v))
+    counts = torch.bincount(torch.cat(ids), minlength=len(labels))
+    for c in labels.unique():
+        exposure = counts[labels == c]
+        assert exposure.max() - exposure.min() <= 1
+
+
+def test_cyclic_disjoint_batches_when_every_class_has_capacity():
+    y = torch.arange(96) % 3
+    contexts = torch.cat([cyclic_indices(y, 24, 567, i) for i in range(4)])
+    assert torch.equal(contexts.sort().values, torch.arange(len(y)))
 
 
 def test_local_is_inductive_and_preserves_all_classes(case):
