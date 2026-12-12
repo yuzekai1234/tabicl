@@ -342,3 +342,22 @@ python scripts/study_selective_envelope.py --name a256_dev --summary envelope_25
 python scripts/study_selective_envelope.py --name a256_envelope --devices 4 5 --execute
 python scripts/study_selective_envelope.py --name a256_envelope --summary envelope_256 --trace a244_trace
 ```
+
+## 单次抽样时的风险
+
+a257 是在未读取独立成绩时增加的描述统计。五次选行是五次各自可部署的预测，
+主表报告它们的指标均值。若只部署一次，还需看平均值能否掩盖单个样本种子的退化。
+
+每个固定划分上，先取五种子的配对比较。报告 AUC 高于参照的频率、AUC 与 log loss
+同时改善的频率、AUC 回退超过 0.1、0.2、0.5、1 个百分点的频率。
+分别统计下降超过 0.2 和 0.5 点的五次中至少一次发生和五次全部发生的情形。
+另计平均未下降超过 0.2 但存在某次下降超过 0.2 的比例。阈值均用严格不等号。
+各划分先汇总，随后表内平均，再在各套件等表和合并同源后等来源报告。
+这些是五次具体抽样的经验频率，不能据此保证下一次抽样或未知数据分布的风险上界。
+使用同一批五种子主记录，不重训、不集成、不挑种子。共同对照为全量、去写回、同 K 截断、
+全量加相同末端、纯浅层和原差分读取器。
+
+```sh
+python scripts/report_selective_draws.py --trace a220_trace --out draws_257_dev
+python scripts/report_selective_draws.py --trace a244_trace --out draws_257
+```
