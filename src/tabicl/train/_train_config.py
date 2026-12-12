@@ -396,6 +396,10 @@ def build_selective_parser() -> argparse.ArgumentParser:
     model.add_argument("--reader_depths", type=str, default="3,6,8,10", help="Zero-based memory read blocks")
     model.add_argument("--reader_width", type=int, default=32, help="Read-only memory channels per head")
     model.add_argument(
+        "--reader_dynamic", type=str2bool, default=True,
+        help="Use the evolving deep hidden state to change the retrieval direction at each depth.",
+    )
+    model.add_argument(
         "--reader_scope", default="both", choices=("both", "query", "support"),
         help="Inject retrieved evidence into all, query-only or active support states.",
     )

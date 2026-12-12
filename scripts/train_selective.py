@@ -203,6 +203,7 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
             hybrid=args.selective_mode == "reader_hybrid",
             geometry=args.selective_mode == "reader_geometry",
             scope=args.reader_scope,
+            dynamic=args.reader_dynamic,
         )
         if "reader" in ckpt:
             if ckpt["reader"]["config"] != reader.config:

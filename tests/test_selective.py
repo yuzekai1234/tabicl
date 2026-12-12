@@ -220,12 +220,13 @@ def test_residual_reader_limits(case):
     assert all(v.grad is not None and v.grad.isfinite().all() for v in reader.parameters())
 
 
+@pytest.mark.parametrize("dynamic", [True, False])
 @pytest.mark.parametrize("scope", ["both", "query", "support"])
 @pytest.mark.parametrize("subtract", [True, False])
-def test_reader_cache(case, subtract, scope):
+def test_reader_cache(case, subtract, scope, dynamic):
     """Every layer stores K states and a shared memory stores all N exactly once."""
     p, m = case
-    reader = ResidualReader(16, (0, 1), 2, 8, scope=scope).eval()
+    reader = ResidualReader(16, (0, 1), 2, 8, scope=scope, dynamic=dynamic).eval()
     for proj in [*reader.output.values(), *reader.route.values()]:
         torch.nn.init.normal_(proj.weight, std=0.07)
     ids = stratified_indices(m.labels, 8, 5)[None]
@@ -233,6 +234,11 @@ def test_reader_cache(case, subtract, scope):
     assert all(layer.key.size(-2) == 8 for layer in cache.deep)
     assert cache.memory.full.key.size(-2) == 21
     expected = reader(p, m.support[None], m.keys[None], m.query[None], ids, subtract)
+    if not dynamic:
+        assert all(not v.requires_grad for v in reader.route.parameters())
+        for layer in reader.route.values():
+            torch.nn.init.normal_(layer.weight)
+        assert not ResidualReader(**reader.config).dynamic
     predicted = torch.cat([reader.read_cache(p, q[None], cache) for q in m.query.split(3)], dim=1)
     torch.testing.assert_close(predicted, expected)
 

@@ -55,6 +55,9 @@ class ResidualReader(nn.Module):
     scope : {"both", "query", "support"}
         Which hidden states receive the memory update. The query-only variant
         removes the interaction between the K active and N shallow support rows.
+    dynamic : bool
+        When false, use just the initial embedding to address memory at every
+        depth. This is a trained control for hidden-state dependent retrieval.
     """
 
     def __init__(
@@ -66,6 +69,7 @@ class ResidualReader(nn.Module):
         hybrid: bool = False,
         geometry: bool = False,
         scope: str = "both",
+        dynamic: bool = True,
     ):
         super().__init__()
         if not depths or min(depths) < 0 or sorted(set(depths)) != list(depths) or min(heads, width) < 1:
@@ -78,8 +82,11 @@ class ResidualReader(nn.Module):
         if scope not in ("both", "query", "support"):
             raise ValueError("Unknown memory scope")
         self.scope = scope
+        self.dynamic = dynamic
         if scope != "both":
             self.config["scope"] = scope
+        if not dynamic:
+            self.config["dynamic"] = False
         self.heads, self.width = heads, width
         size = width * heads
         # A tied projection starts close to a cosine kernel on the original representation.
@@ -99,6 +106,8 @@ class ResidualReader(nn.Module):
                 scales = torch.tensor([0.5, 4., 16., 48.]) if heads == 4 else torch.linspace(1., 48., heads)
                 self.raw_scale[layer] = nn.Parameter(scales.log())
             nn.init.zeros_(self.route[layer].weight)
+            if not dynamic:
+                self.route[layer].requires_grad_(False)
             # Identity at initialization, even for very aggressive compression.
             nn.init.zeros_(self.output[layer].weight)
         if hybrid:
@@ -138,12 +147,21 @@ class ResidualReader(nn.Module):
         z = raw.to(hidden.dtype).unsqueeze(1).expand(-1, self.heads, -1, -1)
         return torch.cat((hidden, z), dim=-1)
 
-    def _inject(self, layer: str, h: Tensor, base: Tensor, memory: ReadMemory) -> Tensor:
+    def _inject(
+        self,
+        layer: str,
+        h: Tensor,
+        base: Tensor,
+        memory: ReadMemory,
+        use_direction: bool = True,
+    ) -> Tensor:
         if layer not in self.route:
             return h
-        direction = self._heads(self.route[layer](F.layer_norm(h, (h.size(-1),))))
+        address = base[..., :self.width]
+        if self.dynamic and use_direction:
+            address = address + self._heads(self.route[layer](F.layer_norm(h, (h.size(-1),))))
         scale = self.log_scale[layer].clamp(max=4.6).exp()[None, :, None, None]
-        q = F.normalize(base[..., :self.width] + direction, dim=-1) * scale.to(base.dtype)
+        q = F.normalize(address, dim=-1) * scale.to(base.dtype)
         if layer in self.raw_scale:
             # Concatenation realizes the sum of two dot products in a single
             # attention call. The same feature metric is used in both reads.
@@ -179,6 +197,7 @@ class ResidualReader(nn.Module):
         subtract_active: bool = True,
         raw: Tensor | None = None,
         scope: str | None = None,
+        use_direction: bool = True,
     ) -> Tensor:
         """Retrieve using the current active states; never propagate labels from queries.
 
@@ -201,13 +220,13 @@ class ResidualReader(nn.Module):
             layer = str(i)
             if layer in self.route:
                 if scope == "query":
-                    q = self._inject(layer, h[:, k:], query_base, memory)
+                    q = self._inject(layer, h[:, k:], query_base, memory, use_direction)
                     h = torch.cat((h[:, :k], q), dim=1)
                 elif scope == "support":
-                    updated = self._inject(layer, h[:, :k], active, memory)
+                    updated = self._inject(layer, h[:, :k], active, memory, use_direction)
                     h = torch.cat((updated, h[:, k:]), dim=1)
                 else:
-                    h = self._inject(layer, h, base, memory)
+                    h = self._inject(layer, h, base, memory, use_direction)
             h = block(h, train_size=k)
         q = h[:, k:]
         return predictor.decoder(predictor.ln(q) if predictor.norm_first else q).float()
