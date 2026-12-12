@@ -77,6 +77,7 @@ def experiment(
     seed: int,
     variants: Callable,
     outputs: dict[str, tuple],
+    backbone: Callable | None = None,
 ) -> Iterator[tuple]:
     """Compare disjoint U memories with the same output corrections and full data ledger."""
     n, c, k = len(view.y), view.clf.n_classes_, len(ids)
@@ -97,13 +98,16 @@ def experiment(
     col = clf.model_.col_embedder
     width = col.feature_group_size if col.feature_group else 1
     for mode, extra, signal in variants(source, target, k, width, args, seed):
+        model = clf.model_ if backbone is None else backbone(mode)
+
         def run() -> Tensor:
             out = tiled_logits(
-                clf.model_, target[None], y[ids][None], clf.inference_config_, c, view.precision, extra_groups=extra,
+                model, target[None], y[ids][None], clf.inference_config_, c, view.precision, extra_groups=extra,
             )
             return out[0].float() / clf.softmax_temperature
 
-        scores, costs = ledger.measure(run)
+        measured = ledger if backbone is None else anchor.DeepLedger(model.icl_predictor)
+        scores, costs = measured.measure(run)
         all_terms = {"deep": _center(scores), **neighborhood_terms(scores, y, ids, neighbors), **signal}
         fit = {key: val[:p] for key, val in all_terms.items()} | pair_cal
         predict = {key: val[p:] for key, val in all_terms.items()} | pair_query
