@@ -7,6 +7,8 @@ name and add --execute under tmux to actually read tasks and evaluate them.
         --cases long/16384/0 --devices 0 1 --timed --repeats 3 --points \
         dense/1/0 t1_codes_first/1/0 a1_sample_codeslooboth_4096_first/1/f25
 
+Each worker records the scoped SDPA row-batch bound in addition to the
+original model sources. The settings and output schema are unchanged.
 Each {name}_{tag}_{suite} is a complete, untruncated benchmark_selective_scale
 grid. Keep suites separate for latency matching; summarize equal grids together
 to get both suite and conservative source-level estimates.
@@ -73,7 +75,8 @@ def _cases(args: argparse.Namespace) -> list[tuple]:
                 for point in args.points:
                     _resolve(cfg, point, n, args.mode)
                 cmd = [
-                    sys.executable, "-u", str(RUNNER), "--name", name, "--suite", suite,
+                    sys.executable, "-u", str(RUNNER.with_name("study_selective_bound.py")), "--role", "scale",
+                    "--name", name, "--suite", suite,
                     "--catalog", CATALOG, "--min_train", str(low), "--max_native", str(high),
                     "--train_cap", "0", "--query_cap", "0", "--tabarena_repeats", "1",
                     "--modes", args.mode, "--shards", str(len(tables)), "--shard", str(shard),
