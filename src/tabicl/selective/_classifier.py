@@ -10,6 +10,7 @@ from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.utils.validation import check_is_fitted
 
 from tabicl import TabICLClassifier
+from tabicl._model._compact import CompactCache, compact_indices, compact_logits
 from tabicl._model._evidence import VoteIndex
 from tabicl._model._reader import ResidualReader
 from tabicl._model._selective import RowMemory, predict_rows
@@ -44,7 +45,8 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
     Parameters
     ----------
     model_path : str or pathlib.Path
-        A local classification snapshot with a trained residual reader.
+        A local snapshot with a trained residual reader, or an ordinary
+        TabICLv2 classifier checkpoint for memory="features".
     active_rows : int, default=2048
         Upper bound on deep support rows in each view. At or below this
         size the model uses the original dense forward.
@@ -66,6 +68,11 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
     pool : bool, default=False
         Mix in 25 percent local label evidence from the complete feature memory
         in log-probability space. Disabled on the dense fallback.
+    memory : {"rows", "features"}, default="rows"
+        "rows" uses a trained full row reader. "features" runs the heavy
+        encoder only on the active supports and queries. With pool=True it
+        retains all supports in a lightweight feature index. With pool=False
+        it is a subset control with preprocessing fit on the full support.
     """
 
     def __init__(
@@ -80,6 +87,7 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         random_state: int = 42,
         sample_seed: int = 0,
         pool: bool = False,
+        memory: str = "rows",
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -91,6 +99,7 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         self.random_state = random_state
         self.sample_seed = sample_seed
         self.pool = pool
+        self.memory = memory
 
     @torch.no_grad()
     def fit(self, X, y) -> SelectiveClassifier:
@@ -99,15 +108,20 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
             raise ValueError("active_rows and n_estimators must be positive integers")
         if self.sampling not in ("stratified", "cells", "conflict", "coverage", "cycle"):
             raise ValueError("Unknown active-row sampling method")
+        if self.memory not in ("features", "rows"):
+            raise ValueError("Unknown support memory")
+        if self.memory == "features" and self.sampling not in ("stratified", "cycle"):
+            raise ValueError("Feature memory requires stratified or cycle sampling")
         if not 2 <= len(np.unique(y)) <= 10:
             raise ValueError("Only native classification with 2 to 10 classes is supported")
         self.dense_ = len(y) <= self.active_rows
-        engine = _Engine(
+        engine_cls = TabICLClassifier if self.memory == "features" else _Engine
+        engine = engine_cls(
             model_path=self.model_path, device=self.device, n_estimators=self.n_estimators,
             kv_cache=self.cache and self.dense_, allow_auto_download=False, support_many_classes=False,
             use_amp=self.use_amp, use_fa3=False, random_state=self.random_state,
         ).fit(X, y)
-        if engine.mode_ == "reader_all" and self.sampling != "stratified":
+        if self.memory == "rows" and engine.mode_ == "reader_all" and self.sampling != "stratified":
             raise ValueError("Direct-only reader snapshots use stratified sampling")
         self.engine_ = engine
         self.classes_, self.n_features_in_ = engine.classes_, engine.n_features_in_
@@ -119,14 +133,22 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         if self.cache and not self.dense_:
             offset = 0
             for key, (xs, ys) in engine.ensemble_generator_.transform(X=None, mode="train").items():
-                self.caches_[key] = [
-                    SelectiveCache.prefill(
-                        engine.model_, engine.reader_, self._tensor(x), self._tensor(y_view), engine.inference_config_,
-                        self.active_rows, self.sample_seed, engine.mode_ != "reader_all", self.sampling,
-                        view=offset + i, pool=self.pool,
-                    )
-                    for i, (x, y_view) in enumerate(zip(xs, ys))
-                ]
+                self.caches_[key] = []
+                for i, (x, y_view) in enumerate(zip(xs, ys)):
+                    y_tensor = self._tensor(y_view)
+                    if self.memory == "features":
+                        ids = compact_indices(y_tensor, self.active_rows, self.sample_seed, self.sampling, offset + i)
+                        state = CompactCache.prefill(
+                            engine.model_, self._tensor(x), y_tensor, engine.inference_config_, engine.n_classes_,
+                            ids, self.pool,
+                        )
+                    else:
+                        state = SelectiveCache.prefill(
+                            engine.model_, engine.reader_, self._tensor(x), y_tensor, engine.inference_config_,
+                            self.active_rows, self.sample_seed, engine.mode_ != "reader_all", self.sampling,
+                            view=offset + i, pool=self.pool,
+                        )
+                    self.caches_[key].append(state)
                 offset += len(xs)
         return self
 
@@ -158,7 +180,16 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         outputs = []
         for key, data in views.items():
             for i, (x, order) in enumerate(zip(data[0], gen.class_shuffles_[key])):
-                if self.caches_:
+                if self.memory == "features":
+                    if self.caches_:
+                        logits = self.caches_[key][i].logits(engine.model_, self._tensor(x), engine.inference_config_)
+                    else:
+                        y = self._tensor(data[1][i])
+                        ids = compact_indices(y, self.active_rows, self.sample_seed, self.sampling, len(outputs))
+                        logits = compact_logits(
+                            engine.model_, self._tensor(x), y, engine.inference_config_, engine.n_classes_, ids, self.pool
+                        )
+                elif self.caches_:
                     logits = self.caches_[key][i].logits(
                         engine.model_, engine.reader_, self._tensor(x), engine.inference_config_
                     )

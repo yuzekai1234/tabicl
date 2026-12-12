@@ -39,10 +39,11 @@ def _new(method: str, args: argparse.Namespace, seed: int):
     common = dict(
         n_estimators=args.n_estimators, random_state=args.seed, device="cuda:0", use_amp=args.amp
     )
-    if method in ("reader", "reader_cache"):
+    if method in ("reader", "reader_cache", "compact", "compact_cache"):
+        compact = method.startswith("compact")
         return SelectiveClassifier(
-            model_path=args.ckpt, active_rows=args.k, sampling=args.sampling, sample_seed=seed,
-            cache=method == "reader_cache", pool=args.pool, **common,
+            model_path=OFFICIAL if compact else args.ckpt, active_rows=args.k, sampling=args.sampling, sample_seed=seed,
+            cache=method.endswith("_cache"), pool=args.pool, memory="features" if compact else "rows", **common,
         )
     return TabICLClassifier(
         model_path=OFFICIAL, allow_auto_download=False, kv_cache=False if method == "dense" else method,
@@ -120,7 +121,7 @@ def main() -> None:
     p.add_argument("--shard", type=int, default=0)
     p.add_argument("--shards", type=int, default=1)
     p.add_argument("--methods", nargs="+", default=["dense", "reader", "kv", "repr", "reader_cache"],
-                   choices=("dense", "reader", "kv", "repr", "reader_cache"))
+                   choices=("dense", "reader", "kv", "repr", "reader_cache", "compact", "compact_cache"))
     args = p.parse_args()
     if (not args.name or Path(args.name).name != args.name or args.name in (".", "..")
             or min(args.k, args.repeats, args.warmup) < 1 or not 0 <= args.shard < args.shards):
@@ -163,13 +164,15 @@ def main() -> None:
                         continue
                     record = dict(dataset=name, split=split, n=len(ytr), d=xtr.shape[1], q=len(yte), k=args.k,
                                   method=method, rep=rep, amp=args.amp, views=args.n_estimators, sampling=args.sampling,
-                                  pool=args.pool and method.startswith("reader"))
+                                  pool=args.pool and method.startswith(("reader", "compact")))
                     try:
                         stats, probs, train_classes = _measure(args, method, seed, xtr, ytr, xte)
-                        if method in ("dense", "reader"):
+                        if method in ("dense", "reader", "compact"):
                             ref[method] = probs
                         if rep >= 0:
-                            key = "reader" if method.startswith("reader") else "dense"
+                            key = method.removesuffix("_cache") if method.endswith("_cache") else method
+                            if key in ("kv", "repr"):
+                                key = "dense"
                             diff = np.abs(ref[key] - probs).max() if key in ref else None
                             scores = bench.metrics(yte, train_classes, probs, classes)
                             writer.writerow(dict(**record, **stats, **scores, uncached_diff=diff))

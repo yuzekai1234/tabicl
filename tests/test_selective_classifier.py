@@ -78,3 +78,32 @@ def test_full_coverage_delegates(tiny_checkpoint, table, cache):
     ).fit(x, y)
     np.testing.assert_allclose(actual.predict_proba(test), expected.predict_proba(test), atol=1e-6)
     assert (actual.cache_bytes_ > 0) == cache
+
+
+@pytest.mark.parametrize("k,sampling", [(1, "stratified"), (17, "cycle")])
+@pytest.mark.parametrize("pool", [False, True])
+def test_compact_cache_without_reader_checkpoint(tiny_checkpoint, table, tmp_path, k, sampling, pool):
+    """A standard dense checkpoint must suffice for the feature-only control."""
+    data = torch.load(tiny_checkpoint, map_location="cpu", weights_only=True)
+    data.pop("reader")
+    data.pop("selective")
+    base = tmp_path / "dense.ckpt"
+    torch.save(data, base)
+    x, y, test = table
+    cold = SelectiveClassifier(
+        base, active_rows=k, memory="features", cache=False, sampling=sampling, pool=pool,
+        n_estimators=4, device="cpu",
+    ).fit(x, y)
+    warm = clone(cold).set_params(cache=True).fit(x, y)
+    for group in warm.caches_.values():
+        for state in group:
+            assert state.active.train_shape[1] == k
+            assert state.active.num_classes == 3
+            if pool:
+                assert len(state.votes.labels) == len(y)
+    assert cold.cache_bytes_ == 0 < warm.cache_bytes_
+    expected = cold.predict_proba(test)
+    assert expected.shape == (len(test), 3)
+    np.testing.assert_allclose(expected, warm.predict_proba(test), atol=2e-5)
+    np.testing.assert_allclose(expected[[3]], warm.predict_proba(test.iloc[[3]]), atol=2e-5)
+    assert not warm.engine_.model_.has_cache
