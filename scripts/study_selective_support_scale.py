@@ -3,6 +3,9 @@
     RUNNER=study_selective_support_scale GPUS=1,2 bash scripts/study_selective.sh a157_lengths
     python scripts/study_selective_support_scale.py --name a157_lengths --summary st157_lengths
 
+For the omitted-bank projection grid add --projections to both commands.
+The probe and active identities must agree between matched settings.
+
 All inputs are from the original eight development tasks. Draw a new
 stratified support sample on each trial, leaving validation queries intact.
 The optional Rain 0/1 sensitivity fit filters training labels first, with
@@ -32,6 +35,10 @@ from study_selective_tail import RAIN, LOGS, _data, _scores
 SEEDS = (17, 71, 209)
 BUDGETS = (4, 2)
 METHODS = ("sample", "p512", "p1024", "p2048", "p4096", "nofloor", "fraction", "notree", "raw", "output")
+PROJECTIONS = (
+    "sample", "project", "projectbase", "projectfloor", "projectlocal", "projectonly",
+    "posterior", "prior", "posteriorfloor", "dualmemory", "fast",
+)
 KEYS = ["dataset", "cap", "trial"]
 DENSE = "t1_codes_first/1/0"
 
@@ -47,6 +54,8 @@ def _point(method: str, divisor: int, n: int, seed: int):
         point = DENSE
     elif method == "sample":
         point = f"t1_codessample_first/1/f{100 // divisor}"
+    elif method in PROJECTIONS:
+        point = f"a1_guided_codes{method}_4096_first/1/f{100 // divisor}"
     else:
         limit = int(method[1:]) if method.startswith("p") else 4096
         point = f"a1_guided_codesfast_{limit}_first/1/f{100 // divisor}"
@@ -65,7 +74,7 @@ def _point(method: str, divisor: int, n: int, seed: int):
 
 
 @torch.no_grad()
-def _run(dataset: str, cap: int, trial: int) -> list[dict]:
+def _run(dataset: str, cap: int, trial: int, methods: tuple) -> list[dict]:
     (name, split, x, y, query), labels = _data(dataset)
     seed = bench._seed(name, split, trial)
     rows = bench._subsample(np.arange(len(y)), y, cap or None, bench._seed(name, split, trial + 300))
@@ -75,7 +84,7 @@ def _run(dataset: str, cap: int, trial: int) -> list[dict]:
         raise ValueError("Missing training rows")
     valid = np.isin(labels, ["0", "1"]) if dataset == "rain01" else np.ones(len(query), dtype=bool)
     records = []
-    for divisor, method in [(1, "full"), *itertools.product(BUDGETS, METHODS)]:
+    for divisor, method in [(1, "full"), *itertools.product(BUDGETS, methods)]:
         estimator = _point(method, divisor, n, seed).fit(x, y)
         ledger = anchor.DeepLedger(estimator.engine_.model_.icl_predictor)
         scores, cost = ledger.measure(lambda: estimator.predict_proba(query))
@@ -104,15 +113,25 @@ def _summary(args: argparse.Namespace) -> None:
     frames = [pd.read_csv(f) for f in (scale.RESULTS / args.name).glob("scale_*.csv")]
     runs = pd.concat(frames, ignore_index=True)
     index = KEYS + ["divisor", "method"]
-    jobs = [(*j, d, m) for j in _jobs() for d, m in [(1, "full"), *itertools.product(BUDGETS, METHODS)]]
+    methods = PROJECTIONS if args.projections else METHODS
+    jobs = [(*j, d, m) for j in _jobs() for d, m in [(1, "full"), *itertools.product(BUDGETS, methods)]]
     grid = pd.MultiIndex.from_tuples(jobs, names=index)
     if not grid.sort_values().equals(runs.set_index(index).index.sort_values()):
         raise ValueError("Incomplete method or seed grid")
     pairs = runs[runs.method != "full"].copy()
-    same = pairs[pairs.method.isin(("p4096", "raw", "output", "notree"))]
-    groups = same.groupby([*KEYS, "divisor"])
-    if (groups[["ids", "reserved"]].nunique() != 1).any().any():
-        raise ValueError("Different rows for the input/output controls")
+    arms = [("p4096", "raw", "output", "notree")]
+    if args.projections:
+        arms = [
+            ("project", "projectbase", "projectlocal", "projectonly", "posterior", "prior"),
+            ("projectfloor", "posteriorfloor", "fast", "dualmemory"),
+        ]
+        if pairs.loc[pairs.method.str.startswith("project"), "calibration_updates"].sum():
+            raise ValueError("Probe-free predictors executed extra rows")
+    for strategies in arms:
+        same = pairs[pairs.method.isin(strategies)]
+        groups = same.groupby([*KEYS, "divisor"])
+        if (groups[["ids", "reserved"]].nunique() != 1).any().any():
+            raise ValueError("Different rows for the input/output controls")
     reference = runs[runs.method == "full"].set_index(KEYS)
     base = reference.reindex(pairs.set_index(KEYS).index)
     for key in ("auc", "logloss", "brier", "ece", "tail_logloss", "observed_auc", "observed_logloss",
@@ -140,6 +159,7 @@ def main() -> None:
     parser.add_argument("--summary")
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--shards", type=int, default=1)
+    parser.add_argument("--projections", action="store_true", help="Compare row posterior updates on the same splits")
     args = parser.parse_args()
     if (not all(re.fullmatch("[a-z0-9_]+", s) for s in (args.name, args.summary or args.name))
             or not 0 <= args.shard < args.shards <= len(_jobs())):
@@ -153,7 +173,7 @@ def main() -> None:
     with scale._resident(True, scale.OFFICIAL):
         frames = []
         for job in _jobs()[args.shard::args.shards]:
-            frames.extend(_run(*job))
+            frames.extend(_run(*job, PROJECTIONS if args.projections else METHODS))
             print(job, len(frames), flush=True)
     pd.DataFrame(frames).to_csv(dest, mode="x", index=False)
 
