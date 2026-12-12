@@ -13,17 +13,48 @@ import math
 
 import torch
 from torch import Tensor
-from torch.nn import functional as F
 
 from ._balanced_context import exchange_rows
 from ._metric import MetricMemory
 from ._partition import Partition
-from ._rank_memory import _bounds, _local_counts
+from ._rank_memory import _bounds
 from ._regions import Regions
 
 
 # ---- Choose the ordering axis without evaluation data
 AXIS_RULES = ("axis_gain", "axis_local", "axis_euclidean", "axis_adaptive", "axis_hybrid")
+
+
+def _probe_counts(
+    ordered: Tensor,
+    order: Tensor,
+    labels: Tensor,
+    targets: Tensor,
+    probes: Tensor,
+    widths: Tensor,
+    classes: int,
+) -> tuple[Tensor, Tensor]:
+    """Read only each probe's correct class across several tie-preserving windows."""
+    d, n = ordered.shape
+    left, right = _bounds(ordered, probes)
+    widths = widths.view(1, -1, 1).clamp_max(n)
+    center = (left + right).unsqueeze(1)
+    start = ((center - widths) // 2).clamp_min_(0).minimum(n - widths)
+    stop = (start + widths).maximum(right[:, None]).flatten(1)
+    start = start.minimum(left[:, None]).flatten(1)
+    first = torch.searchsorted(ordered, ordered.gather(1, start))
+    last = torch.searchsorted(ordered, ordered.gather(1, stop - 1), right=True)
+    # Avoid constructing an int64 one-hot tensor and then converting it to
+    # FP32 for the cumulative sum. The two buffers are d*(n+1)*classes each.
+    counts = ordered.new_zeros(d, n + 1, classes)
+    counts[:, 1:].scatter_(2, labels[order].unsqueeze(-1), 1.)
+    prefix = counts.cumsum(1).flatten(1)
+    cols = targets.repeat(widths.size(1))
+    tally = prefix.gather(1, last * classes + cols) - prefix.gather(1, first * classes + cols)
+    return (
+        tally.view(d, -1, len(targets)).transpose(0, 1),
+        (last - first).view(d, -1, len(targets)).transpose(0, 1),
+    )
 
 
 @torch.no_grad()
@@ -54,20 +85,14 @@ def column_scale_gain(
     base = prior[observed]
     # Compare local predictive gains with an equal-prior broad window.
     broad = min(len(fit), max(256, len(fit) // 8))
-    tile = max(1, (1 << 22) // (n * classes))
+    # Include both sorted support values and probe windows in the tile bound.
+    tile = max(1, (1 << 25) // (n * classes + 8 * size))
+    widths = torch.tensor((8, 32, 128, broad), device=x.device, dtype=torch.long)
     level, detail = [], []
     for part in x.float().split(tile, dim=1):
         ordered, order = part[fit].T.contiguous().sort()
-        left, right = _bounds(ordered, part[hold])
-        prefix = F.one_hot(labels[order], classes).cumsum(1, dtype=torch.float32)
-        prefix = F.pad(prefix, (0, 0, 1, 0))
-        correct = observed[None, :, None].expand(part.size(1), -1, 1)
-        score = []
-        for width in (8, 32, 128, broad):
-            counts, total = _local_counts(ordered, prefix, left, right, width)
-            tally = counts.gather(2, correct).squeeze(2)
-            score.append(((tally + 4 * base) / (total + 4)).log())
-        block = torch.stack(score)
+        tally, total = _probe_counts(ordered, order, labels, observed, part[hold], widths, classes)
+        block = ((tally + 4 * base) / (total + 4)).log()
         for target, gains in ((level, block - base.log()), (detail, block[:-1] - block[-1])):
             std, mean = torch.std_mean(gains, dim=-1, correction=0)
             target.append((mean - 2. * std / math.sqrt(size)).amax(0))
