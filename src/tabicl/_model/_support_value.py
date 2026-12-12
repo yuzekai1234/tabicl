@@ -68,7 +68,11 @@ def row_value(
     with torch.autocast(bank.device.type, enabled=False):
         near = _neighbors(bank.float(), picks)
         value = _contribution(near, y[picks], y, classes, "visits" if criterion == "isolated" else criterion)
-        total.scatter_add_(0, near.flatten(), value.flatten())
+        # Preserve a fixed reduction order for exact ties in class contests.
+        # GPU scatter_add_ may change the last bit across independent trials.
+        dest, perm = near.flatten().sort(stable=True)
+        unique, lengths = torch.unique_consecutive(dest, return_counts=True)
+        total[unique] = torch.segment_reduce(value.flatten()[perm], "sum", lengths=lengths)
     return -total if criterion == "isolated" else total
 
 

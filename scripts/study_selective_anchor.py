@@ -33,13 +33,12 @@ import eval_clf as bench
 import study_selective_evidence as setup
 from study_selective import OFFICIAL, RESULTS, _evaluate, _summarize
 from tabicl import TabICLClassifier
-from tabicl._model._active import cyclic_indices
+from tabicl._model._anchor_selection import SELECTORS, select_anchors
 from tabicl._model._metric import MetricMemory
 from tabicl._model._reader import ResidualReader
 from tabicl._model._routed_evidence import Visibility
 from tabicl._model._routed_search import nearest_keys, score_cells
 from tabicl._model._selective import read_context
-from tabicl._model._support_value import _contest, row_value
 from tabicl._model._tiled_context import tiled_rows
 from tabicl._model.learning import ICLearning
 
@@ -169,17 +168,7 @@ class View:
 
     def select(self, k: int, seed: int, selection: str) -> Tensor:
         """Return identical class quotas regardless of which rows compete for them."""
-        y = self.y.long()
-        picked = cyclic_indices(y, k, seed, 0)
-        if selection == "sample":
-            return picked
-        if selection != "impact":
-            raise ValueError("Unknown row selection")
-        value = row_value(self.bank, y, self.clf.n_classes_, "value", seed)
-        chosen = _contest(y, picked, value, seed + 17)
-        if not torch.equal(torch.bincount(y[chosen]), torch.bincount(y[picked])):
-            raise ValueError("Selection changed class counts")
-        return chosen
+        return select_anchors(self.bank, self.y, self.clf.n_classes_, k, seed, selection)
 
     def evidence(self, ids: Tensor) -> Visibility:
         """Compute the same evidence for all paired corrections."""
@@ -323,7 +312,7 @@ def parser() -> argparse.ArgumentParser:
     """Set common single-context budgets and seed defaults."""
     p = setup._parser()
     p.set_defaults(profiles=["1/4", "1/2", "1/8"], policies=["single"])
-    p.add_argument("--selectors", choices=["sample", "impact"], nargs="+", default=["sample", "impact"])
+    p.add_argument("--selectors", choices=SELECTORS, nargs="+", default=["sample", "impact"])
     p.add_argument("--summary")
     return p
 
