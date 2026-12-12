@@ -206,3 +206,20 @@ a195 的交换只减少类内的经验特征均值误差，不随查询而变，
 a228 把干预限制在写入源，a229 换成不同的逐表学习器。仅比较加了浅层模型的小预算版本
 和原始全量网络，无法回答该问题。另一个需要单列的问题是，把同样的浅层分数也给全量模型后，
 保留多少深层行仍能达到接近的质量。
+
+## 全局低秩信号与写回稳定性
+
+a237 的正则化基于线性平滑器的残差自由度。参见
+[Buja、Hastie 与 Tibshirani](https://www.stat.cmu.edu/~brian/valerie/617-2022/week07/spline%20references/buja-hastie-tibshirani%20lsam_annals.pdf)
+以及[线性平滑器讲义](https://rafalab.dfci.harvard.edu/pages/649/section-06.pdf)。
+令 A 为从中心化目标到岭回归系数的线性算子，S=XA。在已去截距的 m 行上，
+残差自由度为 m−1−2tr(S)+tr(SᵀS)。若各行是同分布且独立、满足零均值的误差，
+类间协方差为 Σ，那么线性系数误差对 WᵀW 的期望贡献为 tr(AAᵀ)Σ。
+这里同一索引的读数相关且有正则化偏差，只把残差协方差代入作为稳定性启发。
+对照固定写入幅度和标量收缩，避免把单纯缩小扰动解释为识别了不可信方向。
+
+a241 的余弦与正弦成对投影使用
+[Rahimi 和 Recht 的随机 Fourier 特征](https://papers.nips.cc/paper/3182-random-features-for-large-scale-kernel-machines.pdf)。
+在已经学习的距离上用固定宽度逼近核，在 U 流式累计一、二阶统计量和标签交叉矩。
+比较独立全局通道、局部候选加全局通道、完整通道、仅置换新增通道的标签。
+全局低秩通道本身是已知的核近似技术。
