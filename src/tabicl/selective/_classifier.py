@@ -20,6 +20,16 @@ from tabicl._model.tabicl import TabICL
 from tabicl._sklearn.sklearn_utils import validate_data
 
 
+def _ordered(views: dict) -> dict:
+    """Use the benchmark's power-first order regardless of Python hash salt.
+
+    Upstream groups fitted ensemble views using a set of norm method names.
+    A permutation is immaterial to ordinary averaging. It can change a
+    regional partition or which rows get assigned to which transformation.
+    """
+    return {k: views[k] for k in sorted(views, key=lambda s: (s != "power", str(s)))}
+
+
 class _Engine(TabICLClassifier):
     """Load both components in one read, retaining the upstream feature transformations."""
 
@@ -169,7 +179,7 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         self.regions_ = None
         if self.cache and not self.dense_:
             offset = 0
-            views = engine.ensemble_generator_.transform(X=None, mode="train")
+            views = _ordered(engine.ensemble_generator_.transform(X=None, mode="train"))
             if self.sampling == "regions":
                 self.regions_, selected = self._layout(views)
             for key, (xs, ys) in views.items():
@@ -233,7 +243,7 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         X = validate_data(engine, X, reset=False, dtype=None, skip_check_array=True)
         transformed = engine.X_encoder_.transform(X)
         gen = engine.ensemble_generator_
-        views = gen.transform(transformed, mode="test" if self.caches_ else "both")
+        views = _ordered(gen.transform(transformed, mode="test" if self.caches_ else "both"))
         weights = None
         if self.sampling == "regions":
             if self.caches_:

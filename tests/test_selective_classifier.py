@@ -170,6 +170,10 @@ def test_region_routing_has_one_context_per_view_and_one_full_index(tiny_checkpo
     np.testing.assert_allclose(warm.predict_proba(test), expected, atol=2e-5)
     np.testing.assert_allclose(warm.predict_proba(test.iloc[[2, 5, 2]]), expected[[2, 5, 2]], atol=2e-5)
     np.testing.assert_allclose(cold.predict_proba(test.iloc[[5]]), expected[[5]], atol=2e-5)
+    for model in (cold, warm):
+        gen = model.engine_.ensemble_generator_
+        gen.ensemble_configs_ = dict(reversed(list(gen.ensemble_configs_.items())))
+        np.testing.assert_allclose(model.predict_proba(test), expected, atol=2e-5)
     # Fitting again with a full budget must release the earlier regional index.
     warm.set_params(active_rows=len(y)).fit(x, y)
     assert warm.regions_ is None and not warm.caches_ and warm.dense_
