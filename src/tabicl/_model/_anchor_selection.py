@@ -39,7 +39,7 @@ def _spread(z: Tensor, gen: torch.Generator) -> Tensor:
         axes = torch.linalg.qr(z.T @ (z @ axes), mode="reduced").Q
     values = z @ axes
     # Interleave fractional ranks to avoid allocating exponentially many cells.
-    rank = values.argsort(0, stable=True).argsort(0)
+    rank = values.argsort(dim=0, stable=True).argsort(0)
     bits = 10
     integer = rank * (1 << bits) // len(z)
     positions = torch.arange(bits, device=z.device)
