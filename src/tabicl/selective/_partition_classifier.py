@@ -10,7 +10,8 @@ from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.utils.validation import check_is_fitted
 
 from tabicl import TabICLClassifier
-from tabicl._model._partition import Partition, route_mass
+from tabicl._model._partition import route_mass
+from tabicl._model._partition_plan import GEOMETRIES, build_partition
 from tabicl._model._partition_batch import packed_prediction
 from tabicl._model._selective_cache import storage_bytes
 from tabicl._model._tiled_context import PRECISIONS, tiled_logits
@@ -65,6 +66,16 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         column precision policy. Tiled execution requires a target-aware,
         non-affine native classifier, no cache, and enough device memory
         to hold the column output. It applies equally to the dense control.
+    geometry : str, default="pca"
+        "pca" uses repeated median projections. "retain", "evidence",
+        "prior" and "separate" optimize support-neighborhood cuts.
+        "axis_gain", "axis_local", "axis_hybrid", "axis_euclidean" and
+        "axis_adaptive" use a selected feature ordering.
+        Non-default geometries require allocation="cover".
+    thinning : {"random", "value"}, default="random"
+        With fewer deep slots than support rows, "value" attempts to
+        preserve the original distribution of labels in shallow
+        neighborhoods. It keeps each region's class sample counts fixed.
 
     Notes
     -----
@@ -90,6 +101,8 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         normalization: str = "none",
         context_batch_size: int = 1,
         encoder: str = "standard",
+        geometry: str = "pca",
+        thinning: str = "random",
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -105,6 +118,8 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         self.normalization = normalization
         self.context_batch_size = context_batch_size
         self.encoder = encoder
+        self.geometry = geometry
+        self.thinning = thinning
 
     def _tensor(self, array: np.ndarray) -> torch.Tensor:
         return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
@@ -118,6 +133,10 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
             raise ValueError("Expected a positive support budget and a feasible power-of-two region count")
         if self.allocation not in ("plain", "cover", "exchange"):
             raise ValueError("Unknown context allocation")
+        if self.geometry not in GEOMETRIES or self.thinning not in ("random", "value"):
+            raise ValueError("Invalid partition geometry or thinning rule")
+        if self.allocation != "cover" and (self.geometry != "pca" or self.thinning != "random"):
+            raise ValueError("Guided partitions require allocation='cover'")
         if not isinstance(self.context_batch_size, int) or self.context_batch_size < 1:
             raise ValueError("context_batch_size must be a positive integer")
         if self.encoder not in ("standard", *PRECISIONS) or (self.encoder != "standard" and self.cache):
@@ -152,8 +171,9 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         if self.dense_:
             self.support_, self.labels_ = supports, labels
             return self
-        self.partition_ = Partition.fit(
-            supports, labels, engine.n_classes_, g, self.active_rows, self.sample_seed, self.allocation
+        self.partition_ = build_partition(
+            supports, labels, engine.n_classes_, g, self.active_rows, self.sample_seed, self.allocation,
+            self.geometry, self.thinning,
         )
         self.support_slots_ = int(self.partition_.ids.numel())
         self.unique_support_ = int(self.partition_.ids.unique().numel())

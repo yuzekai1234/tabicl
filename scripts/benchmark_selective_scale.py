@@ -121,7 +121,7 @@ def _resolve(args: argparse.Namespace, point: str, n: int, mode: str) -> tuple[s
     method, v, budget = point.split("/")
     groups = 1
     match = re.fullmatch(r"p(a|2|4|8|16|32|64|128)_(plain|cover|exchange)_(soft|hard|top2|mass90)(_cache|_pack)?", method)
-    tiled = re.fullmatch(r"t(a|2|4|8|16|32|64|128)_cover_(soft|hard|top2|mass90)_([a-z0-9]+)", method)
+    tiled = re.fullmatch(r"t(a|2|4|8|16|32|64|128)_[a-z_]+_(soft|hard|top2|mass90)_([a-z0-9]+)", method)
     if tiled:
         g = tiled[1]
         groups = int(g) if g != "a" else 2 ** max(1, math.ceil(math.log2(n / args.target)))

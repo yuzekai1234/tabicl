@@ -33,17 +33,20 @@ from eval_selective import OFFICIAL, RESULTS
 from tabicl import TabICLClassifier
 from tabicl._model._selective_cache import storage_bytes
 from tabicl._model._tiled_context import PRECISIONS
+from tabicl._model._partition_plan import GEOMETRIES
 from tabicl.selective import PartitionClassifier, SelectiveClassifier
 
 
 # ---- Estimators
 METHODS = ("dense", "reader", "compact", "kv", "repr", "reader_cache", "compact_cache")
 TILED = {
-    f"t{g}_cover_{policy}_{encoder}": (g, policy, encoder)
+    f"t{g}_{scheme}{suffix}_{policy}_{encoder}": (g, policy, encoder, geometry, thinning)
     for g in (2, 4, 8, 16, 32, 64, 128) for policy in ("soft", "hard", "top2", "mass90")
     for encoder in PRECISIONS
+    for geometry in GEOMETRIES for scheme in ("cover" if geometry == "pca" else geometry,)
+    for suffix, thinning in (("", "random"), ("_value", "value"))
 }
-TILED.update({f"t1_dense_{encoder}": (1, "soft", encoder) for encoder in PRECISIONS})
+TILED.update({f"t1_dense_{encoder}": (1, "soft", encoder, "pca", "random") for encoder in PRECISIONS})
 REGIONS = ("regions", "regions_cache")
 SINGLE = {
     f"p{g}_{rule}_{policy}{cache}": (g, rule, policy)
@@ -86,11 +89,12 @@ def _new(method: str, args: argparse.Namespace, seed: int):
         n_estimators=args.n_estimators, random_state=args.seed, device="cuda:0", use_amp=args.amp
     )
     if method in TILED:
-        groups, policy, encoder = TILED[method]
+        groups, policy, encoder, geometry, thinning = TILED[method]
         common.pop("n_estimators")
         return PartitionClassifier(
             model_path=OFFICIAL, active_rows=args.k if groups > 1 else 2**62, n_regions=max(2, groups),
             allocation="cover", routing=policy, encoder=encoder, sample_seed=seed, context_batch_size=groups,
+            geometry=geometry, thinning=thinning,
             fp32_columns=args.fp32_columns if groups > 1 else args.dense_fp32_columns, **common,
         )
     if method in SINGLE:
