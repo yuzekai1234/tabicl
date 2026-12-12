@@ -493,6 +493,74 @@ RUNNER=study_selective_duplicates GPUS=0,1,2,3,4,5,6,7 bash scripts/study_select
     4096
 ```
 
+## 真实行写回和交叉读取复现（a161–168）
+
+a161 使用 summarize_selective_scale.py 与 match_selective_scale.py。a162、a164、a165、
+a166 和 a168 先用各自的研究脚本汇总，输出目录为将开头 a 改成 st。a167 用 profile_selective.py
+汇总。a163 只汇总 a158 和 a160。a162 额外审计要求原始空探针和支持行签名。a162_small
+验证协议覆盖额外短表，未纳入独立性评测。
+
+```sh
+python -u scripts/queue_selective_scale.py --name a161_write --cases queries/0/0/amp --timed --repeats 3 \
+    --sample_seeds 17 --points dense/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0 \
+    a1_guided_codesfast_4096_first/1/f25 a1_guided_codesproject_4096_first/1/f25 \
+    a1_guided_codesprojectidx_4096_first/1/f25 a1_guided_codesprojectbase_4096_first/1/f25 \
+    a1_guided_codesprojectlocal_4096_first/1/f25 a1_guided_codesprojectonly_4096_first/1/f25 \
+    a1_guided_codesprojectfloor_4096_first/1/f25 a1_guided_codesprior_4096_first/1/f25 \
+    a1_guided_codesposterior_4096_first/1/f25 a1_guided_codesposterioridx_4096_first/1/f25 \
+    a1_guided_codesposteriorfloor_4096_first/1/f25 a1_guided_codesdualmemory_4096_first/1/f25 \
+    a1_guided_codesproject_4096_first/1/bp1250 a1_guided_codesproject_4096_first/1/f50 \
+    a1_guided_codesposterior_4096_first/1/bp1250 a1_guided_codesposterior_4096_first/1/f50 \
+    t1_codessample_first/1/f25 t1_codessample_first/1/f35 t1_codessample_first/1/f45 t1_codessample_first/1/f50 \
+    t1_codessample_first/1/f55 t1_codessample_first/1/f65 t1_codessample_first/1/f75 t1_codessample_first/1/f85 \
+    t1_codessample_first/1/f95
+RUNNER=study_selective_restored GPUS=3,4,5,6,7 bash scripts/study_selective.sh a162_restore --profiles 1/4 1/8 \
+    1/2 --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 4096 --inner \
+    wide
+RUNNER=study_selective_restored GPUS=3,4,5,6,7 bash scripts/study_selective.sh a162_extra --profiles 1/4 1/8 1/2 \
+    --sample_seeds 312 873 901 902 903 904 905 906 907 908 --selectors guided floor --encoder first \
+    --balance_jobs --limit 4096 --inner wide
+RUNNER=study_selective_restored GPUS=1,2 bash scripts/study_selective.sh a162_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 4096 --inner wide \
+    --max_train 16384
+RUNNER=study_selective_restored GPUS=1,2 bash scripts/study_selective.sh a162_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 4096 --inner wide \
+    --max_train 8192
+RUNNER=study_selective_restored GPUS=1,2,3,4,5,6,7 bash scripts/study_selective.sh a162_small --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --selectors guided floor --encoder first --small_validation --limit 4096 --inner wide
+RUNNER=study_selective_directions GPUS=1,2 bash scripts/study_selective.sh a164_geometry --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors guided --encoder first --balance_jobs --limit 4096 --inner wide
+RUNNER=study_selective_support_scale GPUS=1,2 bash scripts/study_selective.sh a165_projection --projections
+RUNNER=study_selective_polar GPUS=3,4,5,6,7 bash scripts/study_selective.sh a166_polar --profiles 1/4 1/2 1/8 \
+    --sample_seeds 17 71 209 --selectors guided --encoder first --balance_jobs --limit 4096 --inner wide
+GPUS=0 bash scripts/profile_selective.sh a167_cost --caps 0 2048 --reps 3 --points t1_codes_first/1/0 \
+    a1_guided_codesfast_4096_first/1/f25 a1_guided_codesproject_4096_first/1/f25 \
+    a1_guided_codesprojectlocal_4096_first/1/f25 a1_guided_codesprojectonly_4096_first/1/f25 \
+    a1_guided_codesposterior_4096_first/1/f25 a1_guided_codesdualmemory_4096_first/1/f25 \
+    a1_guided_codesproject_4096_first/1/f50 a1_guided_codesproject_4096_first/1/bp1250
+RUNNER=study_selective_shared_bank GPUS=3,4,5,6,7 bash scripts/study_selective.sh a168_share --profiles 1/4 1/2 \
+    1/8 --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 1024 --inner \
+    wide
+RUNNER=study_selective_shared_bank GPUS=1,2 bash scripts/study_selective.sh a168_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 1024 --inner wide \
+    --max_train 16384
+RUNNER=study_selective_shared_bank GPUS=1,2 bash scripts/study_selective.sh a168_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 1024 --inner wide \
+    --max_train 8192
+python scripts/summarize_selective_path.py --runs st162_restore st162_extra --out st162_floorrawhalf --selector \
+    floor --method rawhalf --vs base shallowhalf raworiginal rawrestored rawfold shifthalf dualoriginal \
+    dualrestored dualhalf baseblendhalf
+python scripts/summarize_selective_path.py --runs st162_restore st162_extra --out st162_floordualhalf --selector \
+    floor --method dualhalf --vs base shallowhalf raworiginal rawrestored rawfold rawhalf shifthalf dualoriginal \
+    dualrestored baseblendhalf
+python scripts/summarize_selective_path.py --runs st162_restore st162_extra --out st162_guidedrawhalf --selector \
+    guided --method rawhalf --vs base shallowhalf raworiginal rawrestored rawfold shifthalf dualoriginal \
+    dualrestored dualhalf baseblendhalf
+python scripts/summarize_selective_path.py --runs st162_restore st162_extra --out st162_guideddualhalf \
+    --selector guided --method dualhalf --vs base shallowhalf raworiginal rawrestored rawfold rawhalf shifthalf \
+    dualoriginal dualrestored baseblendhalf
+```
+
 ## 后验和真实行写入的复核（a155–160、a163）
 
 此前“训练只使用合成任务”指跨任务共享模型参数。新增的表内监督学习包括距离、轴、
