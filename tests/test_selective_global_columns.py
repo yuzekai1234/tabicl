@@ -17,7 +17,7 @@ def test_column_prefix_endpoints(monkeypatch, features):
 
     torch.manual_seed(42)
     model = TabICL(max_classes=3, embed_dim=16, col_num_blocks=3, col_nhead=2, col_num_inds=8,
-                   row_num_blocks=2, row_nhead=2, row_num_cls=2, icl_num_blocks=2, icl_nhead=2).eval()
+                   row_num_blocks=2, row_nhead=2, row_num_cls=2, icl_num_blocks=2, icl_nhead=2, zero_init=False).eval()
     cfg = SimpleNamespace(ROW_CONFIG=SimpleNamespace(use_amp=False))
     x = torch.randn(55, features)
     y = torch.randint(3, (39,)).float()
