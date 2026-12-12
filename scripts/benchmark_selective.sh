@@ -9,6 +9,8 @@ GPUS=${GPUS:-0}
 SCRIPT=scripts/benchmark_selective.py
 if [[ ${REAL:-0} == 1 ]]; then
     SCRIPT=scripts/benchmark_selective_real.py
+elif [[ ${TRAIN_BENCH:-0} == 1 ]]; then
+    SCRIPT=scripts/benchmark_selective_train.py
 fi
 ROOT=/data/yzk/tabicl
 DIR=$ROOT/logs/selective/$NAME
