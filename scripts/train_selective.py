@@ -30,6 +30,8 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 from tabicl._model._panels import panel_logits
 from tabicl._model._feature_reader import FeatureReader
 from tabicl._model._fusion import EvidenceFusion
+from tabicl._model._context_router import ContextRouter
+from tabicl._model._partition import Partition
 from tabicl._model._pages import batched_pages
 from tabicl._model._prefix import prefix_logits
 from tabicl._model._reader import ResidualReader
@@ -54,7 +56,7 @@ def _micros(
         if data["sha256"] != sha or data["file"] != idx or len(data["micros"]) != 8:
             raise ValueError("Invalid row shard or incompatible teacher")
         source = None
-        if args.selective_mode in ("reader_geometry", "reader_features", "reader_fusion"):
+        if args.selective_mode in ("reader_geometry", "reader_features", "reader_fusion", "reader_router"):
             source = LoadPriorDataset(
                 data["source"], batch_size=8, start_from=idx, delete_after_load=False, timeout=0,
             )
@@ -92,14 +94,14 @@ class Student(nn.Module):
         self,
         predictor: ICLearning,
         mode: str,
-        reader: ResidualReader | FeatureReader | EvidenceFusion | None = None,
+        reader: ResidualReader | FeatureReader | EvidenceFusion | ContextRouter | None = None,
         encoder: TabICL | None = None,
     ):
         super().__init__()
         self.predictor = predictor
         self.mode = mode
         self.reader = reader
-        if isinstance(reader, (FeatureReader, EvidenceFusion)):
+        if isinstance(reader, (FeatureReader, EvidenceFusion, ContextRouter)):
             if encoder is None:
                 raise ValueError("The feature reader requires a frozen active-row encoder")
             self.col, self.row = encoder.col_embedder, encoder.row_interactor
@@ -121,9 +123,37 @@ class Student(nn.Module):
                 del cols
             return torch.cat(parts, dim=0)
 
+    def _routed_logits(self, raw: Tensor, labels: Tensor, cap: int, seed: int) -> Tensor:
+        """Use the exact inference layouts and share gradients only through the router."""
+        n = labels.size(1)
+        if n < 4:
+            raise ValueError("At least four support rows are required for the regional router")
+        k = min(cap, max(1, n // 4))
+        with torch.autocast(raw.device.type, enabled=False):
+            plans = [
+                Partition.fit(x[:n].float(), y, self.predictor.max_classes, 4, k, seed + i, "plain")
+                for i, (x, y) in enumerate(zip(raw, labels))
+            ]
+            weights = torch.stack([
+                self.reader(plan.layout, plan.ids, x[n:]) for x, plan in zip(raw, plans)
+            ])
+        with torch.no_grad():
+            outputs = []
+            for chosen in torch.stack([p.ids for p in plans], dim=1):
+                hidden = self._encode_active(raw, labels, chosen)
+                observed = labels.gather(1, chosen).float()
+                logits = self.predictor._icl_predictions(hidden, observed)[:, k:].float()
+                outputs.append(logits)
+            candidates = torch.stack(outputs, dim=2)
+        return (weights.unsqueeze(-1) * candidates).sum(2)
+
     def forward(self, rows: Tensor, labels: Tensor, ids: Tensor, seed: int, raw: Tensor | None = None) -> Tensor:
         """Return query logits without access to query targets or teacher predictions."""
         n = labels.size(1)
+        if isinstance(self.reader, ContextRouter):
+            if raw is None:
+                raise ValueError("The context router needs the full feature memory")
+            return self._routed_logits(raw, labels, ids.size(1), seed)
         if isinstance(self.reader, (FeatureReader, EvidenceFusion)):
             if raw is None:
                 raise ValueError("Expected original feature memory")
@@ -230,7 +260,11 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
     model.load_state_dict(ckpt["state_dict"])
     model.requires_grad_(False).eval()
     reader = None
-    if args.selective_mode == "reader_fusion":
+    if args.selective_mode == "reader_router":
+        if ckpt["config"]["dropout"] or not args.freeze_icl:
+            raise ValueError("The context router requires a frozen, deterministic backbone")
+        reader = ContextRouter(args.reader_width)
+    elif args.selective_mode == "reader_fusion":
         if ckpt["config"]["dropout"] or not args.freeze_icl:
             raise ValueError("The evidence readout requires a frozen, deterministic backbone")
         reader = EvidenceFusion(args.reader_width)
@@ -253,7 +287,8 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
             alignment=args.reader_alignment,
         )
     if "reader" in ckpt:
-        if reader is None or ckpt["reader"]["config"] != reader.config:
+        if (reader is None or ckpt["reader"]["config"] != reader.config
+                or (args.selective_mode == "reader_router" and ckpt["selective"]["mode"] != "reader_router")):
             raise ValueError("Reader architecture changed between training stages")
         reader.load_state_dict(ckpt["reader"]["state_dict"])
     if args.freeze_icl and reader is None:
