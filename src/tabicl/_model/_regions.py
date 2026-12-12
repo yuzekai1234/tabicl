@@ -79,15 +79,21 @@ class Regions:
         return torch.stack(result)
 
     @torch.no_grad()
-    def weights(self, queries: Tensor, neighbors: int = 32, uniform: float = 0.125) -> Tensor:
+    def weights(
+        self, queries: Tensor, neighbors: int = 32, uniform: float = 0.125, membership: Tensor | None = None,
+    ) -> Tensor:
         """Translate nearby support memberships to view weights for each individual query.
 
         Give each support a reciprocal-rank vote. Ensemble replicas of a
         region receive equal shares of its mass. A small uniform component
         preserves the other views when a query lies on a sharp boundary.
+        If membership is provided, its rows describe fractional assignment
+        to individual views instead of the original partition ownership.
         """
         if not 0 <= uniform <= 1 or neighbors < 1 or not len(queries):
             raise ValueError("Expected a nonempty query set and valid neighbor weights")
+        if membership is not None and membership.shape != (len(self.owner), self.views):
+            raise ValueError("Membership must map every support row to all views")
         with torch.autocast(queries.device.type, enabled=False):
             index = self.index
             z = ((queries.float() - index.mean) / index.scale).clamp(-6, 6)
@@ -100,9 +106,12 @@ class Regions:
             for part in z.split(max(1, (1 << 22) // len(self.owner))):
                 score = torch.addmm(-norm, part, weighted.T, alpha=2)
                 near = score.topk(count, dim=1).indices
-                members = F.one_hot(self.owner[near], self.groups).float()
+                if membership is None:
+                    members = F.one_hot(self.owner[near], self.groups).float()
+                else:
+                    members = membership[near]
                 mass = (members * importance[None, :, None]).sum(1)
-                rep = self.views // self.groups
+                rep = self.views // self.groups if membership is None else 1
                 chunks.append((1 - uniform) * mass.repeat(1, rep) / rep + uniform / self.views)
             return torch.cat(chunks)
 
