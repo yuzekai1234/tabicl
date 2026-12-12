@@ -36,7 +36,7 @@ from tabicl._model._anchor_policy import RULES
 from tabicl._model._metric import MetricMemory
 from tabicl._model._support_value import _contest, row_value
 from tabicl._model._selective_cache import storage_bytes
-from tabicl._model._tiled_context import PRECISIONS
+from tabicl._model._tiled_context import PRECISIONS, tiled_logits
 from tabicl._model._partition_plan import GEOMETRIES, SELECTIONS
 from tabicl.selective import AnchorClassifier, AnchorEnsembleClassifier, PartitionClassifier, SelectiveClassifier
 from tabicl.selective._anchor_classifier import READOUTS
@@ -58,6 +58,12 @@ DEVICE_FULL = {
     for mode in ("codes", "device") for suffix in ("", "kv") for encoder in PRECISIONS
 }
 TILED.update({key: (1, "soft", key.rsplit("_", 1)[1], "pca", "random") for key in DEVICE_FULL})
+# N neural supports, plus the same posterior as a one-quarter active run.
+FULL_READOUT = {
+    f"t1_codesboth{suffix}_{encoder}": bool(suffix)
+    for suffix in ("", "fused") for encoder in PRECISIONS
+}
+TILED.update({key: (1, "soft", key.rsplit("_", 1)[1], "pca", "random") for key in FULL_READOUT})
 SUBSETS = {
     f"t1_{kind}_{encoder}": (1, "soft", encoder, "pca", thinning)
     for kind, thinning in (("sample", "random"), ("impact", "value")) for encoder in PRECISIONS
@@ -226,6 +232,44 @@ class _DeviceSampledControl(AnchorClassifier):
         return self
 
 
+class _FullBlendControl(AnchorClassifier):
+    """Fit the K=N/4 reader, then give *all* N real rows to the native encoder.
+
+    Nothing is written to hidden states or additional columns. Only the
+    output ensemble uses the all-support posterior. No support reservation
+    or class-prior shift is applied to the full deep predictor.
+    """
+
+    @torch.no_grad()
+    def fit(self, X, y):
+        if (self.cache or self.feature_groups != "none" or self.row_gain or self.readout != "direct"
+                or self.cross_read != "loo" or self.prior_shift != "both" or self.blend != .25):
+            raise ValueError("Use the uncached full predictor with a matched shallow output only")
+        n, requested = len(y), self.active_rows
+        try:
+            self.active_rows = (n + 3) // 4
+            super().fit(X, y)
+        finally:
+            self.active_rows = requested
+        self.partition_ = self.ids_
+        self.ids_ = torch.arange(n, device=self.labels_.device)
+        self.support_slots_ = self.unique_support_ = n
+        self.shift_ = None
+        return self
+
+    @property
+    def cache_bytes_(self) -> int:
+        return super().cache_bytes_ + self.partition_.untyped_storage().nbytes()
+
+    def _forward(self, query: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        engine = self.engine_
+        raw = tiled_logits(
+            engine.model_, torch.cat((self.support_, query))[None], self.labels_[None],
+            engine.inference_config_, engine.n_classes_, self.precision_,
+        )[0].float()
+        return raw / engine.softmax_temperature, self.posterior_.read(query)
+
+
 def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace]]:
     """Resolve an optional list of method/view-count/K operating points."""
     if not args.points:
@@ -297,6 +341,13 @@ def _new(method: str, args: argparse.Namespace, seed: int):
     if method in TILED:
         groups, policy, encoder, geometry, thinning = TILED[method]
         common.pop("n_estimators")
+        if method in FULL_READOUT:
+            return _FullBlendControl(
+                model_path=OFFICIAL, active_rows=2**62, selection="sample", probe_rows=4096,
+                readout="direct", min_class_rows=2048, preprocessing="codes", encoder=encoder,
+                sample_seed=seed, row_memory="wide", row_gain=0., cross_read="loo", prior_shift="both",
+                blend=.25, fused_histogram=FULL_READOUT[method], **common,
+            )
         if method in DEVICE_FULL or method in DEVICE_SUBSETS:
             mode, cache = DEVICE_FULL.get(method, (method.split("_")[1], False))
             cls = _DeviceSampledControl if method in DEVICE_SUBSETS else AnchorClassifier

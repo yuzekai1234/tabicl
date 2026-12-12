@@ -582,3 +582,35 @@ def test_direct_row_models_account_for_all_deep_rows(monkeypatch, tiny):
         assert (model.cross_read == "loo") == mode.removeprefix("codes").startswith("loo")
         assert model.fused_histogram == mode.removeprefix("codes").startswith("loofused")
         assert (model.prior_shift == "both") == (mode in real.BOTH_PRIORS)
+
+
+def test_full_matched_readout(monkeypatch, tiny):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import benchmark_selective_scale as scale
+    from study_selective_anchor import DeepLedger
+
+    args = Namespace(target=8192, ckpt=tiny, seed=42)
+    x = np.random.default_rng(195).normal(size=(591, 9))
+    y = np.arange(573) % 3
+    n = len(y)
+
+    def recipe(point):
+        model = scale._new(*scale._resolve(args, point, n, "fp32"), 17)
+        return model.set_params(model_path=tiny, device="cpu", preprocessing="official").fit(x[:n], y)
+
+    full = recipe("t1_codesboth_fp32/1/0")
+    student = recipe("a1_sample_codeslooboth_4096_fp32/1/f25")
+    raw = recipe("t1_codes_fp32/1/0")
+    assert torch.equal(full.partition_, student.ids_) and torch.equal(full.ids_, raw.ids_)
+    assert full.support_slots_ == full.unique_support_ == n and len(full.probes_) == 0
+    query = full._query(x[n:])
+    trace = DeepLedger(full.engine_.model_.icl_predictor)
+    pred, cost = trace.measure(lambda: full.predict_proba(x[n:]))
+    assert cost["support"] == [n, n] and cost["query"] == [len(query)] * 2
+    with torch.no_grad():
+        original = raw._deep(query)
+        _, scores = student._forward(query)
+        logits = .75 * original + .25 * (scores + student.shallow_shift_)
+        order = next(iter(full.engine_.ensemble_generator_.class_shuffles_.values()))[0]
+        np.testing.assert_allclose(pred, logits.softmax(1).numpy()[:, order], atol=1e-5)
+    assert full.cache_bytes_ > raw.cache_bytes_ and full.shift_ is None
