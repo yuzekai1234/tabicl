@@ -32,8 +32,10 @@ def _design(raw: Tensor, labels: Tensor, classes: int) -> Tensor:
     return torch.cat((y * 4, z, z.abs(), (z - 1).relu(), (-1 - z).relu(), interactions), dim=1)
 
 
-def lift_keys(raw: Tensor, y: Tensor, ids: Tensor, keys: Tensor, classes: int, mode: str) -> Tensor:
-    """Fill in approximate support keys while preserving the exact K active keys.
+def lift_keys(
+    raw: Tensor, y: Tensor, ids: Tensor, keys: Tensor, classes: int, mode: str, keep_active: bool = True,
+) -> Tensor:
+    """Fill in approximate support keys, optionally preserving the K active keys.
 
     Parameters
     ----------
@@ -45,6 +47,8 @@ def lift_keys(raw: Tensor, y: Tensor, ids: Tensor, keys: Tensor, classes: int, m
         Number of classes in this view.
     mode : {"ridge", "local"}
         A low-rank regression or a within-class local interpolation.
+    keep_active : bool, default=True
+        If false use the same approximation on selected and unselected keys.
     """
     if len(raw) != len(y) or len(ids) != len(keys) or not 1 <= len(ids) <= len(y):
         raise ValueError("Invalid support/anchor alignment")
@@ -74,7 +78,8 @@ def lift_keys(raw: Tensor, y: Tensor, ids: Tensor, keys: Tensor, classes: int, m
         else:
             raise ValueError("Unknown lifting rule")
         estimated = estimated.to(keys.dtype)
-        estimated[ids] = keys
+        if keep_active:
+            estimated[ids] = keys
         return estimated
 
 
@@ -94,8 +99,14 @@ def lifted_logits(
     ids = stratified_indices(y.long(), k, seed)
     n = len(y)
     active = RowMemory.encode(model, torch.cat((x[ids], x[n:])), y[ids], config, n_classes)
-    keys = lift_keys(x[:n], y, ids, active.keys, n_classes, mode)
+    matched = mode == "matched"
+    keys = lift_keys(
+        x[:n], y, ids, active.keys, n_classes, "ridge" if matched else mode, keep_active=not matched,
+    )
+    exact = (active.support[None], active.keys[None]) if matched else None
     with torch.autocast(x.device.type, enabled=config.ICL_CONFIG.use_amp):
         support = model.icl_predictor.prepare_repr_cache(keys.clone()[None], y[None])
-        logits = reader(model.icl_predictor, support, keys[None], active.query[None], ids[None], raw=x[None])
+        logits = reader(
+            model.icl_predictor, support, keys[None], active.query[None], ids[None], raw=x[None], exact_active=exact,
+        )
     return logits[0, :, :n_classes]

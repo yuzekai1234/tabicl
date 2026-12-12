@@ -257,12 +257,18 @@ class ResidualReader(nn.Module):
         use_direction: bool = True,
         use_guide: bool = True,
         use_alignment: bool = True,
+        exact_active: tuple[Tensor, Tensor] | None = None,
     ) -> Tensor:
         """Retrieve using the current active states; never propagate labels from queries.
 
         Each selected support stays in the same class vocabulary. `subtract_active`
         removes the evidence available from the selected rows themselves, using
         the same query, key geometry and value projection for both reads.
+
+        With an approximate memory, pass exact_active=(support, keys) for
+        just the K true states. The two attention means then use the same
+        approximate map on every row, while the dynamic read addresses and
+        the deep support trajectory start at the unmodified K encodings.
         """
         if self.config["depths"][-1] >= len(predictor.tf_icl.blocks):
             raise ValueError("A retrieval depth exceeds the number of ICL blocks")
@@ -274,9 +280,17 @@ class ResidualReader(nn.Module):
         memory, active = self._project(
             support, keys, ids, subtract_active, None if raw is None else raw[:, :n], use_guide
         )
+        if exact_active is None:
+            initial = _gather(support, ids)
+        else:
+            initial, true_keys = exact_active
+            expected = (*ids.shape, support.size(-1))
+            if initial.shape != expected or true_keys.shape != expected or self.raw_scale:
+                raise ValueError("Expected exact K-row support and key inputs for a non-geometric reader")
+            active = self._heads(self.key(F.layer_norm(true_keys, (true_keys.size(-1),))))
         query_base = self._query_base(query, memory, None if raw is None else raw[:, n:])
         base = torch.cat((active, query_base), dim=2) if scope == "both" else None
-        h = torch.cat((_gather(support, ids), query), dim=1)
+        h = torch.cat((initial, query), dim=1)
         for i, block in enumerate(predictor.tf_icl.blocks):
             layer = str(i)
             if layer in self.route:

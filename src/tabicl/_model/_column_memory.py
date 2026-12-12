@@ -13,6 +13,7 @@ import torch
 from torch import Tensor
 from torch.nn import functional as F
 
+from ._reader import ResidualReader
 from ._selective import RowMemory
 from .inference_config import InferenceConfig
 from .tabicl import TabICL
@@ -58,8 +59,10 @@ def _sketch(
     return torch.cat(result)
 
 
-def _reconstruct(design: Tensor, y: Tensor, ids: Tensor, rows: Tensor, classes: int) -> Tensor:
-    """Ridge map from a column sketch to full row states, leaving active states intact."""
+def _reconstruct(
+    design: Tensor, y: Tensor, ids: Tensor, rows: Tensor, classes: int, keep_active: bool = True,
+) -> Tensor:
+    """Ridge map from a column sketch, with optional replacement of active rows."""
     if len(ids) == len(y):
         return torch.empty_like(rows).index_copy_(0, ids, rows)
     with torch.autocast(design.device.type, enabled=False):
@@ -80,21 +83,21 @@ def _reconstruct(design: Tensor, y: Tensor, ids: Tensor, rows: Tensor, classes: 
             gram.diagonal().add_(reg)
             coef = za.T @ torch.linalg.solve(gram, target - bias)
         all_rows = (z @ coef + bias).to(rows.dtype)
-        all_rows[ids] = rows
+        if keep_active:
+            all_rows[ids] = rows
         return all_rows
 
 
 # ---- Restricted front end
 @torch.no_grad()
-def column_memory(
+def _encode(
     model: TabICL,
     x: Tensor,
     y: Tensor,
     ids: Tensor,
     config: InferenceConfig,
-    classes: int,
     mode: str,
-) -> RowMemory:
+) -> tuple[Tensor, Tensor]:
     """Encode one view with an all-support column pass and a restricted row pass.
 
     The column module is unchanged. Inactive rows have either a linear sketch of
@@ -113,7 +116,48 @@ def column_memory(
     del compact
     summary = _sketch(model, cells[:n], mode, x.device, config.ROW_CONFIG.use_amp)
     del cells
+    return summary, rows
+
+
+@torch.no_grad()
+def column_memory(
+    model: TabICL,
+    x: Tensor,
+    y: Tensor,
+    ids: Tensor,
+    config: InferenceConfig,
+    classes: int,
+    mode: str,
+) -> RowMemory:
+    """Retain exact selected states and infer all other keys from column sketches."""
+    summary, rows = _encode(model, x, y, ids, config, mode)
+    k = len(ids)
     keys = _reconstruct(summary, y, ids, rows[:k], classes)
     with torch.autocast(x.device.type, enabled=config.ICL_CONFIG.use_amp):
         support = model.icl_predictor.prepare_repr_cache(keys.clone()[None], y[None])[0]
     return RowMemory(keys, support, rows[k:], y.long(), classes, raw=x)
+
+
+@torch.no_grad()
+def matched_column_logits(
+    model: TabICL,
+    reader: ResidualReader,
+    x: Tensor,
+    y: Tensor,
+    ids: Tensor,
+    config: InferenceConfig,
+    classes: int,
+) -> Tensor:
+    """Use the same proxy for both reads, retaining the true active trajectory."""
+    summary, rows = _encode(model, x, y, ids, config, "columns")
+    k = len(ids)
+    keys = _reconstruct(summary, y, ids, rows[:k], classes, keep_active=False)
+    predictor = model.icl_predictor
+    with torch.autocast(x.device.type, enabled=config.ICL_CONFIG.use_amp):
+        support = predictor.prepare_repr_cache(keys.clone()[None], y[None])
+        labeled = predictor.prepare_repr_cache(rows[:k].clone()[None], y[ids][None])
+        logits = reader(
+            predictor, support, keys[None], rows[k:][None], ids[None],
+            exact_active=(labeled, rows[:k][None]),
+        )
+    return logits[0, :, :classes]

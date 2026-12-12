@@ -3,8 +3,10 @@
 import pytest
 import torch
 
-from tabicl._model._column_memory import _reconstruct, _sketch, column_memory
-from tabicl._model._selective import RowMemory
+from tabicl._model._column_memory import _reconstruct, _sketch, column_memory, matched_column_logits
+from tabicl._model._lift import lifted_logits
+from tabicl._model._reader import ResidualReader
+from tabicl._model._selective import RowMemory, read_context, stratified_indices
 from tabicl._model.inference_config import InferenceConfig
 from tabicl._model.tabicl import TabICL
 
@@ -65,3 +67,42 @@ def test_fixed_sketch_and_primal_fit(table):
     keys = _reconstruct(z, y, ids, rows, 2)
     assert keys.shape == (len(y), rows.size(1)) and keys.isfinite().all()
     torch.testing.assert_close(keys[ids], rows)
+
+
+@torch.no_grad()
+def test_matched_proxy_cancellation(table):
+    """For a replicated memory every reader correction vanishes, even with a biased surrogate."""
+    model, x, y, config = table
+    reader = ResidualReader(32, (0, 1), 2, 8).eval()
+    for layer in [*reader.output.values(), *reader.route.values()]:
+        torch.nn.init.normal_(layer.weight, std=0.06)
+    m = RowMemory.encode(model, x, y, config, 2)
+    p = model.icl_predictor
+    ids = torch.arange(9)
+    pairs = (m.support[ids][None], m.keys[ids][None])
+    biased = [torch.randn_like(v).repeat(1, 3, 1) for v in pairs]
+    logits = reader(p, *biased, m.query[None], ids[None], exact_active=pairs)
+    ref = read_context(p, pairs[0], m.query[None], 2)
+    torch.testing.assert_close(logits[:, :, :2], ref, atol=1e-5, rtol=1e-5)
+    biased[1][:, 9:] = torch.randn_like(biased[1][:, 9:])
+    other = reader(p, *biased, m.query[None], ids[None], exact_active=pairs)
+    assert not torch.allclose(other, logits)
+    with pytest.raises(ValueError):
+        reader(p, *biased, m.query[None], ids[None], exact_active=(pairs[0][:, :2], pairs[1]))
+
+
+@torch.no_grad()
+def test_proxy_zero_init_keeps_exact_active_trajectory(table):
+    """Before the residual is learned the proxy cannot affect even a single output."""
+    model, x, y, config = table
+    reader = ResidualReader(32, (0, 1), 2, 8).eval()
+    ids = stratified_indices(y.long(), 13, 9)
+    p = model.icl_predictor
+    m = RowMemory.encode(model, x, y, config, 2)
+    ref = read_context(p, m.support[ids][None], m.query[None], 2)[0]
+    got = matched_column_logits(model, reader, x, y, ids, config, 2)
+    torch.testing.assert_close(got, ref, atol=2e-5, rtol=2e-5)
+    sub = RowMemory.encode(model, torch.cat((x[ids], x[len(y):])), y[ids], config, 2)
+    ref = read_context(p, sub.support[None], sub.query[None], 2)[0]
+    got = lifted_logits(model, reader, x, y, config, 2, len(ids), 9, "matched")
+    torch.testing.assert_close(got, ref, atol=2e-5, rtol=2e-5)

@@ -46,8 +46,8 @@ METHODS = [
     "blend", "blend_global", "blend_wide", "dual_blend", "dual_blend_global", "dual_blend_wide",
     "panel", "shuffle", "local_panel", "hybrid_panel",
     "reader_all", "reader_delta", "reader_hybrid", "reader_geometry",
-    "reader_lift_ridge", "reader_lift_local",
-    "reader_sketch_columns", "reader_sketch_cls",
+    "reader_lift_ridge", "reader_lift_local", "reader_lift_matched",
+    "reader_sketch_columns", "reader_sketch_cls", "reader_sketch_matched",
     "shared_vote", "shared_pool", "reader_vote", "reader_pool",
     "subset_gate", "reader_gate",
     "reader_query", "reader_support",
@@ -139,7 +139,7 @@ def _predict(
                     start = _clock()
                     chosen = memory
                     base_method = method
-                    if method.startswith("reader_sketch_") and k < len(y):
+                    if method in ("reader_sketch_columns", "reader_sketch_cls") and k < len(y):
                         from tabicl._model._column_memory import column_memory
 
                         ids = sel.stratified_indices(memory.labels, k, view_seed)
@@ -157,7 +157,14 @@ def _predict(
                         base_method = "reader_cycle"
                     if method == "cycle_pool":
                         base_method = "cycle"
-                    if method in ("reader_features", "reader_uniform") and k < len(y):
+                    if method == "reader_sketch_matched" and k < len(y):
+                        from tabicl._model._column_memory import matched_column_logits
+
+                        ids = sel.stratified_indices(memory.labels, k, view_seed)
+                        pred = matched_column_logits(
+                            clf.model_, args.reader, x, y, ids, clf.inference_config_, clf.n_classes_,
+                        )
+                    elif method in ("reader_features", "reader_uniform") and k < len(y):
                         pred = args.reader.logits(
                             clf.model_, x, y, clf.inference_config_, clf.n_classes_, k, view_seed,
                             uniform=method == "reader_uniform",
