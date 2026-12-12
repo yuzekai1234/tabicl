@@ -42,6 +42,7 @@ from tabicl._model._regions import Regions, region_logits
 from tabicl._model._cluster_prompts import ClusterPrompts, centroid_weights
 from tabicl._model._balanced_context import assignment, exchange_rows
 from tabicl._model._partition import Partition, route_mass
+from tabicl._model._context_router import ContextRouter
 
 DATA = Path("/data/yzk/tableicl")
 OFFICIAL = DATA / "checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
@@ -100,6 +101,13 @@ PARTITIONS = {
     for policy in ("soft", "hard", "uniform", "top2", "mass90")
 }
 METHODS += list(PARTITIONS)
+ROUTER_POLICIES = ("soft", "top2", "hard", "mass90")
+for policy in ROUTER_POLICIES:
+    regional = f"reader_router_regional_{policy}"
+    single = f"reader_router_single_{policy}"
+    REGIONAL[regional] = ("compact", 4, "plain_router_" + policy)
+    PARTITIONS[single] = (4, "plain", policy)
+    METHODS += [regional, single]
 
 
 # ---- Clock and run identity
@@ -152,7 +160,7 @@ def _predict(
     budgets, pilot_sec = {}, 0.0
     total_views = sum(len(pair[0]) for pair in transformed.values())
     regions, contexts, routing, assigned = {}, {}, {}, {}
-    partitions = {}
+    partitions, learned_mass = {}, {}
     for key, (xs, ys) in transformed.items():
         for x_view, y_view, shuffle in zip(xs, ys, generator.class_shuffles_[key]):
             x = torch.as_tensor(x_view, device=clf.device_, dtype=torch.float32)
@@ -217,6 +225,10 @@ def _predict(
                             mass = partition.layout.weights(x[len(y):])
                             partitions[ident] = (partition, logits, mass)
                         partition, logits, mass = partitions[ident]
+                        if method.startswith("reader_router_single_"):
+                            if ident not in learned_mass:
+                                learned_mass[ident] = args.reader(partition.layout, partition.ids, x[len(y):])
+                            mass = learned_mass[ident]
                         weights = route_mass(mass, policy)
                         pred = (logits * weights.unsqueeze(2)).sum(1)
                         routing[task] = dict(
@@ -269,7 +281,13 @@ def _predict(
                                 regional_votes = bank.lookup(x[len(y):])
                                 del bank
                             pred = regional_votes.combine(pred, "pool")
-                        if mode.endswith("_assigned"):
+                        if mode.startswith("plain_router_"):
+                            if ck not in learned_mass:
+                                if n_views != 1:
+                                    raise ValueError("Expected routing on the first preprocessing view")
+                                learned_mass[ck] = args.reader(plan, contexts[ck], x[len(y):])
+                            weights = route_mass(learned_mass[ck], mode.removeprefix("plain_router_"))
+                        elif mode.endswith("_assigned"):
                             if ck not in assigned:
                                 membership = assignment(plan, contexts[ck])
                                 assigned[ck] = plan.weights(x[len(y):], membership=membership)
@@ -505,12 +523,14 @@ def main() -> None:
         ckpt = torch.load(args.ckpt, map_location="cpu", weights_only=True)
         data = ckpt["reader"]
         mode = ckpt["selective"]["mode"]
-        reader_types = {"reader_features": FeatureReader, "reader_fusion": EvidenceFusion}
+        reader_types = {"reader_features": FeatureReader, "reader_fusion": EvidenceFusion,
+                        "reader_router": ContextRouter}
         reader_type = reader_types.get(mode, sel.ResidualReader)
         for m in args.methods:
             if not m.startswith("reader_"):
                 continue
-            expected = (FeatureReader if m in ("reader_features", "reader_uniform")
+            expected = (ContextRouter if m.startswith("reader_router_") else
+                        FeatureReader if m in ("reader_features", "reader_uniform")
                         else EvidenceFusion if m.startswith("reader_fusion") else sel.ResidualReader)
             if expected is not reader_type:
                 p.error("Requested methods do not match the reader architecture")
