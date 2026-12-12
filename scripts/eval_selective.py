@@ -50,6 +50,7 @@ METHODS = [
     "reader_query", "reader_support",
     "reader_static",
     "reader_unguided",
+    "reader_unaligned",
     "cycle", "reader_cycle", "reader_cycle_pool",
     "reader_features", "reader_uniform",
     "cycle_pool", "subset_pool", "subset_cycle", "subset_cycle_pool",

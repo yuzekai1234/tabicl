@@ -36,6 +36,7 @@ class SelectiveCache:
         """Report unique retained tensor storage, including any padding in tensor views."""
         entries = [*self.columns.kv.values(), *self.rows.deep, self.rows.memory.full, self.rows.memory.active]
         used = storage_bytes(entries)
+        used += sum(m.untyped_storage().nbytes() for m in self.rows.memory.alignment.values())
         metric = self.rows.memory.metric
         if metric is not None:
             used += sum(v.untyped_storage().nbytes() for v in vars(metric).values() if isinstance(v, Tensor))

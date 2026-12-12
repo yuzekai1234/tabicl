@@ -239,7 +239,7 @@ def predict_rows(
         return evidence_logits(predictor, reader if base == "reader" else None, memory, k, seed, mode)
     if method.startswith(("active_", "reader_")):
         if method in ("reader_all", "reader_delta", "reader_hybrid", "reader_geometry",
-                      "reader_query", "reader_support", "reader_static", "reader_unguided"):
+                      "reader_query", "reader_support", "reader_static", "reader_unguided", "reader_unaligned"):
             ids = stratified_indices(memory.labels, k, seed)
         else:
             from ._active import choose_active
@@ -260,6 +260,7 @@ def predict_rows(
             scope={"reader_query": "query", "reader_support": "support"}.get(method),
             use_direction=method != "reader_static",
             use_guide=method != "reader_unguided",
+            use_alignment=method != "reader_unaligned",
         )
         return out[0, :, :memory.n_classes]
     if method.startswith("prefix"):

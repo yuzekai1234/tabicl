@@ -8,13 +8,14 @@ read depths. Only active supports and queries traverse TabICL's ICL blocks.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
 from ._geometry import FeatureMetric
+from ._alignment import align_values
 from ._guide import GlobalGuide
 from ._transport import _gather
 from .kv_cache import KVCacheEntry
@@ -29,6 +30,7 @@ class ReadMemory:
     active: KVCacheEntry | None
     metric: FeatureMetric | None = None
     guide: GlobalGuide | None = None
+    alignment: dict[str, Tensor] = field(default_factory=dict)
 
 
 @dataclass
@@ -63,6 +65,9 @@ class ResidualReader(nn.Module):
     guidance : bool
         Modulate retrieval directions by global key-label covariance and the
         difference between complete and active support covariances.
+    alignment : bool
+        Project the difference of shallow reads through a layer-specific
+        ridge fit on the K active trajectories. No deep inactive rows are stored.
     """
 
     def __init__(
@@ -76,6 +81,7 @@ class ResidualReader(nn.Module):
         scope: str = "both",
         dynamic: bool = True,
         guidance: bool = False,
+        alignment: bool = False,
     ):
         super().__init__()
         if not depths or min(depths) < 0 or sorted(set(depths)) != list(depths) or min(heads, width) < 1:
@@ -95,6 +101,8 @@ class ResidualReader(nn.Module):
             self.config["dynamic"] = False
         if guidance:
             self.config["guidance"] = True
+        if alignment:
+            self.config["alignment"] = True
         self.heads, self.width = heads, width
         size = width * heads
         # A tied projection starts close to a cosine kernel on the original representation.
@@ -129,6 +137,22 @@ class ResidualReader(nn.Module):
             for layer in self.route:
                 self.guide_route[layer] = nn.Linear(2 * size, size, bias=False)
                 nn.init.zeros_(self.guide_route[layer].weight)
+        self.deep_value = nn.ModuleDict()
+        self.aligned_output = nn.ModuleDict()
+        if alignment:
+            for layer in self.route:
+                self.deep_value[layer] = nn.Linear(dim, size, bias=False)
+                self.aligned_output[layer] = nn.Linear(size, dim, bias=False)
+                nn.init.zeros_(self.aligned_output[layer].weight)
+
+    def _align(self, layer: str, active: Tensor, memory: ReadMemory) -> None:
+        if layer not in self.deep_value:
+            return
+        if memory.active is None:
+            raise ValueError("Alignment requires the matched active memory")
+        shallow = memory.active.value[..., :self.width]
+        deep = self._heads(self.deep_value[layer](F.layer_norm(active, (active.size(-1),))))
+        memory.alignment[layer] = align_values(shallow, deep)
 
     def _heads(self, x: Tensor) -> Tensor:
         return x.view(*x.shape[:2], self.heads, self.width).transpose(1, 2)
@@ -206,6 +230,10 @@ class ResidualReader(nn.Module):
             h = h + missing * self.absolute[layer](evidence.transpose(1, 2).flatten(2))
         if sub is not None:
             evidence = evidence - F.scaled_dot_product_attention(q, sub.key, sub.value, scale=1.0)[..., :self.width]
+        if layer in memory.alignment:
+            with torch.autocast(evidence.device.type, enabled=False):
+                shifted = evidence.float() @ memory.alignment[layer]
+            h = h + self.aligned_output[layer](shifted.transpose(1, 2).flatten(2))
         return h + self.output[layer](evidence.transpose(1, 2).flatten(2))
 
     def _query_base(self, query: Tensor, memory: ReadMemory, raw: Tensor | None) -> Tensor:
@@ -228,6 +256,7 @@ class ResidualReader(nn.Module):
         scope: str | None = None,
         use_direction: bool = True,
         use_guide: bool = True,
+        use_alignment: bool = True,
     ) -> Tensor:
         """Retrieve using the current active states; never propagate labels from queries.
 
@@ -251,6 +280,8 @@ class ResidualReader(nn.Module):
         for i, block in enumerate(predictor.tf_icl.blocks):
             layer = str(i)
             if layer in self.route:
+                if use_alignment:
+                    self._align(layer, h[:, :k], memory)
                 if scope == "query":
                     q = self._inject(layer, h[:, k:], query_base, memory, use_direction)
                     h = torch.cat((h[:, :k], q), dim=1)
@@ -280,6 +311,7 @@ class ResidualReader(nn.Module):
         h = _gather(support, ids)
         layers = []
         for i, block in enumerate(predictor.tf_icl.blocks):
+            self._align(str(i), h, memory)
             if self.scope != "query":
                 h = self._inject(str(i), h, base, memory)
             h, key, value = block(h, need_kv=True)

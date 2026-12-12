@@ -245,6 +245,7 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
             scope=args.reader_scope,
             dynamic=args.reader_dynamic,
             guidance=args.reader_guidance,
+            alignment=args.reader_alignment,
         )
     if "reader" in ckpt:
         if reader is None or ckpt["reader"]["config"] != reader.config:

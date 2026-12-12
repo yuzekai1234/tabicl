@@ -25,6 +25,7 @@ READER_WIDTH=${READER_WIDTH:-32}
 READER_SCOPE=${READER_SCOPE:-both}
 READER_DYNAMIC=${READER_DYNAMIC:-True}
 READER_GUIDANCE=${READER_GUIDANCE:-False}
+READER_ALIGNMENT=${READER_ALIGNMENT:-False}
 FEATURE_LIMIT=${FEATURE_LIMIT:-64}
 ACTIVE_SCHEDULE=${ACTIVE_SCHEDULE:-}
 DATA=/data/yzk/tableicl
@@ -36,6 +37,10 @@ TEACHER=${BASE_CKPT:-$DATA/checkpoints/official/tabicl-classifier-v2-20260212.ck
 LOG_DIR="$ROOT/logs/selective/$NAME"
 
 [[ "$NAME" =~ ^[a-zA-Z0-9_-]+$ && "$MODE" =~ ^[a-z0-9_]+$ ]] || exit 2
+if [[ "$READER_ALIGNMENT" == True && "$MODE" != reader_delta ]]; then
+    echo "Per-layer alignment requires reader_delta." >&2
+    exit 2
+fi
 [[ "$GPUS" =~ ^[0-7](,[0-7])*$ ]] || exit 2
 IFS=, read -r -a ids <<< "$GPUS"
 WORLD=${#ids[@]}
@@ -88,6 +93,7 @@ torchrun \
     --reader_scope "$READER_SCOPE" \
     --reader_dynamic "$READER_DYNAMIC" \
     --reader_guidance "$READER_GUIDANCE" \
+    --reader_alignment "$READER_ALIGNMENT" \
     --feature_limit "$FEATURE_LIMIT" \
     --teacher_weight "$TEACHER_WEIGHT" \
     --teacher_temp "$TEMP" \
