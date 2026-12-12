@@ -492,3 +492,57 @@ RUNNER=study_selective_duplicates GPUS=0,1,2,3,4,5,6,7 bash scripts/study_select
     1/4 1/2 --sample_seeds 17 71 209 312 873 --selectors guided --encoder first --balance_jobs --limit \
     4096
 ```
+
+## 从采样到跨视图的补充复现命令（a110_low、a111–117）
+
+用同名研究脚本执行 --summary。a115 必须用 study_selective_projection.py 汇总以检查
+查询额外读到的键值数。a117 为不计时的预筛，四个视图对照与单视图参照分别配对。
+
+```sh
+RUNNER=study_selective_duplicates GPUS=2,3,4,5,6,7 bash scripts/study_selective.sh a110_low --profiles 1/8 \
+    1/16 --sample_seeds 17 71 209 312 873 --selectors guided --encoder first --balance_jobs --limit 4096 \
+    --modes axis gated shuffle
+RUNNER=study_selective_systematic GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a111_order --profiles \
+    1/4 1/2 --sample_seeds 17 71 209 --selectors sample guided equal level local geometry linear gateequal \
+    gatelevel gatelocal gategeometry gatelinear --encoder first --balance_jobs --limit 4096
+python -u scripts/queue_selective_scale.py --name a112_repeat --cases queries/0/0/amp native/0/2048/amp \
+    --timed --repeats 3 --sample_seeds 17 --points dense/1/0 kv/1/0 t1_dense_first/1/0 t1_kv_first/1/0 \
+    t1_sample_first/1/f25 t1_sample_first/1/f35 t1_sample_first/1/f40 t1_sample_first/1/f50 \
+    t1_sample_first/1/f60 t1_sample_first/1/f70 t1_sample_first/1/f80 t1_sample_first/1/f90 \
+    t1_impact_first/1/f25 t1_impact_first/1/f35 t1_impact_first/1/f40 t1_impact_first/1/f50 \
+    t1_impact_first/1/f60 t1_impact_first/1/f70 t1_impact_first/1/f80 t1_impact_first/1/f90 \
+    a1_guided_input_4096_first/1/f25 a1_guided_repeats_4096_first/1/f25 a1_guided_repeatsidx_4096_first/1/f25 \
+    a1_guided_input_4096_first/1/f35 a1_guided_repeats_4096_first/1/f35 a1_guided_repeatsidx_4096_first/1/f35 \
+    a1_guided_input_4096_first/1/f50 a1_guided_repeats_4096_first/1/f50 a1_guided_repeatsidx_4096_first/1/f50 \
+    a1_guided_repeatsraw_4096_first/1/f25
+GPUS=0,1,2,3,4,5,6,7 bash scripts/profile_selective.sh a112_cost --caps 2048 0 --reps 3 --points \
+    t1_dense_first/1/0 a1_guided_hold_4096_first/1/f25 a1_guided_repeatsraw_4096_first/1/f25 \
+    a1_guided_conditional_4096_first/1/f25 a1_guided_repeats_4096_first/1/f25 \
+    a1_guided_repeats_4096_first/1/f50
+RUNNER=study_selective_rank_moments GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a113_moments \
+    --profiles 1/4 1/2 --sample_seeds 17 71 209 --selectors guided --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_multiplicity GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a114_runs
+RUNNER=study_selective_projection GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a115_query --profiles \
+    1/4 1/2 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 32768 \
+    --max_test 4096
+RUNNER=study_selective_floor GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a116_floor --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 312 873 --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_floor GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a116_low --profiles 1/8 1/16 \
+    --selectors guided floor512 floor2048 --sample_seeds 17 71 209 312 873 --encoder first --balance_jobs \
+    --limit 4096
+RUNNER=study_selective_floor GPUS=1,2,3,4,5,6,7 bash scripts/study_selective.sh a116_small --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --encoder first --small_validation --selectors guided floor32 floor128 floor2048 \
+    --limit 4096
+RUNNER=study_selective_floor GPUS=1,2,3,4,5,6,7 bash scripts/study_selective.sh a116_diagonal --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 312 873 --encoder first --balance_jobs --selectors guided floor2048 --adapt 0 \
+    --limit 4096
+python -u scripts/queue_selective_scale.py --name a117_views --cases pilot/32768/4096/amp --sample_seeds 17 71 \
+    209 --points dense/1/0 av_first/1/0 dense/4/0 av_first/4/0 a1_guided_repeats_4096_first/1/f25 \
+    a1_guided_repeats_4096_first/1/f50 am_guided_repeats_4096_first/4/f12 ash_guided_repeats_4096_first/4/f12 \
+    am_sample_repeats_4096_first/4/f12 acy_sample_repeats_4096_first/4/f12 acy_sample_hold_4096_first/4/f12 \
+    am_guided_repeatsraw_4096_first/4/f12 am_guided_repeats_4096_first/4/f25 \
+    ash_guided_repeats_4096_first/4/f25 am_sample_repeats_4096_first/4/f25 acy_sample_repeats_4096_first/4/f25 \
+    acy_sample_hold_4096_first/4/f25 am_guided_repeatsraw_4096_first/4/f25 am_guided_repeats_4096_first/4/f50 \
+    ash_guided_repeats_4096_first/4/f50 am_sample_repeats_4096_first/4/f50 acy_sample_repeats_4096_first/4/f50 \
+    acy_sample_hold_4096_first/4/f50 am_guided_repeatsraw_4096_first/4/f50
+```
