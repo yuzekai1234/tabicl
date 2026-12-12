@@ -23,9 +23,10 @@ from summarize_selective_time import _nearest, _under
 
 
 # ---- Per split and seed, compare the same examples
-def _control_set(frame: pd.DataFrame, encoder: str, kind: str) -> pd.DataFrame:
+def _control_set(frame: pd.DataFrame, encoder: str, kind: str, prefix: str = "") -> pd.DataFrame:
     """Require the identical column precision policy for the truncated control."""
-    return frame[frame.method.isin((f"t1_{kind}_{encoder}", f"t1_dense_{encoder}"))].sort_values("point")
+    full = prefix or "dense"
+    return frame[frame.method.isin((f"t1_{prefix}{kind}_{encoder}", f"t1_{full}_{encoder}"))].sort_values("point")
 
 
 def _match(frame: pd.DataFrame) -> pd.DataFrame:
@@ -39,8 +40,9 @@ def _match(frame: pd.DataFrame) -> pd.DataFrame:
             raise ValueError("Missing selective model or repeated policy")
         for _, row in primary.iterrows():
             encoder = row.method.rsplit("_", 1)[-1]
+            prefix = next((p for p in ("codes", "device") if f"_{p}" in row.method), "")
             for kind in ("sample", "impact"):
-                controls = _control_set(table, encoder, kind)
+                controls = _control_set(table, encoder, kind, prefix)
                 if not (controls.k > 0).any():
                     continue
                 for metric in ("cold_ms", "repeat_ms"):

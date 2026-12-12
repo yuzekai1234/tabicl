@@ -15,9 +15,13 @@ import numpy as np
 import torch
 from sklearn.compose import make_column_selector
 from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import LabelEncoder
+from sklearn.utils.multiclass import check_classification_targets
 from torch import Tensor
 
+from tabicl import TabICLClassifier
 from tabicl._sklearn.preprocessing import TransformToNumerical
+from tabicl._sklearn.sklearn_utils import validate_data
 
 
 # ---- Fit category dictionaries on support rows, preserving the reference order
@@ -160,3 +164,47 @@ class DeviceScale:
     def tensors(self) -> list[Tensor]:
         """Describe device storage separate from the transformed support bank."""
         return [self.keep, self.means, self.scales, self.low, self.high]
+
+
+# ---- Single identity view for both dense and selective estimators
+class DeviceView:
+    """Expose the two phases used by AnchorClassifier without a CPU feature copy."""
+
+    def __init__(self, scale: DeviceScale, supports: Tensor, labels: Tensor, classes: int):
+        self.scale = scale
+        self.supports = supports
+        self.labels = labels
+        self.class_shuffles_ = {"none": [np.arange(classes)]}
+
+    def transform(self, X=None, mode: str = "train") -> dict[str, tuple[Tensor, ...]]:
+        """Return the transformed support or query rows for the canonical view."""
+        if mode == "train" and X is None:
+            return {"none": (self.supports[None], self.labels[None])}
+        if mode == "test" and X is not None:
+            return {"none": (self.scale.transform(X)[None],)}
+        raise ValueError("Supply encoded rows only for the test view")
+
+
+def fit_device(engine: TabICLClassifier, X, y, vectorize: bool) -> None:
+    """Initialize a single classifier view with the standard checkpoint and inference settings."""
+    if y is None or engine.n_estimators != 1 or engine.kv_cache:
+        raise ValueError("Device preprocessing requires labels and a single uncached engine")
+    X, y = validate_data(engine, X, y, dtype=None, skip_check_array=True)
+    check_classification_targets(y)
+    engine._resolve_device()
+    engine.n_samples_in_ = len(y)
+    engine._build_inference_config()
+    engine._load_model()
+    engine.model_.to(engine.device_)
+    engine.y_encoder_ = LabelEncoder()
+    labels = engine.y_encoder_.fit_transform(y)
+    engine.classes_ = engine.y_encoder_.classes_
+    engine.n_classes_ = len(engine.classes_)
+    engine.X_encoder_ = ColumnCodes(vectorize)
+    raw = engine.X_encoder_.fit_transform(X)
+    if len(raw) != len(labels):
+        raise ValueError("Mismatched support and label counts")
+    op, rows = DeviceScale.fit(raw, engine.outlier_threshold, engine.device_)
+    target = torch.as_tensor(labels, device=engine.device_, dtype=torch.float32)
+    engine.ensemble_generator_ = DeviceView(op, rows, target, engine.n_classes_)
+    engine.model_kv_cache_ = None

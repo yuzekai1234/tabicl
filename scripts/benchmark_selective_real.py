@@ -53,10 +53,21 @@ TILED = {
 }
 TILED.update({f"t1_dense_{encoder}": (1, "soft", encoder, "pca", "random") for encoder in PRECISIONS})
 TILED.update({f"t1_kv_{encoder}": (1, "soft", encoder, "pca", "random") for encoder in PRECISIONS})
+DEVICE_FULL = {
+    f"t1_{mode}{suffix}_{encoder}": (mode, suffix == "kv")
+    for mode in ("codes", "device") for suffix in ("", "kv") for encoder in PRECISIONS
+}
+TILED.update({key: (1, "soft", key.rsplit("_", 1)[1], "pca", "random") for key in DEVICE_FULL})
 SUBSETS = {
     f"t1_{kind}_{encoder}": (1, "soft", encoder, "pca", thinning)
     for kind, thinning in (("sample", "random"), ("impact", "value")) for encoder in PRECISIONS
 }
+DEVICE_SUBSETS = {
+    f"t1_{mode}{kind}_{encoder}": (mode, thinning)
+    for mode in ("codes", "device") for kind, thinning in (("sample", "random"), ("impact", "value"))
+    for encoder in PRECISIONS
+}
+SUBSETS.update({key: (1, "soft", key.rsplit("_", 1)[1], "pca", v[1]) for key, v in DEVICE_SUBSETS.items()})
 TILED.update(SUBSETS)
 ANCHOR_GROUPS = {
     "input": "axis", "inputkv": "axis", "inputraw": "axis", "joint": "joint", "jointkv": "joint",
@@ -72,6 +83,11 @@ ANCHOR_FLOOR = {
     "floorbase": ("linear", "none", "conditional"),
     "floorraw": ("linear", "repeats", "hold"),
     "subsetraw": ("linear", "none", "hold"),
+    "codes": ("hybrid", "repeats", "conditional"),
+    "device": ("hybrid", "repeats", "conditional"),
+    "codesbase": ("hybrid", "none", "conditional"),
+    "codesraw": ("linear", "repeats", "hold"),
+    "codessubsetraw": ("linear", "none", "hold"),
 }
 ANCHOR_FLOOR.update({m + "idx": v for m, v in ANCHOR_FLOOR.items() if not m.endswith("raw")})
 ANCHORS = {
@@ -84,6 +100,7 @@ MULTI = {
     f"{prefix}_{rule}_{mode}_{limit}_{encoder}": (rule, mode, limit, encoder)
     for prefix in ENSEMBLES for rule in ("sample", "guided", "impact")
     for mode in ("input", "conditional", "hold", "repeats", "repeatsidx", "repeatsraw", *ANCHOR_FLOOR)
+    if not mode.startswith(("codes", "device"))
     if prefix != "acy" or mode not in ANCHOR_FLOOR
     for limit in (1024, 4096) for encoder in PRECISIONS if prefix != "acy" or rule == "sample"
 }
@@ -110,16 +127,35 @@ class _SampledControl(PartitionClassifier):
         if self.active_rows < len(y) or self.cache or self.encoder == "standard":
             raise ValueError("The sampled baseline needs the cold, unpartitioned tiled path")
         super().fit(X, y)
-        labels = self.labels_.long()
-        ids = cyclic_indices(labels, self.sample_rows, self.sample_seed, 0)
-        if self.thinning == "value":
-            classes = self.engine_.n_classes_
-            bank = MetricMemory.fit(self.support_, labels, classes, self.sample_seed, steps=0)
-            values = row_value(bank.bank, labels, classes, "value", self.sample_seed)
-            ids = _contest(labels, ids, values, self.sample_seed + 17)
+        ids = _select_subset(self, self.thinning)
         self.support_ = self.support_[ids]
         self.labels_ = self.labels_[ids]
         self.support_slots_ = self.unique_support_ = len(ids)
+        return self
+
+
+def _select_subset(model: PartitionClassifier | AnchorClassifier, thinning: str) -> torch.Tensor:
+    """Use identical sampling or deletion-effect scoring under both preprocessing paths."""
+    labels = model.labels_.long()
+    ids = cyclic_indices(labels, model.sample_rows, model.sample_seed, 0)
+    if thinning == "value":
+        classes = model.engine_.n_classes_
+        bank = MetricMemory.fit(model.support_, labels, classes, model.sample_seed, steps=0)
+        values = row_value(bank.bank, labels, classes, "value", model.sample_seed)
+        ids = _contest(labels, ids, values, model.sample_seed + 17)
+    return ids
+
+
+class _DeviceSampledControl(AnchorClassifier):
+    """No probe or index, same GPU transform and tiled encoder as the accelerated model."""
+
+    @torch.no_grad()
+    def fit(self, X, y):
+        if self.active_rows < len(y) or self.cache:
+            raise ValueError("Use the uncached full view before selecting rows")
+        super().fit(X, y)
+        self.ids_ = _select_subset(self, self.thinning)
+        self.support_slots_ = self.unique_support_ = len(self.ids_)
         return self
 
 
@@ -173,6 +209,7 @@ def _new(method: str, args: argparse.Namespace, seed: int):
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
             readout=readout, cache="index" if mode.endswith("idx") else mode.endswith("kv"),
             feature_groups=groups, min_class_rows=2048 if mode in ANCHOR_FLOOR else 0, representation=representation,
+            preprocessing=next((m for m in ("codes", "device") if mode.startswith(m)), "official"),
             encoder=encoder, sample_seed=seed, **common,
         )
         if method in MULTI:
@@ -181,6 +218,18 @@ def _new(method: str, args: argparse.Namespace, seed: int):
     if method in TILED:
         groups, policy, encoder, geometry, thinning = TILED[method]
         common.pop("n_estimators")
+        if method in DEVICE_FULL or method in DEVICE_SUBSETS:
+            mode, cache = DEVICE_FULL.get(method, (method.split("_")[1], False))
+            cls = _DeviceSampledControl if method in DEVICE_SUBSETS else AnchorClassifier
+            if method in DEVICE_SUBSETS:
+                mode, thinning = DEVICE_SUBSETS[method]
+            estimator = cls(
+                model_path=OFFICIAL, active_rows=2**62, cache=cache, encoder=encoder,
+                preprocessing=mode, sample_seed=seed, **common,
+            )
+            if method in DEVICE_SUBSETS:
+                estimator.sample_rows, estimator.thinning = args.k, thinning
+            return estimator
         if method.startswith("t1_kv_"):
             return AnchorClassifier(
                 model_path=OFFICIAL, active_rows=2**62, cache=True, encoder=encoder, sample_seed=seed, **common,

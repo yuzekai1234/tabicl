@@ -22,6 +22,8 @@ from tabicl._model._anchor_policy import RULES, AnchorPlan
 from tabicl._model._tiled_context import PRECISIONS, tiled_logits
 from tabicl._sklearn.sklearn_utils import validate_data
 
+from . import _device_table
+
 
 READOUTS = {
     "hold": (),
@@ -90,6 +92,11 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         raw and empirical rank coordinates in a single search. "ranks" and
         "normal" use ranks or normal scores alone. "indicator" and "mixed"
         use additional membership coordinates for low-cardinality features.
+    preprocessing : {"official", "device", "codes"}, default="official"
+        Keep the upstream pipeline, or compute column filtering, normalization
+        and clipping on the target device. "codes" also vectorizes category
+        lookups on supported pandas tables. The two accelerated variants are
+        restricted to a single unshuffled view without power transforms.
 
     Notes
     -----
@@ -118,6 +125,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         feature_groups: str = "none",
         min_class_rows: int = 0,
         representation: str = "linear",
+        preprocessing: str = "official",
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -135,8 +143,9 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.feature_groups = feature_groups
         self.min_class_rows = min_class_rows
         self.representation = representation
+        self.preprocessing = preprocessing
 
-    def _tensor(self, array: np.ndarray) -> Tensor:
+    def _tensor(self, array: np.ndarray | Tensor) -> Tensor:
         return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
 
     @torch.no_grad()
@@ -151,6 +160,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         if (not isinstance(self.active_rows, int) or self.active_rows < 1 or self.selection not in RULES
                 or not isinstance(self.min_class_rows, int) or self.min_class_rows < 0 or self.representation not in MAPS
                 or self.feature_groups not in ("none", "axis", "joint", "repeats")
+                or self.preprocessing not in ("official", "device", "codes")
+                or (views != 1 and self.preprocessing != "official")
                 or self.cache not in (True, False, "index")
                 or self.readout not in READOUTS or not isinstance(self.probe_rows, int) or self.probe_rows < 1
                 or not isinstance(self.metric_steps, int) or self.metric_steps < 0
@@ -163,7 +174,11 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             model_path=self.model_path, allow_auto_download=False, n_estimators=views,
             device=self.device, use_amp=self.use_amp, use_fa3=False, random_state=self.random_state,
             support_many_classes=False,
-        ).fit(X, y)
+        )
+        if self.preprocessing == "official":
+            engine.fit(X, y)
+        else:
+            _device_table.fit_device(engine, X, y, self.preprocessing == "codes")
         if not 2 <= engine.n_classes_ <= min(10, engine.model_.max_classes):
             raise ValueError("A native classifier with 2 to 10 classes is required")
         return engine, precision
@@ -172,8 +187,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self,
         engine: TabICLClassifier,
         precision: str,
-        x: np.ndarray,
-        labels: np.ndarray,
+        x: np.ndarray | Tensor,
+        labels: np.ndarray | Tensor,
         plan: AnchorPlan | None = None,
     ) -> AnchorClassifier:
         self.engine_, self.precision_ = engine, precision
@@ -284,6 +299,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         """Retained tensor storage, excluding model weights and CPU preprocessing."""
         check_is_fitted(self, "ids_")
         tensors = [self.support_, self.labels_, self.ids_, self.probes_, self.reserved_]
+        view = self.engine_.ensemble_generator_
+        if isinstance(view, _device_table.DeviceView):
+            tensors.extend(view.scale.tensors())
+            tensors.extend((view.supports, view.labels))
         if self.memory_ is not None:
             tensors += [self.memory_.visible, *[v for v in vars(self.memory_.memory).values() if isinstance(v, Tensor)]]
             if self.memory_.mapping is not None:

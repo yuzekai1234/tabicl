@@ -297,3 +297,69 @@ def test_common_resident_model_preserves_table_independence(monkeypatch, tiny):
     assert TabICLClassifier._load_model is original
     with scale._resident(False, tiny, "cpu"):
         assert TabICLClassifier._load_model is original
+
+@pytest.mark.parametrize("preprocessing", ["codes", "device"])
+@pytest.mark.parametrize("cache", [False, "index"])
+@pytest.mark.parametrize("k", [83, 507])
+def test_device_estimator_uses_training_only_categories_and_statistics(tiny, preprocessing, cache, k):
+    import pandas as pd
+    from tabicl.selective import AnchorEnsembleClassifier
+
+    rng = np.random.default_rng(2031)
+    x = pd.DataFrame(rng.uniform(-3, 3, size=(516, 4)), columns=list("abcd"))
+    x["c"] = np.nan
+    x.loc[17:36, "b"] = np.nan
+    codes = rng.choice(["foo", "bar", None], size=len(x))
+    codes[-1] = "new"
+    x["e"] = pd.Categorical(codes, categories=["new", "foo", "bar"])
+    x["f"] = x.a < 1.
+    y = rng.choice(["z", "a", "s"], size=507)
+    q = x[507:].copy()
+    q["e"] = q.e.cat.reorder_categories(["bar", "foo", "new"])
+    base = AnchorClassifier(tiny, k, "guided", sample_seed=7, device="cpu", feature_groups="repeats",
+                            min_class_rows=5, representation="hybrid", cache=cache)
+    fast = clone(base).set_params(preprocessing=preprocessing)
+    a, b = base.fit(x[:507], y), fast.fit(x[:507], y)
+    assert list(a.classes_) == list(b.classes_) == ["a", "s", "z"]
+    assert b.engine_.ensemble_generator_.supports.data_ptr() == b.support_.data_ptr()
+    assert b.cache_bytes_ > a.cache_bytes_
+    torch.testing.assert_close(a.support_, b.support_)
+    torch.testing.assert_close(a.ids_, b.ids_)
+    torch.testing.assert_close(a.probes_, b.probes_)
+    torch.testing.assert_close(a._query(q), b._query(q))
+    expected = a.predict_proba(q)
+    np.testing.assert_allclose(b.predict_proba(q), expected, atol=3e-5)
+    np.testing.assert_allclose(b.predict_proba(q.iloc[[-1]]), expected[[-1]], atol=3e-5)
+    with pytest.raises(ValueError):
+        AnchorEnsembleClassifier(fast, 2).fit(x[:507], y)
+
+
+@pytest.mark.parametrize("mode", ["codes", "device"])
+def test_device_benchmark_and_latency_controls(tiny, mode, monkeypatch):
+    import pandas as pd
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import benchmark_selective_scale as scale
+    from match_selective_scale import _control_set
+
+    args = Namespace(target=8192, ckpt=tiny, seed=42)
+    methods = [f"t1_{mode}kv_first/1/0", f"t1_{mode}_first/1/0", f"t1_{mode}sample_first/1/f25",
+               f"t1_{mode}impact_first/1/f25", f"a1_guided_{mode}idx_4096_first/1/f25"]
+    rng = np.random.default_rng(37)
+    x, y = rng.normal(size=(453, 7)), rng.integers(0, 3, 447)
+    for i, point in enumerate(methods):
+        method, cfg = scale._resolve(args, point, 447, "amp")
+        model = scale._new(method, cfg, 7)
+        assert model.preprocessing == mode and bool(model.cache) == (i in (0, 4))
+        model.set_params(model_path=tiny, device="cpu", use_amp=False, encoder="fp32")
+        model.fit(x[:447], y)
+        assert model.support_slots_ == (447 if i < 2 else 112)
+        assert (len(model.probes_) > 0) == (i == 4)
+        if i in (2, 3):
+            ref, flags = scale._resolve(args, point.replace(mode, ""), 447, "fp32")
+            reference = scale._new(ref, flags, 7).set_params(model_path=tiny, device="cpu").fit(x[:447], y)
+            torch.testing.assert_close(model.support_[model.ids_], reference.support_)
+            np.testing.assert_allclose(model.predict_proba(x[447:]), reference.predict_proba(x[447:]), atol=2e-5)
+    mixed = methods + ["t1_dense_first/1/0", "t1_sample_first/1/f25"]
+    frame = pd.DataFrame({"method": [s.split("/")[0] for s in mixed], "point": mixed})
+    assert set(_control_set(frame, "first", "sample", mode).point) == set(methods[1:3])
+    assert set(_control_set(frame, "first", "impact", mode).point) == {methods[1], methods[3]}

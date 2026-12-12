@@ -47,6 +47,7 @@ class AnchorEnsembleClassifier(ClassifierMixin, BaseEstimator):
     def fit(self, X, y) -> AnchorEnsembleClassifier:
         """Fit one set of preprocessing transforms, followed by view-specific memories."""
         if (not isinstance(self.estimator, AnchorClassifier) or not isinstance(self.n_estimators, int)
+                or self.estimator.preprocessing != "official"
                 or self.n_estimators < 1 or self.sampling not in ("independent", "shared", "cycle")
                 or (self.sampling == "cycle" and
                     (self.estimator.selection != "sample" or self.estimator.min_class_rows))):

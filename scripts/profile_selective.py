@@ -39,7 +39,7 @@ from tabicl._model import _partition_plan, _support_value, _tiled_context
 from tabicl._model.interaction import RowInteraction
 from tabicl._sklearn import classifier
 from tabicl.selective import AnchorClassifier, PartitionClassifier
-from tabicl.selective import _partition_classifier
+from tabicl.selective import _device_table, _partition_classifier
 
 
 # ---- Resource attribution
@@ -76,6 +76,9 @@ class _Timer:
         for name, obj, attribute in (
             ("load", TabICLClassifier, "_load_model"),
             ("preprocess", TabICLClassifier, "fit"),
+            ("preprocess", _device_table, "fit_device"),
+            ("codes", _device_table.ColumnCodes, "fit_transform"),
+            ("scale", _device_table.DeviceScale, "fit"),
             ("plan", _partition_classifier, "build_partition"),
             ("gate", _partition_plan, "axis_evidence"),
             ("cut", _partition_plan, "neighborhood_partition"),
