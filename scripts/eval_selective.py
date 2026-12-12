@@ -41,6 +41,7 @@ METHODS = [
     "blend", "blend_global", "blend_wide", "dual_blend", "dual_blend_global", "dual_blend_wide",
     "panel", "shuffle", "local_panel", "hybrid_panel",
     "reader_all", "reader_delta", "reader_hybrid", "reader_geometry",
+    "reader_lift_ridge", "reader_lift_local",
     "prefix1", "prefix2", "prefix4", "prefix6", "prefix8", "prefix10", "prefix11",
 ] + [f"transfer_{m}_{i}" for m in ("static", "class", "near", "same") for i in (0, 4, 6, 8)]
 METHODS += [f"{prefix}_{rule}" for prefix in ("active", "reader", "reader_learned")
@@ -122,11 +123,19 @@ def _predict(
                     chosen = memory
                     if method == "subset" and k < len(y):
                         chosen = _subset(clf, x, y, memory, k, view_seed)
-                    with torch.autocast("cuda", enabled=args.amp):
-                        pred = sel.predict_rows(
-                            clf.model_.icl_predictor, chosen, "full" if method == "subset" else method,
-                            max(k, 1), view_seed, args.batch_tokens, args.reader,
+                    if method.startswith("reader_lift_") and k < len(y):
+                        from tabicl._model._lift import lifted_logits
+
+                        pred = lifted_logits(
+                            clf.model_, args.reader, x, y, clf.inference_config_, clf.n_classes_, k, view_seed,
+                            method.removeprefix("reader_lift_"),
                         )
+                    else:
+                        with torch.autocast("cuda", enabled=args.amp):
+                            pred = sel.predict_rows(
+                                clf.model_.icl_predictor, chosen, "full" if method == "subset" else method,
+                                max(k, 1), view_seed, args.batch_tokens, args.reader,
+                            )
                     elapsed[task] += _clock() - start
                     out = pred.cpu().numpy()[:, shuffle]
                     if not np.isfinite(out).all():
