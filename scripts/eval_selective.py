@@ -43,6 +43,7 @@ METHODS = [
     "reader_all", "reader_delta", "reader_hybrid", "reader_geometry",
     "reader_lift_ridge", "reader_lift_local",
     "shared_vote", "shared_pool", "reader_vote", "reader_pool",
+    "subset_gate", "reader_gate",
     "prefix1", "prefix2", "prefix4", "prefix6", "prefix8", "prefix10", "prefix11",
 ] + [f"transfer_{m}_{i}" for m in ("static", "class", "near", "same") for i in (0, 4, 6, 8)]
 METHODS += [f"{prefix}_{rule}" for prefix in ("active", "reader", "reader_learned")
@@ -124,7 +125,14 @@ def _predict(
                     chosen = memory
                     if method == "subset" and k < len(y):
                         chosen = _subset(clf, x, y, memory, k, view_seed)
-                    if method.startswith("reader_lift_") and k < len(y):
+                    if method in ("subset_gate", "reader_gate") and k < len(y):
+                        from tabicl._model._gate import gated_logits
+
+                        pred = gated_logits(
+                            clf.model_, args.reader if method == "reader_gate" else None, x, y,
+                            clf.inference_config_, clf.n_classes_, k, view_seed, clf.softmax_temperature,
+                        )
+                    elif method.startswith("reader_lift_") and k < len(y):
                         from tabicl._model._lift import lifted_logits
 
                         pred = lifted_logits(
