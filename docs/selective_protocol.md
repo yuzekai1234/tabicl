@@ -249,3 +249,55 @@ a70_gate 将保留近邻的分区作为基础。严格版本要求 D 和 M 均�
 已选列分区，并以秩区间路由，其他情况保留多维近邻分区。按预先固定的删行影响
 策略保留区内样本，并在使用排序列时与普通分层抽样单独比较。对应门槛都只参考
 本张表的支持样本，全量预测和真实验证标签均不作为门槛输入。
+
+## 复现分区信号、完整查询和同时间基线
+
+以下命令沿用部署的隔离代码目录、显式 Conda 初始化和仓库的独立输出约束。命令展示本次
+实验的名字，重复时应使用新名称。所有长任务在 tmux 中运行。a70 与 a72 的试验之间曾更改
+排序列的判断条件。a73_match 是在 a72 汇总前选择的秩窗口版本。a78_general 对更有希望的
+统一多维删除影响版本计时。使用原始估计器、相同分块的完整单视图和同一时间的单上下文做
+分开的对照。同时间比较按每表完整拟合加预测或仅重复预测的实测中位耗时，取最接近的时长，
+要求双向比值均不超过 1.1。任一种子或折缺失则整张表不进入该项平均，另外报告分母。
+
+```sh
+GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a70_gate --profiles 2/90 4/75 4/90 --sample_seeds 17 71 \
+    209 312 873 --strategies retain_value gate_strict_value gate_margin_value gate_extra_value \
+    gate_strict_regional gate_margin_regional gate_extra_regional --policies top2 soft --balance_jobs \
+    --reuse_contexts
+GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a71_message --profiles 2/90 4/75 4/90 --sample_seeds 17 71 \
+    209 --strategies retain_value --policies soft --messages --balance_jobs
+GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a72_order --profiles 2/90 2/75 4/90 4/75 --sample_seeds 17 \
+    71 209 312 873 --strategies retain_value gate_resolved_value gate_resolved_regional gate_resolved_matched \
+    gate_continuous_value gate_continuous_regional gate_continuous_matched --policies top2 soft --balance_jobs \
+    --reuse_contexts
+python -u scripts/queue_selective_scale.py --name a73_match --cases short/32768/2048/amp native/0/2048/amp \
+    short32/32768/2048/fp32 --timed --repeats 3 --sample_seeds 17 --points dense/1/0 t1_dense_inherit/1/0 \
+    t1_dense_first/1/0 t1_sample_first/1/f40 t1_sample_first/1/f50 t1_sample_first/1/f60 t1_sample_first/1/f70 \
+    t1_sample_first/1/f80 t1_sample_first/1/f90 t1_impact_first/1/f60 t1_impact_first/1/f75 \
+    t1_impact_first/1/f90 t2_gate_continuous_matched_soft_first/1/f90 \
+    t2_gate_continuous_matched_soft_first/1/f75 t4_gate_continuous_matched_top2_first/1/f90 \
+    t4_gate_continuous_matched_top2_first/1/f75 t4_gate_continuous_matched_top2_first/1/f100
+GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a74_all --profiles 2/75 2/90 2/100 4/75 4/90 4/100 \
+    --sample_seeds 17 71 209 312 873 --strategies retain_value gate_continuous_value --policies top2 soft hard \
+    mass90 --balance_jobs --reuse_contexts --tiled --save_scores --max_test 0
+GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a74_native --profiles 2/75 2/90 2/100 4/75 4/90 4/100 \
+    --sample_seeds 17 71 209 312 873 --strategies retain_value gate_continuous_value --policies top2 soft hard \
+    mass90 --balance_jobs --reuse_contexts --tiled --save_scores --max_test 0 --max_train 0 --amp
+python scripts/audit_selective_probabilities.py --run a74_all --out s75b_all --device cpu
+python scripts/audit_selective_probabilities.py --run a74_native --out s75b_native --device cpu
+bash scripts/selective_mixer.sh a76_pilot
+python scripts/replay_selective_mixer.py --run a74_all --out s76_all --models a76_pilot/256 --device cpu
+python scripts/replay_selective_mixer.py --run a74_native --out s76_native --models a76_pilot/256 --device cpu
+GPUS=0,1,2,3,4,5,6,7 bash scripts/profile_selective.sh a77_cost --caps 2048 0 --reps 2
+python scripts/profile_selective.py --name a77_cost --summary c77_cost
+bash scripts/selective_gate_time.sh a78_general
+python scripts/match_selective_scale.py --out matched_78 \
+    --runs a78_general_short a78_general_native a78_general_short32 a78_general_queries
+```
+
+a74 的 `--save_scores` 只导出开发验证行的预测、权重、类别统计和方法名，文件留在评估机器。
+不保存每行原始特征和查询真值。重放时从验证文件中读取真实标签，只在评分阶段使用。
+在训练前后比较时对齐同一批专家输出，模型不得用询问行彼此的预测拟合任何统计量。
+a77 使用事件和额外同步分解各阶段，相邻阶段可能有调度空隙，不把此诊断当端到端速度。
+a78 所有计时点采用相同的分类温度 0.9。统计量 `mass90` 依每个查询的权重保留从高到低
+累计达到 90% 的最少区域。关注两区 90% 软路由和按质量截断，四区和 75% 仅作效率检查。
