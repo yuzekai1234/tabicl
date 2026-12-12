@@ -227,6 +227,51 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.blend = blend
         self.fused_histogram = fused_histogram
 
+    @classmethod
+    def from_budget(
+        cls,
+        model_path: str | Path,
+        active_rows: int,
+        *,
+        sample_seed: int = 17,
+        cache: bool | str = False,
+        device: str | None = None,
+        use_amp: bool = True,
+    ) -> AnchorClassifier:
+        """Construct the single-context, cross-fitted row-memory recipe.
+
+        Parameters
+        ----------
+        model_path : str or pathlib.Path
+            Local TabICLv2 classifier checkpoint.
+        active_rows : int
+            Number of deep supports K. Use (len(y) + 3) // 4 for a quarter
+            of a long training table. For compression use K >= 2 and leave
+            at least 256 omitted examples. K >= N requests a full context.
+        sample_seed : int, default=17
+            Random seed for support selection and the shallow fit.
+        cache : bool or "index", default=False
+            Use "index" for repeated queries. Cached AMP predictions may
+            differ slightly from a joint support and query forward.
+        device : str, optional
+            PyTorch device, e.g. "cuda:0".
+        use_amp : bool, default=True
+            Protect the first column block, or set False for full FP32.
+
+        Returns
+        -------
+        AnchorClassifier
+            An unfitted, cloneable estimator. Neural weights remain frozen.
+            Two calibration folds share one sequence of K deep supports.
+        """
+        return cls(
+            model_path=model_path, active_rows=active_rows, selection="sample", readout="direct",
+            probe_rows=4096, sample_seed=sample_seed, min_class_rows=2048, cache=cache,
+            device=device, use_amp=use_amp, encoder="first" if use_amp else "fp32",
+            feature_groups="repeats", representation="hybrid", preprocessing="codes",
+            row_memory="wide", row_gain=.5, cross_read="paired", prior_shift=True, blend=.25,
+        )
+
     def _tensor(self, array: np.ndarray | Tensor) -> Tensor:
         return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
 

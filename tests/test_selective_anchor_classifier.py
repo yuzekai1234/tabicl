@@ -637,3 +637,19 @@ def test_direct_write_contributes_to_deep_logits(tiny, reader):
         np.testing.assert_allclose(disabled, original, atol=1.e-5)
     else:
         assert np.max(np.abs(disabled - original)) > 1.e-5
+
+
+@pytest.mark.parametrize("mode,cache", [("amp", False), ("amp", "index"), ("fp32", False)])
+def test_budget_constructor_matches_registered_point(monkeypatch, mode, cache):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import benchmark_selective_scale as scale
+
+    args = Namespace(target=8192, ckpt=scale.OFFICIAL, seed=42)
+    n = 34123
+    encoder = "first" if mode == "amp" else "fp32"
+    point = f"a1_sample_codespaired{'idx' if cache else ''}_4096_{encoder}/1/f25"
+    expected = scale._new(*scale._resolve(args, point, n, mode), 811)
+    estimator = AnchorClassifier.from_budget(
+        scale.OFFICIAL, (n + 3) // 4, device="cuda:0", use_amp=mode == "amp", sample_seed=811, cache=cache,
+    )
+    assert clone(estimator).get_params() == expected.get_params()
