@@ -44,3 +44,24 @@ R(A ∪ U) − R(A) = Z(U) / [Z(A) + Z(U)] · [R(U) − R(A)].
 
 文献核对截至 2026 年 12 月 12 日。表中包括预印本。不同论文使用的数据集、预算、推理后端、
 集成规模和计时边界不一致，本项目不据论文自报数字排序。
+
+## 近期补充与机制边界
+
+[LoCalPFN，NeurIPS 2024](https://proceedings.neurips.cc/paper_files/paper/2024/hash/c40daf14d7a6469e65116507c21faeb7-Abstract-Conference.html)
+将局部检索和下游微调结合。[TabR，ICLR 2024](https://proceedings.iclr.cc/paper_files/paper/2024/hash/4ef594af0d9a519db8fb292452c461fa-Abstract-Conference.html)
+将近邻信息置于前馈网络内部。[NCA](https://proceedings.neurips.cc/paper/2004/hash/42fe880812925e520249e808937738d2-Abstract.html)
+用训练集上的随机留一分类目标学习距离，
+[ModernNCA](https://arxiv.org/abs/2407.03257) 又将可微近邻用于深度表格学习。
+因此，标签引导的检索和检索结果的网络内融合都有先例。需要明确区分在下游任务上优化网络权重、
+用支持集拟合小型距离函数、以及完全冻结的单次前向。A39 为支持集内部留出，仅对列尺度作估计。
+它在某个视图中利用了哪些行、实际增加了几次扫描，也计入端到端开销。
+
+[InducedTFM](https://arxiv.org/abs/2611.32504) 在样本和特征两个维度引入诱导注意力，
+保留单元格表示。[TACTICL](https://arxiv.org/abs/2608.10837) 利用任务适配器替换和裁剪层，
+压缩的是深度。[RefineICL](https://arxiv.org/abs/2609.27679) 分析支持标签如何改变后续表征，
+并直接干预中间支持状态更新。这里保留同一主干的各层，改变具有逐层状态的真实样本数。
+不能由前述论文推断一条浅层记忆路径可以替代任意支持行的全层更新，须实测漏掉的行对预测的作用。
+
+在[主动上下文学习](https://arxiv.org/abs/2603.27385)里，获取新标签本身有成本。本研究假定
+所有支持标签已经给定，预算是深层参与计算的支持行数。只用 K 个标签训练的少样本方法与保留 N 个
+标签、只推理 K 行的方法若混为一谈，会高估上下文压缩的能力。
