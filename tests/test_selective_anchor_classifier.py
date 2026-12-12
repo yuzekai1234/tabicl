@@ -355,7 +355,7 @@ def test_device_benchmark_and_latency_controls(tiny, mode, monkeypatch):
         assert model.support_slots_ == (447 if i < 2 else 112)
         assert (len(model.probes_) > 0) == (i == 4)
         if i in (2, 3):
-            ref, flags = scale._resolve(args, point.replace(mode, ""), 447, "fp32")
+            ref, flags = scale._resolve(args, point.replace(mode, "").replace("_first/", "_fp32/"), 447, "fp32")
             reference = scale._new(ref, flags, 7).set_params(model_path=tiny, device="cpu").fit(x[:447], y)
             torch.testing.assert_close(model.support_[model.ids_], reference.support_)
             np.testing.assert_allclose(model.predict_proba(x[447:]), reference.predict_proba(x[447:]), atol=2e-5)
