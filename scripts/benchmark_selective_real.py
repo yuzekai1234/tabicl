@@ -38,7 +38,7 @@ from tabicl._model._support_value import _contest, row_value
 from tabicl._model._selective_cache import storage_bytes
 from tabicl._model._tiled_context import PRECISIONS
 from tabicl._model._partition_plan import GEOMETRIES, SELECTIONS
-from tabicl.selective import AnchorClassifier, PartitionClassifier, SelectiveClassifier
+from tabicl.selective import AnchorClassifier, AnchorEnsembleClassifier, PartitionClassifier, SelectiveClassifier
 from tabicl.selective._anchor_classifier import READOUTS
 
 
@@ -68,6 +68,15 @@ ANCHORS = {
     for rule in RULES for mode in (*READOUTS, "condkv", "condidx", *ANCHOR_GROUPS)
     for limit in (256, 512, 1024, 1536, 2048, 4096, 8192) for encoder in PRECISIONS
 }
+ENSEMBLES = {"am": "independent", "ash": "shared", "acy": "cycle"}
+MULTI = {
+    f"{prefix}_{rule}_{mode}_{limit}_{encoder}": (rule, mode, limit, encoder)
+    for prefix in ENSEMBLES for rule in ("sample", "guided", "impact")
+    for mode in ("input", "conditional", "hold", "repeats", "repeatsidx", "repeatsraw")
+    for limit in (1024, 4096) for encoder in PRECISIONS if prefix != "acy" or rule == "sample"
+}
+MULTI_FULL = {f"av_{encoder}": encoder for encoder in PRECISIONS}
+ANCHORS.update(MULTI)
 REGIONS = ("regions", "regions_cache")
 SINGLE = {
     f"p{g}_{rule}_{policy}{cache}": (g, rule, policy)
@@ -119,11 +128,11 @@ def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace
                 raise ValueError("A four-region point requires a multiple of four views")
             # The A48 plain router reads features only, with no local label pool.
             config.sampling, config.pool, config.pool_metric = "regions", False, "angular"
-        if method in SINGLE or method in TILED or method in ANCHORS:
+        if method in SINGLE or method in TILED or (method in ANCHORS and method not in MULTI):
             if config.n_estimators != 1:
                 raise ValueError("This model consumes exactly one preprocessing view")
             config.sampling, config.pool, config.pool_metric = method.removesuffix("_cache"), False, "angular"
-        known = method in METHODS + REGIONS or method in SINGLE or method in TILED or method in ANCHORS
+        known = method in METHODS + REGIONS or method in SINGLE or method in TILED or method in ANCHORS or method in MULTI_FULL
         if (not known or config.n_estimators <= 0 or config.k < 0
                 or selective != bool(config.k) or spec in grid or spec != f"{method}/{int(v)}/{int(k)}"):
             raise ValueError("Expected unique method/views/K, K=0 only for full models")
@@ -135,16 +144,25 @@ def _new(method: str, args: argparse.Namespace, seed: int):
     common = dict(
         n_estimators=args.n_estimators, random_state=args.seed, device="cuda:0", use_amp=args.amp
     )
+    if method in MULTI_FULL:
+        count = common.pop("n_estimators")
+        template = AnchorClassifier(
+            model_path=OFFICIAL, active_rows=2**62, encoder=MULTI_FULL[method], sample_seed=seed, **common,
+        )
+        return AnchorEnsembleClassifier(template, count)
     if method in ANCHORS:
         selection, mode, limit, encoder = ANCHORS[method]
-        common.pop("n_estimators")
+        count = common.pop("n_estimators")
         readout = mode if mode in READOUTS else ("hold" if mode.endswith("raw") else "conditional")
-        return AnchorClassifier(
+        template = AnchorClassifier(
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
             readout=readout, cache="index" if mode.endswith("idx") else mode.endswith("kv"),
             feature_groups=ANCHOR_GROUPS.get(mode, "none"),
             encoder=encoder, sample_seed=seed, **common,
         )
+        if method in MULTI:
+            return AnchorEnsembleClassifier(template, count, ENSEMBLES[method.split("_", 1)[0]])
+        return template
     if method in TILED:
         groups, policy, encoder, geometry, thinning = TILED[method]
         common.pop("n_estimators")
@@ -185,7 +203,7 @@ def _new(method: str, args: argparse.Namespace, seed: int):
 
 
 def _storage(clf) -> int:
-    if isinstance(clf, (AnchorClassifier, SelectiveClassifier, PartitionClassifier)):
+    if isinstance(clf, (AnchorClassifier, AnchorEnsembleClassifier, SelectiveClassifier, PartitionClassifier)):
         return clf.cache_bytes_
     if clf.model_kv_cache_ is None:
         return 0
@@ -221,7 +239,7 @@ def _measure(
     engine = getattr(estimator, "engine_", estimator)
     n_views = sum(map(len, engine.ensemble_generator_.class_shuffles_.values()))
     slots = len(ytr) * n_views
-    if isinstance(estimator, (AnchorClassifier, PartitionClassifier)):
+    if isinstance(estimator, (AnchorClassifier, AnchorEnsembleClassifier, PartitionClassifier)):
         slots = estimator.support_slots_
     elif isinstance(estimator, SelectiveClassifier):
         slots = min(args.k, len(ytr)) * n_views

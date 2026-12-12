@@ -128,6 +128,12 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     @torch.no_grad()
     def fit(self, X, y) -> AnchorClassifier:
         """Fit preprocessing, draw a probe fold, then select and index support rows."""
+        engine, precision = self._engine(X, y, 1)
+        views = engine.ensemble_generator_.transform(X=None, mode="train")
+        (xs, ys), = views.values()
+        return self._fit_view(engine, precision, xs[0], ys[0])
+
+    def _engine(self, X, y, views: int) -> tuple[TabICLClassifier, str]:
         if (not isinstance(self.active_rows, int) or self.active_rows < 1 or self.selection not in RULES
                 or self.feature_groups not in ("none", "axis", "joint", "repeats")
                 or self.cache not in (True, False, "index")
@@ -139,21 +145,29 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         if precision not in PRECISIONS or (not self.use_amp and precision not in ("fp32", "inherit")):
             raise ValueError("Expected a supported precision policy compatible with use_amp")
         engine = TabICLClassifier(
-            model_path=self.model_path, allow_auto_download=False, n_estimators=1,
+            model_path=self.model_path, allow_auto_download=False, n_estimators=views,
             device=self.device, use_amp=self.use_amp, use_fa3=False, random_state=self.random_state,
             support_many_classes=False,
         ).fit(X, y)
         if not 2 <= engine.n_classes_ <= min(10, engine.model_.max_classes):
             raise ValueError("A native classifier with 2 to 10 classes is required")
+        return engine, precision
+
+    def _fit_view(
+        self,
+        engine: TabICLClassifier,
+        precision: str,
+        x: np.ndarray,
+        labels: np.ndarray,
+        plan: AnchorPlan | None = None,
+    ) -> AnchorClassifier:
         self.engine_, self.precision_ = engine, precision
         self.classes_, self.n_features_in_ = engine.classes_, engine.n_features_in_
         if hasattr(engine, "feature_names_in_"):
             self.feature_names_in_ = engine.feature_names_in_
         elif hasattr(self, "feature_names_in_"):
             del self.feature_names_in_
-        views = engine.ensemble_generator_.transform(X=None, mode="train")
-        (xs, ys), = views.values()
-        self.support_, self.labels_ = self._tensor(xs[0]), self._tensor(ys[0])
+        self.support_, self.labels_ = self._tensor(x), self._tensor(labels)
         n = len(self.labels_)
         self.n_contexts_ = 1
         self.support_slots_ = self.unique_support_ = min(n, self.active_rows)
@@ -166,12 +180,14 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         if n <= self.active_rows:
             self.ids_ = torch.arange(n, device=self.labels_.device)
             self.probes_ = self.ids_[:0]
+            self.reserved_ = self.probes_
         else:
-            plan = AnchorPlan.build(
+            plan = plan or AnchorPlan.build(
                 self.support_, self.labels_, engine.n_classes_, self.support_slots_, self.sample_seed,
                 self.probe_rows, self.selection,
             )
             self.ids_, self.probes_, self.selected_by_ = plan.ids, plan.probes, plan.effective
+            self.reserved_ = plan.probes
             if self.feature_groups != "none" and len(plan.ids) + len(plan.probes) < n:
                 self.groups_ = RankGroups.fit(
                     self.support_, self.labels_, engine.n_classes_, plan.ids, plan.probes, self.sample_seed,
@@ -251,7 +267,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     def cache_bytes_(self) -> int:
         """Retained tensor storage, excluding model weights and CPU preprocessing."""
         check_is_fitted(self, "ids_")
-        tensors = [self.support_, self.labels_, self.ids_, self.probes_]
+        tensors = [self.support_, self.labels_, self.ids_, self.probes_, self.reserved_]
         if self.memory_ is not None:
             tensors += [self.memory_.visible, *[v for v in vars(self.memory_.memory).values() if isinstance(v, Tensor)]]
         if self.calibration_ is not None:

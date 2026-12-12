@@ -97,6 +97,23 @@ def test_counts_calibration_work(scale_summary):
     with pytest.raises(ValueError, match="probe"):
         scale_summary._validate(raw, args)
 
+@pytest.mark.parametrize("prefix,unique", [("am", 21300), ("ash", 6144), ("acy", 24576)])
+def test_multi_view_counts_all_calibration_queries(scale_summary, prefix, unique):
+    raw, args = _grid()
+    method = f"{prefix}_sample_repeats_4096_first"
+    args["points"][1] = method + "/4/6144"
+    mask = raw.contexts > 1
+    raw["probes"] = 0
+    cols = ["point", "method", "views", "actual_views", "probes", "unique_support"]
+    raw.loc[mask, cols] = [args["points"][1], method, 4, 4, 4 * 4096, unique]
+    out = scale_summary._validate(raw, args)
+    point = out[out.method == method].iloc[0]
+    assert point.states_per_dense_view == pytest.approx((24576 + 4 * 8192) / (32768 + 4096))
+    assert point.pairs_per_dense_view == pytest.approx(point.states_per_dense_view * 6144 / 32768)
+    raw.loc[mask, "probes"] = 4096
+    with pytest.raises(ValueError, match="probe"):
+        scale_summary._validate(raw, args)
+
 
 @pytest.mark.parametrize("mode", ["hold", "inputraw", "repeatsraw"])
 def test_no_unexecuted_probes_counted(scale_summary, mode):

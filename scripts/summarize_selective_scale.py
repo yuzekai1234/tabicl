@@ -72,16 +72,18 @@ def _read(run: str) -> tuple[pd.DataFrame, dict]:
 def _validate(raw: pd.DataFrame, args: dict) -> pd.DataFrame:
     """Check the declared cross product and collapse only timing repetitions."""
     timed = args["timed"]
-    anchors = raw.method.str.startswith("a1_")
+    anchors = raw.method.str.startswith(("a1_", "am_", "ash_", "acy_"))
     if "probes" not in raw and not anchors.any():
         raw = raw.assign(probes=0)
     if "probes" not in raw or not (raw.loc[~anchors, "probes"] == 0).all():
         raise ValueError("Missing calibration cost or unexpected probe rows")
     for row in raw[anchors].itertuples():
-        _, _, readout, limit, _ = row.method.split("_")
+        prefix, _, readout, limit, _ = row.method.split("_")
         count = 0 if readout == "hold" or readout.endswith("raw") else min(int(limit), max(1, (row.n - row.k) // 3))
-        if row.probes != count or row.contexts != 1 or row.unique_support != row.k:
-            raise ValueError("Invalid single-context probe or support count")
+        views = 1 if prefix == "a1" else row.actual_views
+        cap = row.k if prefix in ("a1", "ash") else min(row.n, views * row.k)
+        if (row.probes != count * views or row.contexts != views or not row.k <= row.unique_support <= cap):
+            raise ValueError("Invalid probe or support count across contexts")
     metrics = QUALITY + (TIMES if timed else [])
     if (raw.empty or raw.error.fillna("").ne("").any()
             or raw[KEYS + SHAPE + CONFIG].isna().any().any()
@@ -122,6 +124,11 @@ def _validate(raw: pd.DataFrame, args: dict) -> pd.DataFrame:
     states = df.support_slots + df.q + df.probes
     df["single_states"] = (states / (df.n + df.q)).where(single)
     df["single_pairs"] = (df.single_states * df.slots).where(single)
+    # All views below execute every query. Region-based query routing is excluded.
+    all_queries = df.method.str.startswith(("a1_", "am_", "ash_", "acy_", "av_")) | df.method.isin(["dense", "kv"])
+    state_total = (df.support_slots + df.contexts * df.q + df.probes) / (df.n + df.q)
+    df["states_per_dense_view"] = state_total.where(all_queries)
+    df["pairs_per_dense_view"] = (state_total * df.slots / df.contexts).where(all_queries)
     return df
 
 
@@ -180,7 +187,7 @@ def _summary(group: pd.DataFrame, samples: int) -> dict:
     rng = np.random.default_rng(1789)
     indices = rng.integers(len(group), size=(samples, len(group)))
     for key in ["n", "q", "k", "contexts", "slots", "coverage", "ratio_slots", "ratio_support_pairs",
-                "probes", "single_states", "single_pairs",
+                "probes", "single_states", "single_pairs", "states_per_dense_view", "pairs_per_dense_view",
                 "auc", "ref_auc", "logloss", "ref_logloss", "d_auc", "d_logloss", "d_acc", "d_brier", "d_ece",
                 "d_tail_logloss", "cold_ms", "repeat_ms", "peak_mib", "cache_mib",
                 "log_speed_cold_ms", "log_speed_repeat_ms", "log_speed_peak_mib"]:

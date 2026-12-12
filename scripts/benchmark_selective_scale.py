@@ -34,7 +34,7 @@ import torch
 import eval_clf as bench
 from _selective_splits import LONGDEV
 from benchmark_selective_real import ANCHORS, OFFICIAL, RESULTS, SINGLE, SUBSETS, TILED, _measure, _new, _points
-from tabicl.selective import AnchorClassifier, PartitionClassifier
+from tabicl.selective import AnchorClassifier, AnchorEnsembleClassifier, PartitionClassifier
 
 
 # ---- Matched inputs from project split metadata
@@ -182,7 +182,7 @@ def _quality(cfg: argparse.Namespace, method: str, seed: int, xtr, ytr, xte) -> 
     views = sum(map(len, engine.ensemble_generator_.class_shuffles_.values()))
     stats = dict(actual_views=views, contexts=views, support_slots=views * (cfg.k or len(ytr)))
     stats.update(probes=len(getattr(clf, "probes_", ())))
-    if isinstance(clf, (AnchorClassifier, PartitionClassifier)):
+    if isinstance(clf, (AnchorClassifier, AnchorEnsembleClassifier, PartitionClassifier)):
         stats.update(contexts=clf.n_contexts_, support_slots=clf.support_slots_, unique_support=clf.unique_support_)
     elif not cfg.k:
         stats.update(unique_support=len(ytr))
