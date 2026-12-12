@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from tabicl._model._anchor_fold import FoldPrior
+from tabicl._model._anchor_posterior import RowMessage
 
 
 @pytest.mark.parametrize("classes,budget", [(2, "none"), (3, "wide"), (8, "low")])
@@ -45,8 +46,23 @@ def test_deployed_fold_prior(monkeypatch, classes, budget):
     held = torch.randperm(k, generator=gen).tensor_split(2)[0]
     alternative = labels.clone()
     alternative[held] = (alternative[held] + 1) % classes
-    flipped = fit(alternative).active
+    other = fit(alternative)
+    flipped = other.read(target, k)
     torch.testing.assert_close(pred[held], flipped[held], rtol=0, atol=0)
+    # Hold the native, target-aware encoder output fixed in this intervention.
+    from _selective_fold_projection import writes
+
+    hidden = torch.randn((1, len(target), 19), generator=g)
+    check = next(delta for name, delta in writes(hidden, pred, k, 41) if name == "same")
+    actual = RowMessage(pred, k, .5, fold_order=prior.order)
+    delta = actual(hidden)
+    torch.testing.assert_close(delta, check, rtol=3.e-5, atol=2.e-5)
+    changed = RowMessage(flipped, k, .5, fold_order=other.order)(hidden)
+    torch.testing.assert_close(delta[:, held], changed[:, held], rtol=0, atol=0)
+    cached = RowMessage(pred[k:], 0, .5, projection=actual.projection)
+    torch.testing.assert_close(delta[:, k:], cached(hidden[:, k:]))
+    with pytest.raises(ValueError, match="calibration ordering"):
+        RowMessage(pred, k, .5, fold_order=prior.order[:-1])(hidden)
 
 
 def test_degenerate_keys():

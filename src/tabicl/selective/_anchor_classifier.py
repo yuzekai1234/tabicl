@@ -135,7 +135,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         Scale the posterior innovation applied to both active rows and
         queries before ICL. A zero gain retains the shallow estimate as
         an output-only control with a posterior readout or a score blend.
-    cross_read : {False, True, "loo", "fold"}, default=False
+    cross_read : {False, True, "loo", "fold", "paired"}, default=False
         After fitting the shallow posterior on omitted records, restore
         its internal holdout and one half of K to each address book. Active
         rows look up the opposite half. Other rows average the two reads.
@@ -144,8 +144,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         With "fold", fit the tree and metric on all omitted rows and use
         one address book. Calibrate active scores by hiding one half of K
         labels at a time. Fit a final readout on all K for the queries.
-        Use direct readout and a boolean prior_shift for this mode because
-        the shallow predictor already includes the full class prior.
+        With "paired", also fit each active projection on its own held-out
+        half of scores, keeping a single joint projection for test queries.
+        Both use direct readout and a boolean prior_shift because the
+        shallow predictor already includes the full class prior.
     prior_shift : {False, True, "both"}, default=False
         Adjust direct logits by the log class-frequency ratio of full
         versus selected supports. With "both" also adjust the shallow logits
@@ -244,8 +246,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 or not isinstance(self.fused_histogram, bool)
                 or (self.fused_histogram and self.row_memory not in ("low", "wide", "deep"))
                 or self.row_memory not in ("none", "local", "low", "wide", "deep")
-                or (not isinstance(self.cross_read, bool) and self.cross_read not in ("loo", "fold"))
-                or (self.cross_read == "fold" and (self.readout != "direct" or self.prior_shift == "both"))
+                or (not isinstance(self.cross_read, bool) and self.cross_read not in ("loo", "fold", "paired"))
+                or (self.cross_read in ("fold", "paired") and (self.readout != "direct" or self.prior_shift == "both"))
                 or (not isinstance(self.prior_shift, bool) and self.prior_shift != "both")
                 or (self.prior_shift == "both" and not self.blend)
                 or not isinstance(self.blend, (float, int)) or not 0 <= self.blend <= 1
@@ -349,7 +351,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                     self.shallow_shift_ = correction - correction.mean()
                 budget = "none" if self.row_memory == "local" else self.row_memory
                 anchors = (self.support_[self.ids_], self.labels_[self.ids_]) if self.cross_read else None
-                if self.cross_read == "fold":
+                if self.cross_read in ("fold", "paired"):
                     self.posterior_ = FoldPrior.fit(
                         bank_x, bank_y, engine.n_classes_, self.sample_seed, budget, self.metric_steps, anchors,
                         fused_histogram=self.fused_histogram,
@@ -500,7 +502,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     def _message(self, x: Tensor, k: int) -> RowMessage | None:
         if self.posterior_ is None:
             return None
-        return RowMessage(self.posterior_.read(x, k), k, self.row_gain, None if k else self.projection_)
+        order = self.posterior_.order if self.cross_read == "paired" and k else None
+        return RowMessage(self.posterior_.read(x, k), k, self.row_gain, None if k else self.projection_, order)
 
     def _forward(self, query: Tensor) -> tuple[Tensor, Tensor | None]:
         x, y = self.support_, self.labels_

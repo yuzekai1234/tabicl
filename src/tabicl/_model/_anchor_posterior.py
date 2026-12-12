@@ -245,6 +245,7 @@ class RowMessage:
     active: int
     gain: float
     projection: Pullback | None = None
+    fold_order: Tensor | None = None
 
     @torch.no_grad()
     def __call__(self, hidden: Tensor) -> Tensor:
@@ -256,4 +257,18 @@ class RowMessage:
             self.projection = Pullback.fit(hidden[0, :self.active], self.scores[:self.active])
         if self.projection is None:
             raise ValueError("A query-only update requires an active-row projection")
-        return self.gain * self.projection.message(hidden[0], self.scores)[None]
+        if self.fold_order is None:
+            return self.gain * self.projection.message(hidden[0], self.scores)[None]
+        if self.active < 2 or self.fold_order.shape != (self.active,):
+            raise ValueError("Expected the calibration ordering of all active rows")
+        # At fixed encoder states, no score in an active row's own fold
+        # depends on its label. Keep the projection local to that fold too.
+        # Queries use all K for the projection in either execution mode.
+        h = hidden[0]
+        update = h.new_zeros(h.shape, dtype=torch.float32)
+        for group in self.fold_order.tensor_split(2):
+            x, z = h[group], self.scores[group]
+            update[group] = Pullback.fit(x, z).message(x, z)
+        if self.active < len(h):
+            update[self.active:] = self.projection.message(h[self.active:], self.scores[self.active:])
+        return self.gain * update[None]

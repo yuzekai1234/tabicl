@@ -147,8 +147,8 @@ ROW_MODES = {
 ROW_MODES.update({"codesloofused" + suffix: ROW_MODES["codesloo" + (suffix or "both")]
                   for suffix in ("", "base", "shift")})
 ROW_MODES.update({
-    prefix + "fold" + suffix: ("wide", 0. if suffix == "base" else .5, "direct", 2048, "repeats")
-    for prefix in ("codes", "") for suffix in ("", "base", "shift", "plain", "fused")
+    prefix + reader + suffix: ("wide", 0. if suffix == "base" else .5, "direct", 2048, "repeats")
+    for prefix in ("codes", "") for reader in ("fold", "paired") for suffix in ("", "base", "shift", "plain", "fused")
 })
 # Official-view aliases allow the same algorithm in each ensemble member.
 # "cut" and "count" reuse the same K IDs and labels without any learned lookup.
@@ -159,13 +159,14 @@ BOTH_PRIORS = {
     "codesloofused", "codesloofusedbase", "codeslooboth", "codesloobase", "codesloolocal", "codesloolow", "codescrossboth",
 }
 BLENDED = BOTH_PRIORS | {
+    "codespaired", "codespairedbase", "codespairedfused", "paired", "pairedbase", "pairedfused",
     "codesfold", "codesfoldbase", "codesfoldfused", "fold", "foldbase", "foldfused",
     "codeslooblend",
     "codescrossblend", "codescrossbase", "codescrossmix", "codesmix",
     "codescrosslocal", "codescrossbare",
 }
 ADJUSTED = BLENDED | {"codescount", "count", "looshift", "codesloofusedshift", "codescrossshift", "codeslooshift"}
-ADJUSTED.update({"codesfoldshift", "foldshift"})
+ADJUSTED.update({"codesfoldshift", "foldshift", "codespairedshift", "pairedshift"})
 ANCHOR_FLOOR.update({name: ("hybrid", spec[4], spec[2]) for name, spec in ROW_MODES.items()})
 ANCHOR_FLOOR.update({m + "idx": v for m, v in ANCHOR_FLOOR.items() if not m.endswith("raw")})
 ANCHORS = {
@@ -330,15 +331,14 @@ def _new(method: str, args: argparse.Namespace, seed: int):
         if spec == "codesdualmemory":
             budget, replay, graph = "wide", True, True
         reader = spec.removeprefix("codes")
+        cross_read = next((key for key in ("fold", "paired", "loo") if reader.startswith(key)), None)
         template = AnchorClassifier(
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
             readout=readout, cache="index" if mode.endswith("idx") else mode.endswith("kv"),
             feature_groups=groups, min_class_rows=floor, representation=representation,
             row_memory=row_memory, row_gain=gain,
-            fused_histogram=reader.startswith(("loofused", "foldfused")),
-            cross_read="fold" if reader.startswith("fold") else "loo" if reader.startswith("loo") else (
-                spec.startswith("codescross")
-            ),
+            fused_histogram=reader.startswith(("loofused", "foldfused", "pairedfused")),
+            cross_read=cross_read or spec.startswith("codescross"),
             prior_shift="both" if spec in BOTH_PRIORS else spec in ADJUSTED, blend=.25 if spec in BLENDED else 0.,
             preprocessing=next((m for m in ("codes", "device") if mode.startswith(m)), "official"),
             leaf_memory=budget, leaf_replay=replay, leaf_graph=graph,

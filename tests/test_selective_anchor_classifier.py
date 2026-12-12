@@ -513,7 +513,7 @@ def test_posterior_recipe_options(monkeypatch, tiny):
 
 
 @pytest.mark.parametrize("gain, blend", [(.5, .25), (0., .25), (.5, 0.)])
-@pytest.mark.parametrize("address", [True, "loo", "fold"])
+@pytest.mark.parametrize("address", [True, "loo", "fold", "paired"])
 def test_cross_read_one_context_cache_and_shift(monkeypatch, tiny, gain, blend, address):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     from study_selective_anchor import DeepLedger
@@ -582,11 +582,12 @@ def test_direct_row_models_account_for_all_deep_rows(monkeypatch, tiny):
         assert model.readout == readout and model.row_gain == gain and model.min_class_rows == floor
         assert (model.cross_read == "loo") == mode.removeprefix("codes").startswith("loo")
         assert (model.cross_read == "fold") == mode.removeprefix("codes").startswith("fold")
-        assert model.fused_histogram == mode.removeprefix("codes").startswith(("loofused", "foldfused"))
+        assert (model.cross_read == "paired") == mode.removeprefix("codes").startswith("paired")
+        assert model.fused_histogram == mode.removeprefix("codes").startswith(("loofused", "foldfused", "pairedfused"))
         assert (model.prior_shift == "both") == (mode in real.BOTH_PRIORS)
 
 
-@pytest.mark.parametrize("name,mode", [("both", "looboth"), ("fold", "fold")])
+@pytest.mark.parametrize("name,mode", [("both", "looboth"), ("fold", "fold"), ("fold", "paired")])
 def test_full_matched_readout(monkeypatch, tiny, name, mode):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     import benchmark_selective_scale as scale
@@ -620,7 +621,7 @@ def test_full_matched_readout(monkeypatch, tiny, name, mode):
     assert full.cache_bytes_ > raw.cache_bytes_ and full.shift_ is None
 
 
-@pytest.mark.parametrize("reader", ["loo", "fold"])
+@pytest.mark.parametrize("reader", ["loo", "fold", "paired"])
 def test_direct_write_contributes_to_deep_logits(tiny, reader):
     rng = np.random.default_rng(2008)
     x = rng.normal(size=(640, 7))

@@ -227,6 +227,7 @@ class FoldPrior:
     tree: LeafMemory | None
     reader: FoldReadout
     active: Tensor
+    order: Tensor
 
     @classmethod
     @torch.no_grad()
@@ -258,7 +259,7 @@ class FoldPrior:
             reader = FoldReadout.fit(terms[source], labels[source], count, k)
             scores[held] = reader.apply(terms[held])
         final = FoldReadout.fit(bank.training(order[:0]), labels, count, k)
-        return cls(bank.index, geo.tree, final, scores)
+        return cls(bank.index, geo.tree, final, scores, order)
 
     @torch.no_grad()
     def read(self, x: Tensor, active: int = 0) -> Tensor:
@@ -272,7 +273,7 @@ class FoldPrior:
 
     def tensors(self) -> list[Tensor]:
         """Account for the address dictionary, K scores, tree and final readout."""
-        tensors = self.index.tensors() + [self.active, self.reader.mean, self.reader.offset, self.reader.weight]
+        tensors = self.index.tensors() + [self.active, self.order, self.reader.mean, self.reader.offset, self.reader.weight]
         if self.tree is not None:
             tensors.extend(self.tree.tensors())
         return tensors
