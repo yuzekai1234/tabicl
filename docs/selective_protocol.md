@@ -493,6 +493,52 @@ RUNNER=study_selective_duplicates GPUS=0,1,2,3,4,5,6,7 bash scripts/study_select
     4096
 ```
 
+## 独立计时及固定行归因（a123–127）
+
+a123_hybrid_queries 用 summarize_selective_scale.py 及 match_selective_scale.py 汇总。
+a124 使用 study_selective_fair.py，a125–127 使用 study_selective_anchor.py。
+同名命令输出禁止复用。不同预算独立留出和选行。a127 的种子变化仅作重复性检查。
+
+```sh
+python -u scripts/queue_selective_scale.py --name a123_hybrid --cases queries/0/0/amp --timed --repeats 3 \
+    --sample_seeds 17 --points dense/1/0 kv/1/0 t1_dense_first/1/0 t1_kv_first/1/0 t1_sample_first/1/f25 \
+    t1_sample_first/1/f35 t1_sample_first/1/f40 t1_sample_first/1/f50 t1_sample_first/1/f60 \
+    t1_sample_first/1/f70 t1_sample_first/1/f80 t1_sample_first/1/f90 t1_impact_first/1/f25 \
+    t1_impact_first/1/f35 t1_impact_first/1/f40 t1_impact_first/1/f50 t1_impact_first/1/f60 \
+    t1_impact_first/1/f70 t1_impact_first/1/f80 t1_impact_first/1/f90 a1_guided_floor_4096_first/1/f25 \
+    a1_guided_hybrid_4096_first/1/f25 a1_guided_hybrididx_4096_first/1/f25 a1_guided_normal_4096_first/1/f25 \
+    a1_guided_hybridbase_4096_first/1/f25 a1_guided_floorraw_4096_first/1/f25 \
+    a1_guided_subsetraw_4096_first/1/f25 a1_guided_floor_4096_first/1/f50 a1_guided_hybrid_4096_first/1/f50 \
+    a1_guided_hybrididx_4096_first/1/f50 a1_guided_normal_4096_first/1/f50 \
+    a1_guided_hybridbase_4096_first/1/f50 a1_guided_floorraw_4096_first/1/f50 \
+    a1_guided_subsetraw_4096_first/1/f50
+RUNNER=study_selective_attribution GPUS=4,5,6,7 bash scripts/study_selective.sh a124_attr --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 312 873 --selectors floor --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_attribution GPUS=4,5,6,7 bash scripts/study_selective.sh a124_low --profiles 1/8 1/16 \
+    --sample_seeds 17 71 209 312 873 --selectors floor --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_attribution GPUS=4,5,6,7 bash scripts/study_selective.sh a124_sel --profiles 1/4 1/8 \
+    --sample_seeds 17 71 209 312 873 --selectors sample impact guided --encoder first --balance_jobs --limit \
+    4096
+RUNNER=study_selective_attribution GPUS=4,5,6,7 bash scripts/study_selective.sh a124_p512 --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 512
+RUNNER=study_selective_attribution GPUS=4,5,6,7 bash scripts/study_selective.sh a124_p1024 --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 1024
+RUNNER=study_selective_attribution GPUS=4,5,6,7 bash scripts/study_selective.sh a124_p2048 --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 2048
+RUNNER=study_selective_attribution GPUS=4,5,6,7 bash scripts/study_selective.sh a124_p8192 --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 8192
+RUNNER=study_selective_branches GPUS=1,2,3 bash scripts/study_selective.sh a125_branches --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor2048 --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_oblique GPUS=1,2,3 bash scripts/study_selective.sh a126_oblique --profiles 1/4 1/8 \
+    --sample_seeds 17 71 209 --selectors floor2048 --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_innovation GPUS=1,2,3 bash scripts/study_selective.sh a127_diff --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 312 873 --selectors floor2048 --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_innovation GPUS=1,2,3 bash scripts/study_selective.sh a127_s131 --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 --selectors floor2048 --encoder first --balance_jobs --limit 4096 --seed 131
+RUNNER=study_selective_innovation GPUS=1,2,3 bash scripts/study_selective.sh a127_s714 --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 --selectors floor2048 --encoder first --balance_jobs --limit 4096 --seed 714
+```
+
 ## 从采样到跨视图的补充复现命令（a110_low、a111–117）
 
 用同名研究脚本执行 --summary。a115 必须用 study_selective_projection.py 汇总以检查
