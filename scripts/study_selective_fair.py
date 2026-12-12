@@ -13,7 +13,7 @@ The diagnostic shares intermediate calculations, so it does not time them.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import dataclasses
 import itertools
 import json
@@ -150,7 +150,13 @@ def _methods(
 
 # ---- Paired study and explicit multi-forward accounting
 @torch.no_grad()
-def _outputs(args: argparse.Namespace, batch: tuple, trials: list[int]) -> Iterator[tuple]:
+def _outputs(
+    args: argparse.Namespace,
+    batch: tuple,
+    trials: list[int],
+    methods: Callable = _methods,
+    choose: Callable = reserved_selection,
+) -> Iterator[tuple]:
     clf, x, y, order = setup._features(batch, args.seed, args.encoder != "fp32")
     name, split = batch[:2]
     base = setup._base(batch, clf.n_classes_)
@@ -166,12 +172,12 @@ def _outputs(args: argparse.Namespace, batch: tuple, trials: list[int]) -> Itera
             seed = bench._seed(name, split, trial)
             k = math.ceil(n / int(profile.split("/")[1]))
             for selection in args.selectors:
-                ids, probes = reserved_selection(x[:n], y, clf.n_classes_, k, seed, args.limit, selection)
+                ids, probes = choose(x[:n], y, clf.n_classes_, k, seed, args.limit, selection)
                 signature = anchor._signature(ids)
                 info = setup._stats(base, trial, profile, ids[None], y, x.new_ones(len(x) - n, 1))
-                for tag, prediction, costs in _methods(args, clf, x, y, seed, ids, probes, ledger, teacher, full):
+                for tag, prediction, costs in methods(args, clf, x, y, seed, ids, probes, ledger, teacher, full):
                     meta = info | dict(strategy=selection + "_" + tag, policy="single")
-                    role = "shallow" if tag == "shallow" else "full" if tag.startswith("full") else "anchor"
+                    role = "shallow" if tag.startswith("shallow") else "full" if tag.startswith("full") else "anchor"
                     # The profile identifies the K-mask used in the paired comparison.
                     # k counts the actual total support slots of this specific control.
                     slots = costs["support"][0]

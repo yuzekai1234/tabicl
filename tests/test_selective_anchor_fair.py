@@ -44,3 +44,37 @@ def test_shallow_control_does_not_read_deep_logits(monkeypatch):
     torch.testing.assert_close(first, fair._read(pair, y, fair.POOL, 24., prior))
     with pytest.raises(ValueError, match="Delta"):
         fair._read(pair, y, fair.MIX, 24., prior)
+
+def test_matched_attribution_tracks_same_ids_and_raw_outputs(monkeypatch):
+    from argparse import Namespace
+
+    from tabicl._model.inference_config import InferenceConfig
+    from tabicl._model.tabicl import TabICL
+
+    fair = _module(monkeypatch)
+    import study_selective_attribution as attr
+
+    torch.manual_seed(62)
+    model = TabICL(max_classes=3, embed_dim=16, col_num_blocks=1, col_nhead=2, col_num_inds=8, row_num_blocks=1,
+                   row_nhead=2, row_num_cls=2, icl_num_blocks=2, icl_nhead=2, zero_init=False).eval()
+    config = InferenceConfig()
+    config.update_from_dict({name: dict(device=torch.device("cpu"), use_amp=False, use_fa3=False, offload=False)
+                             for name in ("COL_CONFIG", "ROW_CONFIG", "ICL_CONFIG")})
+    clf = Namespace(model_=model, inference_config_=config, n_classes_=3, softmax_temperature=.9)
+    args = Namespace(encoder="fp32", adapt=3, representation="hybrid", penalty=24.)
+    x, y = torch.randn(428, 9), torch.randint(3, (400,)).float()
+    x[:150] = x[150:300]
+    ids, probes = attr._plan(x[:400], y, 3, 100, 42, 48, "floor")
+    ledger = attr.anchor.DeepLedger(model.icl_predictor)
+    teacher, full = ledger.measure(lambda: attr.setup._predict(clf, x, y, "fp32"))
+    outputs = {}
+    for tag, result, costs in attr._methods(args, clf, x, y, 42, ids, probes, ledger, teacher, full):
+        assert tag not in outputs and result.shape == (28, 3) and torch.isfinite(result).all()
+        role = "full" if tag.startswith("full") else "shallow" if tag.startswith("shallow") else "anchor"
+        record = dict(n=400, q=28, k=costs["support"][0], probes=48, role=role, profile="1/4", selection=100)
+        fair._verify(record | costs)
+        outputs[tag] = result
+    assert set(outputs) == set(attr.MODES)
+    torch.testing.assert_close(outputs["shallowprior"][0].expand(28, 3), outputs["shallowprior"])
+    assert not torch.equal(outputs["input"], outputs["subset"])
+    assert not torch.equal(outputs["both"], outputs["shuffleboth"])
