@@ -61,44 +61,51 @@ export PYTHONPATH="$PWD/src:$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=4 CUDA_VISIBLE_DEVICES="$GPUS"
 export PYTHONHASHSEED=0
 # Only the student head uses BF16. The frozen encoder and teacher run in FP32.
-torchrun \
-    --standalone \
-    --nproc_per_node="$WORLD" \
-    scripts/train_selective.py \
-    --checkpoint_path "$TEACHER" \
-    --only_load_model True \
-    --checkpoint_dir "$CKPT_DIR" \
-    --save_perm_every "$SAVE" \
-    --row_cache "$ROW_CACHE" \
-    --first_shard "$FIRST" \
-    --val_steps "$VAL_STEPS" \
-    --batch_size "$(( WORLD * 8 ))" \
-    --micro_batch_size 8 \
-    --batch_size_per_gp 16 \
-    --max_steps "$STEPS" \
-    --amp True \
-    --dtype bfloat16 \
-    --torch_seed "$SEED" \
-    --lr "$LR" \
-    --warmup_proportion 0.1 \
-    --gradient_clipping 1.0 \
-    --weight_decay 0.0 \
-    --selective_mode "$MODE" \
-    --active_rows "$K" \
-    --active_schedule "$ACTIVE_SCHEDULE" \
-    --freeze_icl "$FREEZE_ICL" \
-    --reader_lr "$READER_LR" \
-    --reader_depths "$READER_DEPTHS" \
-    --reader_width "$READER_WIDTH" \
-    --reader_scope "$READER_SCOPE" \
-    --reader_dynamic "$READER_DYNAMIC" \
-    --reader_guidance "$READER_GUIDANCE" \
-    --reader_alignment "$READER_ALIGNMENT" \
-    --feature_limit "$FEATURE_LIMIT" \
-    --teacher_weight "$TEACHER_WEIGHT" \
-    --teacher_temp "$TEMP" \
-    --wandb_log True \
-    --wandb_project TabICL-selective \
-    --wandb_name "$NAME" \
-    --wandb_mode offline \
-    --wandb_dir "$LOG_DIR/swanlab" > "$LOG_DIR/train.log" 2>&1
+# Parse the entire launch block before torchrun starts. With a long-running
+# job, a later in-place deployment must not be parsed as more shell commands.
+# Keep the first log intact even if a run is restarted by mistake.
+set -o noclobber
+{
+    torchrun \
+        --standalone \
+        --nproc_per_node="$WORLD" \
+        scripts/train_selective.py \
+        --checkpoint_path "$TEACHER" \
+        --only_load_model True \
+        --checkpoint_dir "$CKPT_DIR" \
+        --save_perm_every "$SAVE" \
+        --row_cache "$ROW_CACHE" \
+        --first_shard "$FIRST" \
+        --val_steps "$VAL_STEPS" \
+        --batch_size "$(( WORLD * 8 ))" \
+        --micro_batch_size 8 \
+        --batch_size_per_gp 16 \
+        --max_steps "$STEPS" \
+        --amp True \
+        --dtype bfloat16 \
+        --torch_seed "$SEED" \
+        --lr "$LR" \
+        --warmup_proportion 0.1 \
+        --gradient_clipping 1.0 \
+        --weight_decay 0.0 \
+        --selective_mode "$MODE" \
+        --active_rows "$K" \
+        --active_schedule "$ACTIVE_SCHEDULE" \
+        --freeze_icl "$FREEZE_ICL" \
+        --reader_lr "$READER_LR" \
+        --reader_depths "$READER_DEPTHS" \
+        --reader_width "$READER_WIDTH" \
+        --reader_scope "$READER_SCOPE" \
+        --reader_dynamic "$READER_DYNAMIC" \
+        --reader_guidance "$READER_GUIDANCE" \
+        --reader_alignment "$READER_ALIGNMENT" \
+        --feature_limit "$FEATURE_LIMIT" \
+        --teacher_weight "$TEACHER_WEIGHT" \
+        --teacher_temp "$TEMP" \
+        --wandb_log True \
+        --wandb_project TabICL-selective \
+        --wandb_name "$NAME" \
+        --wandb_mode offline \
+        --wandb_dir "$LOG_DIR/swanlab"
+    exit 0
+} > "$LOG_DIR/train.log" 2>&1
