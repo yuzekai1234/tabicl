@@ -12,10 +12,21 @@ import torch
 from torch import Tensor
 
 from ._active import cyclic_indices
+from ._metric import MetricMemory
 from ._support_value import _contest, row_value
 
 
 SELECTORS = ("sample", "impact", "blend", "fisher", "spread", "priority", "ridge")
+
+
+def support_bank(x: Tensor, y: Tensor, classes: int, seed: int) -> MetricMemory:
+    """Force the column-major training layout, independent of appended query count.
+
+    A strided support prefix can change GPU standardization by one unit in the
+    last place. With many tied integer features this can alter the identities
+    of nearest neighbors and the outcome of deletion contests.
+    """
+    return MetricMemory.fit(x.T.contiguous().T, y, classes, seed, steps=0)
 
 
 # ---- Stable within-class stratification

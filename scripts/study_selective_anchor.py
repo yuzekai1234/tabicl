@@ -33,8 +33,7 @@ import eval_clf as bench
 import study_selective_evidence as setup
 from study_selective import OFFICIAL, RESULTS, _evaluate, _summarize
 from tabicl import TabICLClassifier
-from tabicl._model._anchor_selection import SELECTORS, select_anchors
-from tabicl._model._metric import MetricMemory
+from tabicl._model._anchor_selection import SELECTORS, select_anchors, support_bank
 from tabicl._model._reader import ResidualReader
 from tabicl._model._routed_evidence import Visibility
 from tabicl._model._routed_search import nearest_keys, score_cells
@@ -139,7 +138,7 @@ class View:
         keys, query = rows[:, :n], rows[:, n:]
         with torch.autocast(x.device.type, enabled=args.encoder != "fp32"):
             support = clf.model_.icl_predictor.prepare_repr_cache(keys.clone(), y[None])
-        memory = MetricMemory.fit(x[:n], y, clf.n_classes_, args.seed, steps=0)
+        memory = support_bank(x[:n], y, clf.n_classes_, args.seed)
         z = ((x[n:] - memory.mean) / memory.scale).clamp(-6, 6)
         nearest = nearest_keys(memory.bank, z, 32, score_cells(memory.bank))
         return cls(clf, x, y, order, keys, support, query, nearest, memory.bank, args.encoder)
@@ -213,6 +212,7 @@ def _outputs(
     trials: list[int],
     methods: Callable = _controls,
     factory: Callable = lambda a, device: _reader(device),
+    choose: Callable | None = None,
 ) -> Iterator[tuple]:
     """An optional suite of learned methods uses this exact selection and evaluator."""
     view = View.make(batch, args)
@@ -234,7 +234,10 @@ def _outputs(
             k = math.ceil(n / int(profile.split("/")[1]))
             seed = bench._seed(name, split, trial)
             for selection in args.selectors:
-                ids = view.select(k, seed, selection)
+                if choose is None:
+                    ids = view.select(k, seed, selection)
+                else:
+                    ids = choose(view, k, seed, selection, args)
                 if ids.numel() != k or ids.unique().numel() != k:
                     raise ValueError("Incorrect number of distinct supports")
                 masks = view.x.new_ones(len(view.near), 1)

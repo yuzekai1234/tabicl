@@ -3,7 +3,17 @@
 import pytest
 import torch
 
-from tabicl._model._anchor_selection import SELECTORS, _strata, select_anchors
+from tabicl._model._anchor_selection import SELECTORS, _strata, select_anchors, support_bank
+
+
+def test_support_layout_ignores_dummy_queries():
+    x = torch.randint(0, 3, (21, 593)).float()
+    y = torch.arange(593) % 2
+    padded = torch.cat((x, torch.randn(21, 13)), dim=1)
+    first = support_bank(x.T, y, 2, 42)
+    second = support_bank(padded.T[:len(y)], y, 2, 42)
+    assert first.bank.stride() == second.bank.stride()
+    assert torch.equal(first.bank, second.bank)
 
 
 @pytest.mark.parametrize("k", [1, 3, 13, 64, 129, 257])
