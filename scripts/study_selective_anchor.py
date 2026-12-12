@@ -300,7 +300,7 @@ def _verify(record: dict, n: int, q: int, k: int) -> dict:
     )
 
 
-def summarize(name: str, out: str) -> None:
+def summarize(name: str, out: str, verify: Callable = _verify) -> None:
     """Jointly validate every score and measured per-layer trace before reporting."""
     if not all(re.fullmatch("[a-zA-Z0-9_-]+", v) for v in (name, out)):
         raise ValueError("Invalid study name")
@@ -313,7 +313,7 @@ def summarize(name: str, out: str) -> None:
         raise ValueError("Missing costs or scores")
     work = []
     for record in paired.to_dict("records"):
-        stats = _verify(record, record["n"], record["q"], record["k"])
+        stats = verify(record, record["n"], record["q"], record["k"])
         keys = {k: record[k] for k in (*IDENTITY, "n", "k", "q", "indices")}
         work.append(keys | stats)
     measured = pd.DataFrame(work)
