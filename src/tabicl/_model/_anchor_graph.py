@@ -2,7 +2,7 @@
 
 The trace and its storage live only for the current table. Every invocation
 includes the sort, sampling, warm-up tree and capture. Only the resulting
-leaf tables are retained. No JIT or cross-task graph cache is required.
+leaf tables are retained. Only the optional fused histogram requires JIT.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ def fit_graph(
     *,
     capture: bool = True,
     stable: bool = False,
+    fused_histogram: bool = False,
 ) -> ResidualTables:
     """Fit the same tree sequence with a single, table-local CUDA graph."""
     if (x.ndim != 2 or min(x.shape) < 1 or len(x) < 4 or y.shape != (len(x),) or not 2 <= classes <= 10
@@ -44,6 +45,12 @@ def fit_graph(
     sample, candidates = min(sample, n), min(candidates, d)
     if 2 * classes * candidates * max(sample, bins * leaves // 2) > 1 << 25:
         raise ValueError("Histogram workspace budget exceeded")
+    split, advance = _split, _step
+    if fused_histogram:
+        if (not x.is_cuda or torch.version.hip or not stable or bins not in (32, 64, 128)
+                or sample >= 32768 or x.numel() >= 2**31):
+            raise ValueError("The fused histogram backend requires a bounded stable fit on NVIDIA CUDA")
+        from ._anchor_fused_histogram import _advance as advance, _split as split
     device = x.device
     capture = capture and x.is_cuda and total > 1
     g = torch.Generator(device=device).manual_seed(seed + 9109)
@@ -80,12 +87,12 @@ def fit_graph(
             nodes = 1 << level
             ix = axes[level] if d > candidates else None
             search = digits if ix is None else digits[ix]
-            axis, value = _split(search, leaf[fit], small, nodes, bins, ridge, stable)
+            axis, value = split(search, leaf[fit], small, nodes, bins, ridge, stable)
             if ix is not None:
                 axis = ix[axis]
             region = slice(nodes - 1, 2 * nodes - 1)
             col_out[region], threshold_out[region] = axis, value
-            leaf = _step(z, leaf, axis, value, rows)
+            leaf = advance(z, leaf, axis, value, rows)
         grad, hess = _aggregate(residual, leaf, leaves, stable).chunk(2, dim=1)
         update = _center((grad / (hess + ridge)).clamp(-4., 4.)) * (rate * (classes - 1) / classes)
         scores.add_(update[leaf])

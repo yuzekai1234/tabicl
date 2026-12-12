@@ -148,6 +148,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     blend : float, default=0
         Fixed weight of the same shallow logits in a direct readout. Use
         zero to isolate the contribution of the input-side write.
+    fused_histogram : bool, default=False
+        Opt in to a support-only Triton backend for the residual trees
+        in row_memory. Requires NVIDIA CUDA and Triton. The first call
+        can include compilation time for each bin and class count.
 
     Notes
     -----
@@ -186,6 +190,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         cross_read: bool | str = False,
         prior_shift: bool | str = False,
         blend: float = 0.,
+        fused_histogram: bool = False,
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -213,6 +218,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.cross_read = cross_read
         self.prior_shift = prior_shift
         self.blend = blend
+        self.fused_histogram = fused_histogram
 
     def _tensor(self, array: np.ndarray | Tensor) -> Tensor:
         return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
@@ -230,6 +236,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 or not isinstance(self.min_class_rows, int) or self.min_class_rows < 0 or self.representation not in MAPS
                 or self.feature_groups not in ("none", "axis", "joint", "repeats")
                 or self.preprocessing not in ("official", "device", "codes")
+                or not isinstance(self.fused_histogram, bool)
+                or (self.fused_histogram and self.row_memory not in ("low", "wide", "deep"))
                 or self.row_memory not in ("none", "local", "low", "wide", "deep")
                 or (not isinstance(self.cross_read, bool) and self.cross_read != "loo")
                 or (not isinstance(self.prior_shift, bool) and self.prior_shift != "both")
@@ -337,7 +345,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 self.posterior_ = OmittedPrior.fit(
                     bank_x, bank_y, engine.n_classes_, self.sample_seed, budget, steps=self.metric_steps,
                     anchors=(self.support_[self.ids_], self.labels_[self.ids_]) if self.cross_read else None,
-                    leave_one_out=self.cross_read == "loo",
+                    leave_one_out=self.cross_read == "loo", fused_histogram=self.fused_histogram,
                 )
             if self.readout == "hold":
                 # Reserve the same rows for the matched control but never execute them.

@@ -138,13 +138,17 @@ ROW_MODES = {
     "codesposteriorfloor": ("wide", .5, "posterior", 2048, "repeats"),
     "codesdualmemory": ("wide", .5, "unique", 2048, "repeats"),
 }
-BOTH_PRIORS = {"codeslooboth", "codesloobase", "codesloolocal", "codesloolow", "codescrossboth"}
+ROW_MODES.update({"codesloofused" + suffix: ROW_MODES["codesloo" + (suffix or "both")]
+                  for suffix in ("", "base", "shift")})
+BOTH_PRIORS = {
+    "codesloofused", "codesloofusedbase", "codeslooboth", "codesloobase", "codesloolocal", "codesloolow", "codescrossboth",
+}
 BLENDED = BOTH_PRIORS | {
     "codeslooblend",
     "codescrossblend", "codescrossbase", "codescrossmix", "codesmix",
     "codescrosslocal", "codescrossbare",
 }
-ADJUSTED = BLENDED | {"codescrossshift", "codeslooshift"}
+ADJUSTED = BLENDED | {"codesloofusedshift", "codescrossshift", "codeslooshift"}
 ANCHOR_FLOOR.update({name: ("hybrid", spec[4], spec[2]) for name, spec in ROW_MODES.items()})
 ANCHOR_FLOOR.update({m + "idx": v for m, v in ANCHOR_FLOOR.items() if not m.endswith("raw")})
 ANCHORS = {
@@ -273,7 +277,7 @@ def _new(method: str, args: argparse.Namespace, seed: int):
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
             readout=readout, cache="index" if mode.endswith("idx") else mode.endswith("kv"),
             feature_groups=groups, min_class_rows=floor, representation=representation,
-            row_memory=row_memory, row_gain=gain,
+            row_memory=row_memory, row_gain=gain, fused_histogram=spec.startswith("codesloofused"),
             cross_read="loo" if spec.startswith("codesloo") else spec.startswith("codescross"),
             prior_shift="both" if spec in BOTH_PRIORS else spec in ADJUSTED, blend=.25 if spec in BLENDED else 0.,
             preprocessing=next((m for m in ("codes", "device") if mode.startswith(m)), "official"),

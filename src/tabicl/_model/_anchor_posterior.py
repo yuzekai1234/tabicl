@@ -58,6 +58,7 @@ class OmittedPrior:
         steps: int = 16,
         anchors: tuple[Tensor, Tensor] | None = None,
         leave_one_out: bool = False,
+        fused_histogram: bool = False,
     ) -> OmittedPrior:
         """Use held-out labels inside U to learn reliability of different scales."""
         if leave_one_out and anchors is None:
@@ -73,7 +74,9 @@ class OmittedPrior:
         # Even active-support lookups use a bounded list count. No allocation
         # proportional to the product of K and the full size of U.
         book = DistinctIndex.build(mem, order, "unique", seed, True, inverted_min_keys=1)
-        tree = LeafMemory.fit(mem, seed, budget, False, x.is_cuda) if budget != "none" else None
+        tree = None
+        if budget != "none":
+            tree = LeafMemory.fit(mem, seed, budget, False, x.is_cuda, fused_histogram=fused_histogram)
         prior = _center((torch.bincount(y[fit].long(), minlength=classes).float() + 1.).log())
         design = cls._design(book, prior, tree, x[holdout])
         reader = Calibration.fit(design, y[holdout], ("pool", "pair", "exact", "tree"), 24.)

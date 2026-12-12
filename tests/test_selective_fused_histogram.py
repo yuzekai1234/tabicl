@@ -69,3 +69,20 @@ def test_multiclass_repeated_digits(monkeypatch, seed):
     first, second = run(False), run(True)
     for left, right in zip(first.tensors(), second.tensors()):
         torch.testing.assert_close(left, right, rtol=0, atol=0)
+
+# ---- Public opt-in, without any monkeypatch
+@pytest.mark.parametrize("c", [2, 3, 7, 10])
+def test_explicit_histogram_fit(c):
+    g = torch.Generator(device="cuda").manual_seed(184)
+    x = torch.randn((2151, 23), device="cuda", generator=g)
+    y = torch.randint(c, (len(x),), device="cuda", generator=g)
+    methods = (_anchor_graph._split, _anchor_graph._step)
+    a = _anchor_graph.fit_graph(x, y, c, 33, (2, 6), 5, 64, stable=True)
+    b = _anchor_graph.fit_graph(x, y, c, 33, (2, 6), 5, 64, stable=True, fused_histogram=True)
+    assert methods == (_anchor_graph._split, _anchor_graph._step)
+    for ref, actual in zip(a.tensors(), b.tensors()):
+        torch.testing.assert_close(actual, ref, atol=0, rtol=0)
+    with pytest.raises(ValueError, match="stable fit"):
+        _anchor_graph.fit_graph(x, y, c, 33, fused_histogram=True)
+    with pytest.raises(ValueError, match="stable fit"):
+        _anchor_graph.fit_graph(x.cpu(), y.cpu(), c, 33, stable=True, fused_histogram=True)

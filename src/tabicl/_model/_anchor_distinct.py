@@ -50,12 +50,18 @@ class LeafMemory:
         budget: str,
         refit: bool,
         graph: bool,
+        *,
+        fused_histogram: bool = False,
     ) -> LeafMemory:
         """Fit one V-only partition and optionally replay its sequence of active leaf updates."""
         x, y, ids, v = index.x, index.y, index.ids, index.visible
         stages, depth, bins, sample, rate = LEAF_BUDGETS[budget]
         fit = fit_graph if graph else ResidualTables.fit
-        tree = fit(x[v], y[v], index.memory.classes, seed, stages, depth, bins, 16, sample, 3., rate, stable=True)
+        if fused_histogram and not graph:
+            raise ValueError("The fused histogram requires a CUDA graph fit")
+        options = {"fused_histogram": True} if fused_histogram else {}
+        tree = fit(x[v], y[v], index.memory.classes, seed, stages, depth, bins, 16, sample, 3., rate,
+                   stable=True, **options)
         aligned = replay(tree, x[ids], y[ids], 3., rate, stable=True) if refit else None
         return cls(tree, aligned)
 
