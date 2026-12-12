@@ -59,7 +59,8 @@ class WindowIndex:
     @torch.no_grad()
     def logits(self, x: Tensor) -> Tensor:
         """Compute all four windows in parallel. Return (queries, classes, scales)."""
-        selected = x[:, list(self.columns)]
+        # Avoid constructing a CPU index array during CUDA graph capture.
+        selected = torch.stack([x[:, j] for j in self.columns], dim=1)
         target = selected.T.contiguous() if self.order is None else _code(self.order, selected)
         left = torch.searchsorted(self.values, target)
         right = torch.searchsorted(self.values, target, right=True)

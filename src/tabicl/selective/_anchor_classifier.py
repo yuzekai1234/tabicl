@@ -298,7 +298,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         if self.repeats_ is not None:
             evidence = equality_group(self.repeats_.counts(target))
             channels = [round(2 * i / (width - 1)) for i in range(width)] if width > 1 else [-1]
-            data = torch.cat((data, evidence[:, -data.size(1):, channels]), dim=1)
+            values = torch.stack([evidence[:, -data.size(1):, j] for j in channels], dim=-1)
+            data = torch.cat((data, values), dim=1)
         if self.scale_ is None and not fit:
             return GroupScale.fit(data, len(self.ids_)).transform(data)
         if fit:

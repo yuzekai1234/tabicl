@@ -14,6 +14,7 @@ from torch import Tensor
 from ._selective import read_context
 from .embedding import ColEmbedding
 from .inference_config import InferenceConfig
+from .layers import SkippableLinear
 from .tabicl import TabICL
 
 
@@ -33,7 +34,14 @@ def _columns(
     k = target.size(2) if target is not None else 0
     device = features.device.type
     with torch.autocast(device, enabled=precision == "amp"):
-        src = col.in_linear(features)
+        layer = col.in_linear
+        if isinstance(layer, SkippableLinear) and features.is_cuda and torch.cuda.is_current_stream_capturing():
+            # Retain the skip sentinel without synchronizing a data-dependent
+            # boolean to Python while recording a fixed-size query graph.
+            src = torch.nn.functional.linear(features, layer.weight, layer.bias)
+            src.masked_fill_((features == layer.skip_value).all(-1, keepdim=True), layer.skip_value)
+        else:
+            src = layer(features)
         if target is not None:
             src[:, :, :k] = src[:, :, :k] + target
     for j, block in enumerate(col.tf_col.blocks):
