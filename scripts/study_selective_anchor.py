@@ -259,6 +259,15 @@ def evaluate(args: argparse.Namespace, methods: tuple, outputs: Callable, files:
         raise ValueError("Invalid single-context study")
     args.datasets, args.suite, args.max_features, args.min_train = "", "longdev", 0, 16384
     args.max_train, args.max_test = args.max_train or None, args.max_test or None
+    if getattr(args, "small_validation", False):
+        if args.balance_jobs or args.max_train is not None:
+            raise ValueError("Small validation uses complete two-fold assignments, capped at 8192 rows")
+        meta = pd.read_csv(RESULTS / "a53_catalog" / "tables.csv")
+        small = meta[(meta.suite == "val") & meta.native_classes & meta.support.between(513, 8192)]
+        if len(small) != 28 or small.dataset.str.contains(",").any():
+            raise ValueError("Expected the original 28 development tables")
+        args.datasets, args.suite, args.n_splits = ",".join(sorted(small.dataset)), "val", 2
+        args.max_train, args.min_train = 8192, 513
     args.strategies = [f"{s}_{t}" for s in args.selectors for t in methods]
     args.policies = ["single"]
     path = _path(args)
@@ -323,6 +332,7 @@ def parser() -> argparse.ArgumentParser:
     p = setup._parser()
     p.set_defaults(profiles=["1/4", "1/2", "1/8"], policies=["single"])
     p.add_argument("--selectors", choices=SELECTORS, nargs="+", default=["sample", "impact"])
+    p.add_argument("--small_validation", action="store_true", help="Stress on the original small development tasks")
     p.add_argument("--summary")
     return p
 

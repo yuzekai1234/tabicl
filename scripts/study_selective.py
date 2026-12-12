@@ -191,6 +191,13 @@ def _outputs(args: argparse.Namespace, batch: tuple, trials: list[int]):
 
 def _assign(args: argparse.Namespace, dst: Path):
     """Claim independent table and seed pairs. A failed worker invalidates the entire run."""
+    if args.suite == "val":
+        names = args.datasets.split(",")
+        keep = set(names[args.shard::args.shards])
+        for item in iter_tables(args):
+            if item[0] in keep:
+                yield item, args.sample_seeds
+        return
     if not args.balance_jobs:
         for item in iter_tables(args):
             yield item, args.sample_seeds
@@ -256,6 +263,10 @@ def _validate(df: pd.DataFrame, spec: dict) -> pd.DataFrame:
     names = set(spec["datasets"].split(",")) if spec["datasets"] else set(LONGDEV)
     if set(df.dataset) != names:
         raise ValueError("Missing development tasks")
+    if spec.get("suite") == "val" and any(
+        set(part.split) != set(range(spec["n_splits"])) for _, part in dense.groupby("dataset")
+    ):
+        raise ValueError("Missing development fold")
     required = set(itertools.product(spec["profiles"], spec["sample_seeds"], strategies, spec["policies"]))
     if (not len(dense) or dense.duplicated(table).any() or data.duplicated(table + grid).any()
             or len(data) != len(dense) * len(required)
