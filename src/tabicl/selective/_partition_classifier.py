@@ -13,6 +13,7 @@ from tabicl import TabICLClassifier
 from tabicl._model._partition import Partition, route_mass
 from tabicl._model._partition_batch import packed_prediction
 from tabicl._model._selective_cache import storage_bytes
+from tabicl._model._tiled_context import PRECISIONS, tiled_logits
 from tabicl._sklearn.sklearn_utils import validate_data
 
 
@@ -57,6 +58,13 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         Maximum number of contexts to process together on a cold prediction.
         Above one, short query suffixes may be padded within each group.
         Cache construction and reuse continue to process one context at a time.
+    encoder : str, default="standard"
+        Use upstream automatic memory management by default. "inherit"
+        uses fixed-size tiles with the configured precision. "amp",
+        "fp32", "stem", "summary" and "first" additionally select a
+        column precision policy. Tiled execution requires a target-aware,
+        non-affine native classifier, no cache, and enough device memory
+        to hold the column output. It applies equally to the dense control.
 
     Notes
     -----
@@ -81,6 +89,7 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         sample_seed: int = 0,
         normalization: str = "none",
         context_batch_size: int = 1,
+        encoder: str = "standard",
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -95,6 +104,7 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         self.sample_seed = sample_seed
         self.normalization = normalization
         self.context_batch_size = context_batch_size
+        self.encoder = encoder
 
     def _tensor(self, array: np.ndarray) -> torch.Tensor:
         return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
@@ -110,6 +120,10 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
             raise ValueError("Unknown context allocation")
         if not isinstance(self.context_batch_size, int) or self.context_batch_size < 1:
             raise ValueError("context_batch_size must be a positive integer")
+        if self.encoder not in ("standard", *PRECISIONS) or (self.encoder != "standard" and self.cache):
+            raise ValueError("Expected a supported encoder. Fixed tile encoders require cache=False")
+        if self.encoder not in ("standard", "inherit", "fp32") and not self.use_amp:
+            raise ValueError("Mixed precision column encoders require use_amp=True")
         if self.routing not in ("soft", "top2", "hard", "mass90", "uniform"):
             raise ValueError("Unknown routing rule")
         if self.normalization not in ("none", "power") or not 2 <= len(np.unique(y)) <= 10:
@@ -130,11 +144,14 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         self.partition_ = self.caches_ = self.support_ = self.labels_ = None
         self.n_contexts_ = 1 if self.dense_ else g
         self.support_slots_ = self.unique_support_ = len(y)
-        if self.dense_:
+        if self.dense_ and self.encoder == "standard":
             return self
         views = engine.ensemble_generator_.transform(X=None, mode="train")
         (xs, ys), = views.values()
         supports, labels = self._tensor(xs[0]), self._tensor(ys[0])
+        if self.dense_:
+            self.support_, self.labels_ = supports, labels
+            return self
         self.partition_ = Partition.fit(
             supports, labels, engine.n_classes_, g, self.active_rows, self.sample_seed, self.allocation
         )
@@ -160,6 +177,8 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         """Retained index, support and cache tensor bytes, excluding weights and CPU preprocessing."""
         check_is_fitted(self, "engine_")
         if self.dense_:
+            if self.support_ is not None:
+                return sum(t.untyped_storage().nbytes() for t in (self.support_, self.labels_))
             caches = self.engine_.model_kv_cache_
             return sum(
                 storage_bytes([*c.col_cache.kv.values(), *c.icl_cache.kv.values()], c.row_repr)
@@ -184,12 +203,18 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         """Run only the selected contexts and restore the original class order."""
         check_is_fitted(self, "engine_")
         engine = self.engine_
-        if self.dense_:
+        if self.dense_ and self.encoder == "standard":
             return engine.predict_proba(X)
-        if self.context_batch_size > 1 and not self.caches_:
+        if self.dense_:
+            logits = tiled_logits(
+                engine.model_, torch.cat((self.support_, self._queries(X)))[None], self.labels_[None],
+                engine.inference_config_, engine.n_classes_, self.encoder,
+            )[0]
+        elif (self.context_batch_size > 1 or self.encoder != "standard") and not self.caches_:
             logits, _, _ = packed_prediction(
                 engine.model_, self.partition_, self.support_, self.labels_, self._queries(X),
                 engine.inference_config_, engine.n_classes_, self.routing, self.context_batch_size,
+                encoder=self.encoder,
             )
         else:
             logits, _ = self.partition_.predict(

@@ -33,7 +33,7 @@ import torch
 
 import eval_clf as bench
 from _selective_splits import LONGDEV
-from benchmark_selective_real import OFFICIAL, RESULTS, SINGLE, _measure, _new, _points
+from benchmark_selective_real import OFFICIAL, RESULTS, SINGLE, TILED, _measure, _new, _points
 from tabicl.selective import PartitionClassifier, SelectiveClassifier
 
 
@@ -121,7 +121,14 @@ def _resolve(args: argparse.Namespace, point: str, n: int, mode: str) -> tuple[s
     method, v, budget = point.split("/")
     groups = 1
     match = re.fullmatch(r"p(a|2|4|8|16|32|64|128)_(plain|cover|exchange)_(soft|hard|top2|mass90)(_cache|_pack)?", method)
-    if match:
+    tiled = re.fullmatch(r"t(a|2|4|8|16|32|64|128)_cover_(soft|hard|top2|mass90)_([a-z0-9]+)", method)
+    if tiled:
+        g = tiled[1]
+        groups = int(g) if g != "a" else 2 ** max(1, math.ceil(math.log2(n / args.target)))
+        method = f"t{groups}_" + method.split("_", 1)[1]
+        if method not in TILED:
+            raise ValueError("Unsupported tiled encoder")
+    elif match:
         g = match[1]
         groups = int(g) if g != "a" else 2 ** max(1, math.ceil(math.log2(n / args.target)))
         method = f"p{groups}_" + method.split("_", 1)[1]

@@ -7,6 +7,7 @@ from torch import Tensor
 
 from ._partition import Partition, route_mass
 from ._selective import read_context
+from ._tiled_context import tiled_logits
 from .inference_config import InferenceConfig
 from .tabicl import TabICL
 
@@ -43,6 +44,7 @@ def packed_prediction(
     policy: str,
     max_batch: int,
     cell_budget: int = 1 << 20,
+    encoder: str = "standard",
 ) -> tuple[Tensor, Tensor, int]:
     """Batch several K-row contexts, bounding peak cells and counting query padding.
 
@@ -84,7 +86,10 @@ def packed_prediction(
             for _, rows in chunk
         ])
         x = torch.cat((train[ids], query[gather]), dim=1)
-        logits = _batch(model, x, labels[ids], config, classes)
+        if encoder == "standard":
+            logits = _batch(model, x, labels[ids], config, classes)
+        else:
+            logits = tiled_logits(model, x, labels[ids], config, classes, encoder)
         for pred, (i, rows) in zip(logits, chunk):
             out[rows] += pred[:len(rows)] * weights[rows, i, None]
         processed += largest * len(chunk)

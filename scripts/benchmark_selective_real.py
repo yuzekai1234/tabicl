@@ -32,11 +32,18 @@ from _selective_splits import SUITES, iter_tables
 from eval_selective import OFFICIAL, RESULTS
 from tabicl import TabICLClassifier
 from tabicl._model._selective_cache import storage_bytes
+from tabicl._model._tiled_context import PRECISIONS
 from tabicl.selective import PartitionClassifier, SelectiveClassifier
 
 
 # ---- Estimators
 METHODS = ("dense", "reader", "compact", "kv", "repr", "reader_cache", "compact_cache")
+TILED = {
+    f"t{g}_cover_{policy}_{encoder}": (g, policy, encoder)
+    for g in (2, 4, 8, 16, 32, 64, 128) for policy in ("soft", "hard", "top2", "mass90")
+    for encoder in PRECISIONS
+}
+TILED.update({f"t1_dense_{encoder}": (1, "soft", encoder) for encoder in PRECISIONS})
 REGIONS = ("regions", "regions_cache")
 SINGLE = {
     f"p{g}_{rule}_{policy}{cache}": (g, rule, policy)
@@ -53,6 +60,8 @@ def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace
     for spec in args.points:
         method, v, k = spec.split("/")
         selective = method.startswith(("compact", "reader")) or method in REGIONS or method in SINGLE
+        if method in TILED:
+            selective = TILED[method][0] != 1
         config = copy.copy(args)
         config.n_estimators, config.k = int(v), int(k)
         if method in REGIONS:
@@ -60,11 +69,12 @@ def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace
                 raise ValueError("A four-region point requires a multiple of four views")
             # The A48 plain router reads features only, with no local label pool.
             config.sampling, config.pool, config.pool_metric = "regions", False, "angular"
-        if method in SINGLE:
+        if method in SINGLE or method in TILED:
             if config.n_estimators != 1:
                 raise ValueError("A partition model consumes exactly one preprocessing view")
             config.sampling, config.pool, config.pool_metric = method.removesuffix("_cache"), False, "angular"
-        if ((method not in METHODS + REGIONS and method not in SINGLE) or config.n_estimators <= 0 or config.k < 0
+        known = method in METHODS + REGIONS or method in SINGLE or method in TILED
+        if (not known or config.n_estimators <= 0 or config.k < 0
                 or selective != bool(config.k) or spec in grid or spec != f"{method}/{int(v)}/{int(k)}"):
             raise ValueError("Expected unique method/views/K, K=0 only for full models")
         grid[spec] = method, config
@@ -75,6 +85,14 @@ def _new(method: str, args: argparse.Namespace, seed: int):
     common = dict(
         n_estimators=args.n_estimators, random_state=args.seed, device="cuda:0", use_amp=args.amp
     )
+    if method in TILED:
+        groups, policy, encoder = TILED[method]
+        common.pop("n_estimators")
+        return PartitionClassifier(
+            model_path=OFFICIAL, active_rows=args.k if groups > 1 else 2**62, n_regions=max(2, groups),
+            allocation="cover", routing=policy, encoder=encoder, sample_seed=seed, context_batch_size=groups,
+            fp32_columns=args.fp32_columns if groups > 1 else args.dense_fp32_columns, **common,
+        )
     if method in SINGLE:
         groups, allocation, routing = SINGLE[method]
         common.pop("n_estimators")
@@ -230,6 +248,8 @@ def main() -> None:
                         continue
                     method, cfg = points[point]
                     selective = method.startswith(("reader", "compact")) or method in REGIONS or method in SINGLE
+                    if method in TILED:
+                        selective = TILED[method][0] != 1
                     record = dict(dataset=name, split=split, n=len(ytr), d=xtr.shape[1], q=len(yte), k=cfg.k,
                                   method=method, point=point, rep=rep, amp=args.amp, views=cfg.n_estimators,
                                   sampling=cfg.sampling if selective else "",
