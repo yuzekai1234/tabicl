@@ -42,7 +42,7 @@ def _new(method: str, args: argparse.Namespace, seed: int):
     if method in ("reader", "reader_cache"):
         return SelectiveClassifier(
             model_path=args.ckpt, active_rows=args.k, sampling=args.sampling, sample_seed=seed,
-            cache=method == "reader_cache", **common,
+            cache=method == "reader_cache", pool=args.pool, **common,
         )
     return TabICLClassifier(
         model_path=OFFICIAL, allow_auto_download=False, kv_cache=False if method == "dense" else method,
@@ -102,7 +102,8 @@ def main() -> None:
     p.add_argument("--ckpt", type=Path, required=True)
     p.add_argument("--suite", choices=SUITES, default="longdev")
     p.add_argument("--k", type=int, default=4096)
-    p.add_argument("--sampling", choices=("stratified", "cells", "conflict", "coverage"), default="stratified")
+    p.add_argument("--sampling", choices=("stratified", "cells", "conflict", "coverage", "cycle"), default="stratified")
+    p.add_argument("--pool", action="store_true", help="Mix local evidence on the selective paths")
     p.add_argument("--max_train", type=int, default=32768)
     p.add_argument("--min_train", type=int, default=10000)
     p.add_argument("--max_features", type=int, default=0)
@@ -134,7 +135,7 @@ def main() -> None:
     with target.with_suffix(".json").open("x") as fp:
         json.dump(info, fp, default=str, indent=2)
     rng = random.Random(5531 + args.shard)
-    columns = ["dataset", "split", "n", "d", "q", "k", "method", "rep", "amp", "views", "sampling",
+    columns = ["dataset", "split", "n", "d", "q", "k", "method", "rep", "amp", "views", "sampling", "pool",
                "fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib", "cache_mib", "repeat_diff",
                "uncached_diff", "auc", "logloss", "acc", "error"]
     with target.open("x") as fp:
@@ -161,7 +162,8 @@ def main() -> None:
                     if method in failed:
                         continue
                     record = dict(dataset=name, split=split, n=len(ytr), d=xtr.shape[1], q=len(yte), k=args.k,
-                                  method=method, rep=rep, amp=args.amp, views=args.n_estimators, sampling=args.sampling)
+                                  method=method, rep=rep, amp=args.amp, views=args.n_estimators, sampling=args.sampling,
+                                  pool=args.pool and method.startswith("reader"))
                     try:
                         stats, probs, train_classes = _measure(args, method, seed, xtr, ytr, xte)
                         if method in ("dense", "reader"):

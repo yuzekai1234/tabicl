@@ -8,7 +8,8 @@ import torch
 from torch import Tensor
 
 from ._reader import ReaderCache, ResidualReader
-from ._active import choose_active
+from ._active import choose_active, cyclic_indices
+from ._evidence import VoteIndex
 from ._selective import stratified_indices
 from .inference_config import InferenceConfig
 from .kv_cache import KVCache, KVCacheEntry
@@ -28,6 +29,7 @@ class SelectiveCache:
     n_classes: int
     n_features: int
     use_amp: bool
+    votes: VoteIndex | None = None
 
     @property
     def storage_bytes(self) -> int:
@@ -40,6 +42,8 @@ class SelectiveCache:
         guide = self.rows.memory.guide
         if guide is not None:
             used += sum(v.untyped_storage().nbytes() for v in (guide.complete, guide.missing))
+        if self.votes is not None:
+            used += sum(v.untyped_storage().nbytes() for v in vars(self.votes).values() if isinstance(v, Tensor))
         return used
 
     @classmethod
@@ -55,6 +59,8 @@ class SelectiveCache:
         seed: int,
         subtract_active: bool = True,
         sampling: str = "stratified",
+        view: int = 0,
+        pool: bool = False,
     ) -> SelectiveCache:
         """Encode every labeled support, then cache K deep keys and values per layer."""
         if model.training or x.ndim != 2 or y.ndim != 1 or len(x) != len(y):
@@ -70,13 +76,16 @@ class SelectiveCache:
         keys = model.row_interactor(hidden, mgr_config=config.ROW_CONFIG).to(x.device)
         if sampling == "stratified":
             ids = stratified_indices(y.long(), min(k, len(y)), seed)
+        elif sampling == "cycle":
+            ids = cyclic_indices(y.long(), min(k, len(y)), seed, view)
         else:
             ids = choose_active(keys[0], y.long(), min(k, len(y)), seed, sampling)
         amp = config.ICL_CONFIG.use_amp
         with torch.autocast(x.device.type, enabled=amp):
             support = model.icl_predictor.prepare_repr_cache(keys.clone(), y[None])
             rows = reader.prefill(model.icl_predictor, support, keys, ids[None], subtract_active, raw=x[None])
-        return cls(columns, rows, count, x.size(1), amp)
+        votes = VoteIndex.fit(x, y, count) if pool else None
+        return cls(columns, rows, count, x.size(1), amp, votes)
 
     @torch.no_grad()
     def logits(self, model: TabICL, reader: ResidualReader, x: Tensor, config: InferenceConfig) -> Tensor:
@@ -91,7 +100,10 @@ class SelectiveCache:
         query = model.row_interactor(hidden, mgr_config=config.ROW_CONFIG).to(x.device)
         with torch.autocast(x.device.type, enabled=self.use_amp):
             out = reader.read_cache(model.icl_predictor, query, self.rows, raw=x[None])
-        return out[0, :, :self.n_classes]
+        out = out[0, :, :self.n_classes]
+        if self.votes is not None:
+            out = self.votes.lookup(x).combine(out, "pool")
+        return out
 
 
 def storage_bytes(entries: list[KVCacheEntry | None], extra: Tensor | None = None) -> int:

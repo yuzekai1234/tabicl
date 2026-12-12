@@ -46,12 +46,13 @@ def table():
     return x.iloc[:51], y, x.iloc[51:]
 
 
-@pytest.mark.parametrize("sampling", ["stratified", "cells", "coverage", "conflict"])
-def test_cached_predictions(tiny_checkpoint, table, sampling):
+@pytest.mark.parametrize("sampling", ["stratified", "cells", "coverage", "conflict", "cycle"])
+@pytest.mark.parametrize("pool", [True, False])
+def test_cached_predictions(tiny_checkpoint, table, sampling, pool):
     """Both inference paths must unshuffle the same classes and handle unseen query subsets."""
     x, y, test = table
     estimator = SelectiveClassifier(
-        tiny_checkpoint, active_rows=19, sampling=sampling, n_estimators=4, device="cpu", sample_seed=121,
+        tiny_checkpoint, active_rows=19, sampling=sampling, n_estimators=4, device="cpu", sample_seed=121, pool=pool,
     )
     cached = clone(estimator).set_params(cache=True).fit(x, y)
     estimator.fit(x, y)
@@ -68,7 +69,9 @@ def test_cached_predictions(tiny_checkpoint, table, sampling):
 def test_full_coverage_delegates(tiny_checkpoint, table, cache):
     """Support counts within the active budget should use the original estimator."""
     x, y, test = table
-    actual = SelectiveClassifier(tiny_checkpoint, active_rows=51, cache=cache, device="cpu").fit(x, y)
+    actual = SelectiveClassifier(
+        tiny_checkpoint, active_rows=51, cache=cache, device="cpu", sampling="cycle", pool=True
+    ).fit(x, y)
     expected = TabICLClassifier(
         model_path=tiny_checkpoint, allow_auto_download=False, kv_cache=cache, device="cpu",
         use_amp=False, use_fa3=False, n_estimators=2,

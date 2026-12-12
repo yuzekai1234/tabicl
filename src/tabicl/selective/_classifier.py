@@ -10,6 +10,7 @@ from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.utils.validation import check_is_fitted
 
 from tabicl import TabICLClassifier
+from tabicl._model._evidence import VoteIndex
 from tabicl._model._reader import ResidualReader
 from tabicl._model._selective import RowMemory, predict_rows
 from tabicl._model._selective_cache import SelectiveCache, storage_bytes
@@ -47,8 +48,9 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
     active_rows : int, default=2048
         Upper bound on deep support rows in each view. At or below this
         size the model uses the original dense forward.
-    sampling : {"stratified", "cells", "conflict", "coverage"}
-        Active set construction using only support data.
+    sampling : {"stratified", "cells", "conflict", "coverage", "cycle"}
+        Active set construction using only support data. The cycle strategy
+        rotates within each class across ensemble views to improve coverage.
     n_estimators : int, default=2
         Number of original TabICL views. Each view has its own memory.
     cache : bool, default=False
@@ -61,6 +63,9 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         Seed for the original preprocessing and ensemble views.
     sample_seed : int, default=0
         Seed for active support selection, independent of query order.
+    pool : bool, default=False
+        Mix in 25 percent local label evidence from the complete feature memory
+        in log-probability space. Disabled on the dense fallback.
     """
 
     def __init__(
@@ -74,6 +79,7 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         use_amp: bool = False,
         random_state: int = 42,
         sample_seed: int = 0,
+        pool: bool = False,
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -84,13 +90,14 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         self.use_amp = use_amp
         self.random_state = random_state
         self.sample_seed = sample_seed
+        self.pool = pool
 
     @torch.no_grad()
     def fit(self, X, y) -> SelectiveClassifier:
         """Fit preprocessing on support only. No model parameters are optimized."""
         if not isinstance(self.active_rows, int) or self.active_rows < 1 or self.n_estimators < 1:
             raise ValueError("active_rows and n_estimators must be positive integers")
-        if self.sampling not in ("stratified", "cells", "conflict", "coverage"):
+        if self.sampling not in ("stratified", "cells", "conflict", "coverage", "cycle"):
             raise ValueError("Unknown active-row sampling method")
         if not 2 <= len(np.unique(y)) <= 10:
             raise ValueError("Only native classification with 2 to 10 classes is supported")
@@ -110,14 +117,17 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
             del self.feature_names_in_
         self.caches_ = {}
         if self.cache and not self.dense_:
+            offset = 0
             for key, (xs, ys) in engine.ensemble_generator_.transform(X=None, mode="train").items():
                 self.caches_[key] = [
                     SelectiveCache.prefill(
                         engine.model_, engine.reader_, self._tensor(x), self._tensor(y_view), engine.inference_config_,
                         self.active_rows, self.sample_seed, engine.mode_ != "reader_all", self.sampling,
+                        view=offset + i, pool=self.pool,
                     )
-                    for x, y_view in zip(xs, ys)
+                    for i, (x, y_view) in enumerate(zip(xs, ys))
                 ]
+                offset += len(xs)
         return self
 
     def _tensor(self, x: np.ndarray) -> torch.Tensor:
@@ -162,8 +172,13 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
                     with torch.autocast(memory.keys.device.type, enabled=amp):
                         logits = predict_rows(
                             engine.model_.icl_predictor, memory, method, self.active_rows,
-                            self.sample_seed, reader=engine.reader_,
+                            self.sample_seed, reader=engine.reader_, view=len(outputs),
                         )
+                    if self.pool:
+                        n = len(memory.labels)
+                        index = VoteIndex.fit(memory.raw[:n], memory.labels, memory.n_classes)
+                        logits = index.lookup(memory.raw[n:]).combine(logits, "pool")
+                        del index
                     del memory
                 outputs.append(logits.cpu().numpy()[:, order])
         logits = np.mean(outputs, axis=0)
