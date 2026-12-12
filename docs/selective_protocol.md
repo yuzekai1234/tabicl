@@ -161,3 +161,35 @@ TabArena 取同一重复中最小的折。后续应记录实际行数上限和�
 - 在确定主模型、精度模式、行数规则和基线前不打开独立模型分数。保留失败、缺失指标、
   回退和硬件异常，分开看单视图、四视图及相同时间预算。开发集挑选的最佳配置没有独立性。
   这里的独立指未被本次研究用于选型，无法据此判断所有原始预训练、上游模型选择使用的数据。
+
+## 单视图分区的下一轮验证
+
+a56_single 复用多个局部上下文的输出评估精度。a57_router 用 256 步、每卡 8 张合成表、
+单个区域至多 256 行作试验，另有 `N // 4` 的限制。只训练路由器，优化完整模型蒸馏
+与合成查询标签交叉熵。先看同一组上下文下真实 val 和 longdev 的变化，再决定是否放大。
+权重只能读取训练样本及当前查询特征。若依据真实开发数据改进规则，明确注明选择偏差。
+
+a58_time 测量单视图下分区实际延迟。除四区域完整路由和只去两个区域外，额外加入两个
+较大区域的诊断。带 pack 后缀的设置在显存预算内把等长支持序列组成批，只有查询后缀可
+填充。以同机完整单视图为主要速度参照，同时保留完整四视图、按时间配对和 KV 计时。
+时间、精度和支持总槽位分别判断。
+
+```sh
+python -u scripts/replicate_selective.py --name a56_single --views 1 --ks 4096 6144 8192 \
+    --sample_seeds 17 71 209 312 873 \
+    --methods full single4_plain_soft single4_plain_hard single4_plain_top2 single4_plain_mass90 single4_plain_uniform \
+    single4_cover_soft single4_cover_hard single4_cover_top2 single4_cover_mass90 single4_cover_uniform \
+    single4_exchange_soft single4_exchange_hard single4_exchange_top2 single4_exchange_mass90 single4_exchange_uniform --check
+bash scripts/selective_router.sh a57_router
+python -u scripts/benchmark_selective_frontier.py --name a58_time --ckpt /data/yzk/tableicl/checkpoints/official/tabicl-classifier-v2-20260212.ckpt \
+    --modes fp32 mixed amp --sample_seed 17 --repeats 3 \
+    --points dense/1/0 dense/2/0 dense/4/0 p4_cover_soft/1/6144 p4_cover_soft/1/8192 \
+    p4_cover_top2/1/8192 p4_cover_soft_pack/1/8192 p4_cover_top2_pack/1/8192 p4_cover_top2_pack/1/6144 \
+    p2_cover_soft_pack/1/12288 p2_cover_soft_pack/1/16384 kv/1/0 kv/4/0 \
+    p4_cover_top2_cache/1/8192 p4_cover_soft_cache/1/8192 p2_cover_soft_cache/1/16384
+```
+
+a60 取消每张表相同的绝对 K，改为相对总行预算并记录 K 的向上取整和 G 取值。
+同一表同一划分必须有相同的训练、查询索引及顺序哈希。附加概率诊断使用多类 Brier 分数、
+15 桶最高置信度 ECE、训练比例小于 5% 的查询标签的 log loss。没有这类查询时记为缺失，
+另报实际样本数。计时外的质量筛选不得引用脚本总时间作为推理速度。
