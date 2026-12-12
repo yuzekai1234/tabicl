@@ -389,6 +389,10 @@ def build_selective_parser() -> argparse.ArgumentParser:
     model = parser.add_argument_group("Selective reasoning")
     model.add_argument("--selective_mode", required=True, help="Student forward method used by eval_selective.py")
     model.add_argument("--active_rows", type=int, default=128, help="Maximum number of deep support states")
+    model.add_argument(
+        "--active_schedule", type=str, default="",
+        help="Optional comma-separated training budgets. Validation always uses active_rows.",
+    )
     model.add_argument("--reader_depths", type=str, default="3,6,8,10", help="Zero-based memory read blocks")
     model.add_argument("--reader_width", type=int, default=32, help="Read-only memory channels per head")
     model.add_argument("--reader_lr", type=float, default=1e-3, help="Peak learning rate for the residual reader")

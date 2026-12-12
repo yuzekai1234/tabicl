@@ -272,3 +272,19 @@ def test_active_rows(case, k, mode):
         if mode == "cells":
             ref = stratified_indices(m.labels, k, 13)
             assert torch.equal(torch.bincount(m.labels[ids]), torch.bincount(m.labels[ref]))
+
+
+def test_hybrid_reader(case):
+    """Both branches receive gradients and both vanish at full coverage."""
+    p, m = case
+    reader = ResidualReader(16, (0, 1), 2, 8, hybrid=True).eval()
+    args = p, m.support[None], m.keys[None], m.query[None]
+    ids = torch.randperm(len(m.keys))[None]
+    reader(*args, ids[:, :5]).sum().backward()
+    for modules in (reader.absolute, reader.output):
+        for proj in modules.values():
+            assert proj.weight.grad.abs().sum() > 0
+            torch.nn.init.normal_(proj.weight, std=0.07)
+    torch.testing.assert_close(reader(*args, ids)[0, :, :3], predict_rows(p, m, "full", 1, 0))
+    cache = reader.prefill(p, args[1], args[2], ids[:, :5])
+    torch.testing.assert_close(reader(*args, ids[:, :5]), reader.read_cache(p, args[3], cache))

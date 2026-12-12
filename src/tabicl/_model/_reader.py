@@ -46,13 +46,19 @@ class ResidualReader(nn.Module):
         Zero-based blocks before which to inject evidence. Must be nonempty.
     heads, width : int
         Number of memory heads, and channels per head, shared by all depths.
+    hybrid : bool
+        Add a separately learned full-memory term weighted by the inactive fraction.
     """
 
-    def __init__(self, dim: int, depths: tuple[int, ...], heads: int = 4, width: int = 32):
+    def __init__(
+        self, dim: int, depths: tuple[int, ...], heads: int = 4, width: int = 32, hybrid: bool = False
+    ):
         super().__init__()
         if not depths or min(depths) < 0 or sorted(set(depths)) != list(depths) or min(heads, width) < 1:
             raise ValueError("Expected increasing retrieval depths and positive dimensions")
         self.config = dict(dim=dim, depths=tuple(depths), heads=heads, width=width)
+        if hybrid:
+            self.config["hybrid"] = True
         self.heads, self.width = heads, width
         size = width * heads
         # A tied projection starts close to a cosine kernel on the original representation.
@@ -60,6 +66,7 @@ class ResidualReader(nn.Module):
         self.value = nn.Linear(dim, size, bias=False)
         self.route = nn.ModuleDict()
         self.output = nn.ModuleDict()
+        self.absolute = nn.ModuleDict()
         self.log_scale = nn.ParameterDict()
         for i in depths:
             layer = str(i)
@@ -69,6 +76,10 @@ class ResidualReader(nn.Module):
             nn.init.zeros_(self.route[layer].weight)
             # Identity at initialization, even for very aggressive compression.
             nn.init.zeros_(self.output[layer].weight)
+        if hybrid:
+            for layer in self.route:
+                self.absolute[layer] = nn.Linear(size, dim, bias=False)
+                nn.init.zeros_(self.absolute[layer].weight)
 
     def _heads(self, x: Tensor) -> Tensor:
         return x.view(*x.shape[:2], self.heads, self.width).transpose(1, 2)
@@ -94,6 +105,11 @@ class ResidualReader(nn.Module):
         q = F.normalize(base + direction, dim=-1) * scale.to(base.dtype)
         evidence = F.scaled_dot_product_attention(q, memory.full.key, memory.full.value, scale=1.0)
         sub = memory.active
+        if layer in self.absolute:
+            if sub is None:
+                raise ValueError("The hybrid reader needs the active reference distribution")
+            missing = 1 - sub.key.size(-2) / memory.full.key.size(-2)
+            h = h + missing * self.absolute[layer](evidence.transpose(1, 2).flatten(2))
         if sub is not None:
             evidence = evidence - F.scaled_dot_product_attention(q, sub.key, sub.value, scale=1.0)
         return h + self.output[layer](evidence.transpose(1, 2).flatten(2))

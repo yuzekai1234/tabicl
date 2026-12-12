@@ -22,6 +22,7 @@ FREEZE_ICL=${FREEZE_ICL:-False}
 READER_LR=${READER_LR:-1e-3}
 READER_DEPTHS=${READER_DEPTHS:-3,6,8,10}
 READER_WIDTH=${READER_WIDTH:-32}
+ACTIVE_SCHEDULE=${ACTIVE_SCHEDULE:-}
 DATA=/data/yzk/tableicl
 ROOT=/data/yzk/tabicl
 ROW_CACHE=${ROW_CACHE:-$DATA/graph_enc/rars_rows_fp32}
@@ -75,6 +76,7 @@ torchrun \
     --weight_decay 0.0 \
     --selective_mode "$MODE" \
     --active_rows "$K" \
+    --active_schedule "$ACTIVE_SCHEDULE" \
     --freeze_icl "$FREEZE_ICL" \
     --reader_lr "$READER_LR" \
     --reader_depths "$READER_DEPTHS" \

@@ -86,7 +86,7 @@ class Student(nn.Module):
         keys, query = rows[:, :n], rows[:, n:]
         support = keys + self.predictor.y_encoder(labels.float())
         if self.reader is not None:
-            return self.reader(self.predictor, support, keys, query, ids, self.mode == "reader_delta")
+            return self.reader(self.predictor, support, keys, query, ids, self.mode != "reader_all")
         if self.mode in ("pages", "pages_mixed", "blend"):
             return batched_pages(
                 self.predictor, support, keys, query, labels, ids.size(1), seed,
@@ -184,9 +184,12 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
     model.load_state_dict(ckpt["state_dict"])
     model.requires_grad_(False).eval()
     reader = None
-    if args.selective_mode in ("reader_all", "reader_delta"):
+    if args.selective_mode in ("reader_all", "reader_delta", "reader_hybrid"):
         depths = tuple(map(int, args.reader_depths.split(",")))
-        reader = ResidualReader(model.icl_predictor.decoder[0].in_features, depths, width=args.reader_width)
+        reader = ResidualReader(
+            model.icl_predictor.decoder[0].in_features, depths, width=args.reader_width,
+            hybrid=args.selective_mode == "reader_hybrid",
+        )
         if "reader" in ckpt:
             if ckpt["reader"]["config"] != reader.config:
                 raise ValueError("Reader architecture changed between training stages")
@@ -226,9 +229,13 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
     start = time.perf_counter()
     stats = torch.zeros(5, device="cuda")
     window = 0
+    budgets = list(map(int, args.active_schedule.split(","))) if args.active_schedule else [args.active_rows]
     for step in range(1, args.max_steps + 1):
         seed = args.torch_seed + step * args.batch_size + rank * args.micro_batch_size
-        batch = _batch(next(stream), args.active_rows, seed)
+        # Rotate independent budgets across ranks. Each schedule position sees
+        # every worker and both halves of a 16-table group.
+        budget = budgets[(step - 1 + rank) % len(budgets)]
+        batch = _batch(next(stream), budget, seed)
         lr = _lr(args, step)
         for group in optimizer.param_groups:
             group["lr"] = lr * group["lr_factor"]
@@ -258,6 +265,8 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
 def main() -> None:
     """Validate the GP16 recipe and use a new directory even for a tiny pilot."""
     args = build_selective_parser().parse_args()
+    if args.active_schedule and min(map(int, args.active_schedule.split(","))) <= 0:
+        raise ValueError("All scheduled support budgets must be positive")
     rank, world = int(os.environ["RANK"]), int(os.environ["WORLD_SIZE"])
     if not (args.batch_size == world * args.micro_batch_size and args.micro_batch_size == 8
             and args.batch_size_per_gp == 16 and args.batch_size_per_gp % args.micro_batch_size == 0):

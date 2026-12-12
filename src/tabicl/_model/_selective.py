@@ -196,7 +196,7 @@ def predict_rows(
         idx = stratified_indices(memory.labels, k, seed)
         return read_context(predictor, memory.support[idx][None], memory.query[None], memory.n_classes)[0]
     if method.startswith(("active_", "reader_")):
-        if method in ("reader_all", "reader_delta"):
+        if method in ("reader_all", "reader_delta", "reader_hybrid"):
             ids = stratified_indices(memory.labels, k, seed)
         else:
             from ._active import choose_active
