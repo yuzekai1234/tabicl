@@ -129,6 +129,11 @@ def _deltas(
     out = dict(pair, **scores)
     for key, value in scores.items():
         factor = 100. if key in ("auc", "acc", "auc_ovr") else 1.
+        if value is None:
+            if baseline[key] is not None or original[key] is not None:
+                raise ValueError("Tail metric availability changed for identical query labels")
+            out["d_" + key] = out["vs_" + key] = np.nan
+            continue
         out["d_" + key] = factor * (value - baseline[key])
         out["vs_" + key] = factor * (value - original[key])
     return out

@@ -36,3 +36,12 @@ def test_absent_class_is_retained_with_undefined_class_score(audit):
     prob = np.full((len(y), 3), 1. / 3.)
     _, by_class = audit._metrics(y, vocab, prob, vocab)
     assert np.isnan(by_class[2]["auc_ovr"]) and by_class[2]["observations"] == 0
+
+
+def test_no_rare_queries_is_not_counted_as_zero_loss(audit):
+    report = {"auc": .8, "tail_logloss": None}
+    values = audit._deltas({}, report, report, report)
+    assert np.isnan(values["d_tail_logloss"]) and np.isnan(values["vs_tail_logloss"])
+    assert values["d_auc"] == 0
+    with pytest.raises(ValueError, match="availability"):
+        audit._deltas({}, report, dict(report, tail_logloss=.8), report)
