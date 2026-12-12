@@ -15,6 +15,7 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 
 from ._geometry import FeatureMetric
+from ._guide import GlobalGuide
 from ._transport import _gather
 from .kv_cache import KVCacheEntry
 from .learning import ICLearning
@@ -27,6 +28,7 @@ class ReadMemory:
     full: KVCacheEntry
     active: KVCacheEntry | None
     metric: FeatureMetric | None = None
+    guide: GlobalGuide | None = None
 
 
 @dataclass
@@ -58,6 +60,9 @@ class ResidualReader(nn.Module):
     dynamic : bool
         When false, use just the initial embedding to address memory at every
         depth. This is a trained control for hidden-state dependent retrieval.
+    guidance : bool
+        Modulate retrieval directions by global key-label covariance and the
+        difference between complete and active support covariances.
     """
 
     def __init__(
@@ -70,6 +75,7 @@ class ResidualReader(nn.Module):
         geometry: bool = False,
         scope: str = "both",
         dynamic: bool = True,
+        guidance: bool = False,
     ):
         super().__init__()
         if not depths or min(depths) < 0 or sorted(set(depths)) != list(depths) or min(heads, width) < 1:
@@ -87,6 +93,8 @@ class ResidualReader(nn.Module):
             self.config["scope"] = scope
         if not dynamic:
             self.config["dynamic"] = False
+        if guidance:
+            self.config["guidance"] = True
         self.heads, self.width = heads, width
         size = width * heads
         # A tied projection starts close to a cosine kernel on the original representation.
@@ -114,18 +122,37 @@ class ResidualReader(nn.Module):
             for layer in self.route:
                 self.absolute[layer] = nn.Linear(size, dim, bias=False)
                 nn.init.zeros_(self.absolute[layer].weight)
+        self.label_projection = None
+        self.guide_route = nn.ModuleDict()
+        if guidance:
+            self.label_projection = nn.Linear(dim, size, bias=False)
+            for layer in self.route:
+                self.guide_route[layer] = nn.Linear(2 * size, size, bias=False)
+                nn.init.zeros_(self.guide_route[layer].weight)
 
     def _heads(self, x: Tensor) -> Tensor:
         return x.view(*x.shape[:2], self.heads, self.width).transpose(1, 2)
 
     def _project(
-        self, support: Tensor, keys: Tensor, ids: Tensor, subtract_active: bool, raw: Tensor | None = None
+        self,
+        support: Tensor,
+        keys: Tensor,
+        ids: Tensor,
+        subtract_active: bool,
+        raw: Tensor | None = None,
+        use_guide: bool = True,
     ) -> tuple[ReadMemory, Tensor]:
         dim = keys.size(-1)
         origin = self.key(F.layer_norm(keys, (dim,)))
         values = self.value(F.layer_norm(support, (dim,)))
         base = self._heads(_gather(origin, ids))
         full = KVCacheEntry(key=F.normalize(self._heads(origin), dim=-1), value=self._heads(values))
+        guide = None
+        if self.label_projection is not None and use_guide:
+            # These are the support label embeddings injected by prepare_repr_cache.
+            # Never use values or labels from the query side in the global maps.
+            signal = self.label_projection(F.layer_norm(support.float() - keys.float(), (dim,)))
+            guide = GlobalGuide.fit(full.key, self._heads(signal), ids)
         active = None
         if subtract_active:
             active = KVCacheEntry(key=F.normalize(base, dim=-1), value=self._heads(_gather(values, ids)))
@@ -141,7 +168,7 @@ class ResidualReader(nn.Module):
                 if entry is not None:
                     entry.key = self._append(entry.key, extra)
                     entry.value = F.pad(entry.value, (0, extra.size(-1)))
-        return ReadMemory(full, active, metric), base
+        return ReadMemory(full, active, metric, guide), base
 
     def _append(self, hidden: Tensor, raw: Tensor) -> Tensor:
         z = raw.to(hidden.dtype).unsqueeze(1).expand(-1, self.heads, -1, -1)
@@ -160,6 +187,8 @@ class ResidualReader(nn.Module):
         address = base[..., :self.width]
         if self.dynamic and use_direction:
             address = address + self._heads(self.route[layer](F.layer_norm(h, (h.size(-1),))))
+        if memory.guide is not None:
+            address = address + memory.guide.project(address, self.guide_route[layer])
         scale = self.log_scale[layer].clamp(max=4.6).exp()[None, :, None, None]
         q = F.normalize(address, dim=-1) * scale.to(base.dtype)
         if layer in self.raw_scale:
@@ -198,6 +227,7 @@ class ResidualReader(nn.Module):
         raw: Tensor | None = None,
         scope: str | None = None,
         use_direction: bool = True,
+        use_guide: bool = True,
     ) -> Tensor:
         """Retrieve using the current active states; never propagate labels from queries.
 
@@ -212,7 +242,9 @@ class ResidualReader(nn.Module):
             raise ValueError("Unknown memory scope")
         k = ids.size(1)
         n = support.size(1)
-        memory, active = self._project(support, keys, ids, subtract_active, None if raw is None else raw[:, :n])
+        memory, active = self._project(
+            support, keys, ids, subtract_active, None if raw is None else raw[:, :n], use_guide
+        )
         query_base = self._query_base(query, memory, None if raw is None else raw[:, n:])
         base = torch.cat((active, query_base), dim=2) if scope == "both" else None
         h = torch.cat((_gather(support, ids), query), dim=1)

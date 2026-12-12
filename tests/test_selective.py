@@ -17,6 +17,7 @@ from tabicl._model._panels import panel_logits
 from tabicl._model._prefix import prefix_logits
 from tabicl._model._transport import transport_logits
 from tabicl._model._reader import ResidualReader
+from tabicl._model._guide import GlobalGuide
 from tabicl._model._selective_cache import SelectiveCache
 from tabicl._model._active import choose_active, cyclic_indices
 from tabicl._model._routing import routing_pair
@@ -75,6 +76,40 @@ def test_cyclic_disjoint_batches_when_every_class_has_capacity():
     y = torch.arange(96) % 3
     contexts = torch.cat([cyclic_indices(y, 24, 567, i) for i in range(4)])
     assert torch.equal(contexts.sort().values, torch.arange(len(y)))
+
+
+def test_global_maps_are_support_only_and_permutation_invariant():
+    torch.manual_seed(62)
+    features = torch.randn(2, 3, 23, 8)
+    labels = torch.randn(2, 3, 23, 8)
+    ids = torch.arange(7).expand(2, -1)
+    ref = GlobalGuide.fit(features, labels, ids)
+    order = torch.randperm(23)
+    shuffled = GlobalGuide.fit(features[:, :, order], labels[:, :, order], order.argsort()[ids])
+    torch.testing.assert_close(ref.complete, shuffled.complete)
+    torch.testing.assert_close(ref.missing, shuffled.missing)
+    full = GlobalGuide.fit(features, labels, order.expand(2, -1))
+    torch.testing.assert_close(full.missing, torch.zeros_like(full.missing))
+
+
+@pytest.mark.parametrize("scope", ["both", "query"])
+def test_global_guide_gradients_and_cached_equivalence(case, scope):
+    p, m = case
+    reader = ResidualReader(16, (0, 1), 2, 8, scope=scope, guidance=True).eval()
+    for layer in [*reader.route.values(), *reader.output.values(), *reader.guide_route.values()]:
+        torch.nn.init.normal_(layer.weight, std=0.12)
+    ids = stratified_indices(m.labels, 8, 5)[None]
+    args = (p, m.support[None].detach(), m.keys[None], m.query[None], ids)
+    out = reader(*args)
+    unconditioned = reader(*args, use_guide=False)
+    assert not torch.allclose(out, unconditioned)
+    cache = reader.prefill(p, args[1], args[2], ids)
+    actual = reader.read_cache(p, args[3][:, :1], cache)
+    torch.testing.assert_close(actual, out[:, :1], atol=2e-5, rtol=2e-5)
+    out.sum().backward()
+    for v in reader.parameters():
+        assert v.grad is not None and v.grad.isfinite().all()
+    assert reader.label_projection.weight.grad.abs().sum() > 0
 
 
 def test_local_is_inductive_and_preserves_all_classes(case):

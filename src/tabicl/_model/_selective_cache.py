@@ -37,6 +37,9 @@ class SelectiveCache:
         metric = self.rows.memory.metric
         if metric is not None:
             used += sum(v.untyped_storage().nbytes() for v in vars(metric).values() if isinstance(v, Tensor))
+        guide = self.rows.memory.guide
+        if guide is not None:
+            used += sum(v.untyped_storage().nbytes() for v in (guide.complete, guide.missing))
         return used
 
     @classmethod
