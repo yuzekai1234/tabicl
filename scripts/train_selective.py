@@ -60,7 +60,7 @@ def _micros(
             raise ValueError("Invalid row shard or incompatible teacher")
         source = None
         if args.selective_mode in (
-            "reader_geometry", "reader_features", "reader_fusion", "reader_router", "reader_mixer",
+            "reader_geometry", "reader_features", "reader_fusion", "reader_router", "reader_mixer", "anchor_raw",
         ):
             source = LoadPriorDataset(
                 data["source"], batch_size=8, start_from=idx, delete_after_load=False, timeout=0,

@@ -416,7 +416,18 @@ def build_selective_parser() -> argparse.ArgumentParser:
         help="Inject retrieved evidence into all, query-only or active support states.",
     )
     model.add_argument("--reader_lr", type=float, default=1e-3, help="Peak learning rate for the residual reader")
+    anchor = parser.add_argument_group("Sparse transfer to real support rows")
+    anchor.add_argument("--anchor_divisors", type=str, default="4,2,8",
+                        help="Cycle through support budgets ceil(N/divisor), capped by active_rows.")
+    anchor.add_argument("--anchor_geometry", choices=("keys", "raw"), default="keys",
+                        help="Hash frozen support embeddings or raw support features for assignment.")
+    anchor.add_argument("--anchor_adapt_blocks", type=int, default=0,
+                        help="Number of initial ICL blocks to adapt jointly with the sparse adapter.")
+    anchor.add_argument("--anchor_observe", type=int, default=2,
+                        help="Early block at which to match corresponding full-teacher support states.")
     loss = parser.add_argument_group("Full-memory teacher distillation")
     loss.add_argument("--teacher_weight", type=float, default=0.9, help="KL weight, with the remainder on task CE")
     loss.add_argument("--teacher_temp", type=float, default=1.0, help="Common teacher and student KL temperature")
+    loss.add_argument("--anchor_state_weight", type=float, default=0.,
+                      help="Additional weight on layer-normalized active-state MSE in sparse transfer.")
     return parser
