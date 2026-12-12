@@ -215,3 +215,42 @@ python scripts/audit_selective_dense_reader.py --native a230_trace --teacher a23
 另给出算术平均耗时之比、最差表、超过 0.2 和 0.5 个百分点的表数、同时满足加速和
 回退不超过 0.2 点的数量。AUC、log loss、耗时和未选行的边际贡献分别列出。
 固定区间适用边界属于补充诊断，不能用它替换包含全部 32 张长表的主分析。
+
+## 隔离长时间重复拟合的进程
+
+a230_trace 在第二个进程累积 12 918 条观测后显存不足，错误报告显示 51.54 GiB
+已分配在私有池内。第一进程完成一张表。两份原始日志和结果保留，不用于拼接主分析。
+a226_wall 也在 accelerometer 记录了 17 个 CUDA 启动错误。其余任务仍按原计划跑完。
+a230_local 无树组已跑完 4544 条逐层记录，保留为辅助组。此时已汇总无树组，
+尚未查看其评分。没有使用独立分数选择任何参数或重跑范围。
+
+c8f75f3 · a244 改为每张表使用一个新进程，同表内仍然运行全部折、全部选行种子和干预，
+不修改底层计算。主精度记录统一使用 a244_trace，主计时使用 a230_wall。
+已经同时采用批次上限的 a226_views 保持原名。尚未开始的 a228_channels、a229_boost、
+a239_full 和补充计时分解 a243_cost 也使用相同的逐表进程队列。a243 的插桩测量
+只解释分阶段成本，不用于计算正式加速。其比较距离数含列表探测及填充，
+输出近邻数单独计算。调用版本如下，卡号和并发可按空闲情况调整。
+
+```sh
+python scripts/queue_selective_interventions.py --name a244_trace --stage trace --devices 2 3 --execute
+python scripts/study_selective_native.py --name a244_trace --summary st244_trace
+python scripts/queue_selective_interventions.py --name a228_channels --stage channels --devices 4 5 --execute
+python scripts/study_selective_write_sources.py --name a228_channels --summary st228_channels
+python scripts/queue_selective_interventions.py --name a229_boost --stage boost --devices 4 5 --execute
+python scripts/study_selective_boost_write.py --name a229_boost --summary st229_boost
+python scripts/queue_selective_interventions.py --name a239_full --stage full --devices 4 5 --execute
+python scripts/study_selective_dense_reader.py --name a239_full --summary st239_full
+python scripts/queue_selective_interventions.py --name a243_dev --stage cost --development --devices 2 \
+    --execute
+python scripts/profile_selective_transfer.py --name a243_dev --summary costs_243_dev --trace a220_trace
+python scripts/queue_selective_interventions.py --name a243_cost --stage cost --devices 0 1 --execute
+python scripts/profile_selective_transfer.py --name a243_cost --summary costs_243 --trace a244_trace
+python scripts/report_selective_mechanisms.py --native a244_trace --channels a228_channels --boost a229_boost \
+    --local a230_local --out mechanisms_233
+python scripts/audit_selective_dense_reader.py --native a244_trace --teacher a239_full --out audit_240
+python scripts/report_selective_caps.py --runs a230_fixed_long_tabarena a230_fixed_long_talent --out caps_234
+python scripts/report_selective_lengths.py --runs a230_wall_long_tabarena a230_wall_long_talent \
+    a230_wall_medium_tabarena a230_wall_medium_talent a238_short_tabarena a238_short_talent --out lengths_242
+python scripts/report_selective_transfer.py --native a244_trace --runs a230_wall_long_tabarena \
+    a230_wall_long_talent a230_wall_medium_tabarena a230_wall_medium_talent --out report_230
+```
