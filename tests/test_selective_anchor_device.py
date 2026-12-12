@@ -31,7 +31,18 @@ def test_category_order_missing_values_and_fallback(kind):
     first = encoder.fit_transform(x[:4])
     np.testing.assert_allclose(first, ref.fit_transform(x[:4]))
     np.testing.assert_allclose(encoder.transform(x), ref.transform(x))
-    assert (encoder.fallback is not None) == (kind in ("category", "object", "array"))
+    assert (encoder.fallback is not None) == (kind in ("object", "array"))
+
+
+def test_unseen_declared_missing_and_reordered_categories():
+    x = pd.DataFrame({"c": pd.Categorical(["a", "z", "c", None], categories=["z", "q", "c", "a"], ordered=True)})
+    q = pd.DataFrame({"c": pd.Categorical(["z", "q", None, "a", "b"], categories=["q", "b", "a", "c", "z"])})
+    code = ColumnCodes(True)
+    ref = TransformToNumerical()
+    np.testing.assert_array_equal(code.fit_transform(x), ref.fit_transform(x))
+    np.testing.assert_array_equal(code.transform(q), ref.transform(q))
+    assert code.fallback is None
+    assert code.transform(q)[1, 0] == -1
 
 
 @pytest.mark.parametrize("n", [1, 2, 17, 1524])

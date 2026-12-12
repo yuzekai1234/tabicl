@@ -32,12 +32,24 @@ class ColumnCodes:
         import pandas as pd
 
         if isinstance(column.dtype, pd.CategoricalDtype):
-            return False
+            dtype = pd.api.types.infer_dtype(column.cat.categories, skipna=True)
+            return dtype in ("string", "boolean", "integer", "floating")
         if pd.api.types.is_object_dtype(column.dtype):
             # None may be a separate category under the reference OrdinalEncoder.
             if column.isna().any():
                 return False
         return pd.api.types.infer_dtype(column, skipna=True) in ("string", "boolean", "integer")
+
+    @staticmethod
+    def _positions(values, column) -> np.ndarray:
+        import pandas as pd
+
+        if isinstance(column.dtype, pd.CategoricalDtype):
+            # Category order may be different at prediction time. Translate
+            # only levels, then gather, keeping the -1 code for missing rows.
+            mapping = values.get_indexer(column.cat.categories)
+            return np.append(mapping, -1)[column.cat.codes.to_numpy()]
+        return values.get_indexer(column)
 
     def fit_transform(self, x) -> np.ndarray:
         """Fit encodings and optionally return a fast training matrix."""
@@ -53,7 +65,16 @@ class ColumnCodes:
             if len(categories) + len(numeric) == x.shape[1] and all(self._valid(x[col]) for col in categories):
                 parts = []
                 for col in categories:
-                    key, levels = pd.factorize(x[col], sort=True, use_na_sentinel=True)
+                    column = x[col]
+                    if isinstance(column.dtype, pd.CategoricalDtype):
+                        levels = column.cat.categories
+                        observed = np.bincount(
+                            column.cat.codes.to_numpy(dtype=np.int64) + 1, minlength=len(levels) + 1,
+                        )[1:]
+                        levels = levels[observed > 0].sort_values()
+                        key = self._positions(levels, column)
+                    else:
+                        key, levels = pd.factorize(column, sort=True, use_na_sentinel=True)
                     self.lookup[col] = pd.Index(levels)
                     parts.append(key[:, None])
                 if numeric:
@@ -69,7 +90,7 @@ class ColumnCodes:
         """Reuse the fitted support-only dictionaries. Both unknown and missing values map to -1."""
         if self.fallback is not None:
             return self.fallback.transform(x)
-        parts = [values.get_indexer(x[col])[:, None] for col, values in self.lookup.items()]
+        parts = [self._positions(values, x[col])[:, None] for col, values in self.lookup.items()]
         if self.imputer is not None:
             parts.append(self.imputer.transform(x[self.numeric]))
         return np.concatenate(parts, axis=1) if len(parts) > 1 else parts[0]
