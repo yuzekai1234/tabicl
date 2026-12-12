@@ -18,6 +18,7 @@ from ._balanced_context import exchange_rows
 from ._metric import MetricMemory
 from ._partition import Partition
 from ._regions import Regions
+from ._routed_search import nearest_keys, score_cells
 
 
 # ---- Neighborhood preservation criteria
@@ -26,13 +27,7 @@ RULES = ("retain", "evidence", "prior", "separate")
 
 def _neighbors(x: Tensor, rows: Tensor, size: int = 32) -> Tensor:
     """Retrieve neighbors at bounded peak memory, excluding the probe's own row."""
-    norm = x.square().sum(1)
-    out = []
-    for query in rows.split(max(1, (1 << 22) // len(x))):
-        scores = torch.addmm(-norm, x[query], x.T, alpha=2)
-        scores.scatter_(1, query[:, None], -torch.inf)
-        out.append(scores.topk(min(size, len(x) - 1), dim=1).indices)
-    return torch.cat(out)
+    return nearest_keys(x, x[rows], size, score_cells(x), exclude=rows)
 
 
 def _evaluate_cuts(

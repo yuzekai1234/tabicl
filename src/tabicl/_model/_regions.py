@@ -13,13 +13,13 @@ import math
 
 import torch
 from torch import Tensor
-from torch.nn import functional as F
 
 from ._active import cyclic_indices
 from ._compact import compact_logits
 from ._metric import MetricMemory, fit_index
 from ._pages import _bisect
 from ._reader import ResidualReader
+from ._routed_search import region_votes, score_cells
 from ._selective import RowMemory, read_context
 from .inference_config import InferenceConfig
 from .tabicl import TabICL
@@ -90,30 +90,10 @@ class Regions:
         If membership is provided, its rows describe fractional assignment
         to individual views instead of the original partition ownership.
         """
-        if not 0 <= uniform <= 1 or neighbors < 1 or not len(queries):
-            raise ValueError("Expected a nonempty query set and valid neighbor weights")
-        if membership is not None and membership.shape != (len(self.owner), self.views):
-            raise ValueError("Membership must map every support row to all views")
-        with torch.autocast(queries.device.type, enabled=False):
-            index = self.index
-            z = ((queries.float() - index.mean) / index.scale).clamp(-6, 6)
-            weighted = index.bank * index.precision
-            norm = (weighted * index.bank).sum(1)
-            count = min(neighbors, len(self.owner))
-            importance = torch.arange(1, count + 1, device=z.device).float().reciprocal()
-            importance = importance / importance.sum()
-            chunks = []
-            for part in z.split(max(1, (1 << 22) // len(self.owner))):
-                score = torch.addmm(-norm, part, weighted.T, alpha=2)
-                near = score.topk(count, dim=1).indices
-                if membership is None:
-                    members = F.one_hot(self.owner[near], self.groups).float()
-                else:
-                    members = membership[near]
-                mass = (members * importance[None, :, None]).sum(1)
-                rep = self.views // self.groups if membership is None else 1
-                chunks.append((1 - uniform) * mass.repeat(1, rep) / rep + uniform / self.views)
-            return torch.cat(chunks)
+        return region_votes(
+            self.index, self.owner, queries, self.groups, self.views, neighbors, uniform,
+            score_cells(self.index.bank), membership,
+        )
 
 
 # ---- One view, one context

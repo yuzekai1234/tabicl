@@ -17,6 +17,7 @@ from torch.nn import functional as F
 from ._axis_regions import column_scale_gain
 from ._metric import MetricMemory
 from ._rank_memory import _bounds, _local_counts
+from ._routed_search import nearest_keys, score_cells
 
 
 # ---- Cross-fitted evidence on one support table
@@ -78,12 +79,7 @@ def _multivariate(
     widths: tuple[int, ...],
 ) -> Tensor:
     """Score true labels in multiscale neighborhoods with a common prior."""
-    norm = bank.square().sum(1)
-    predictions = []
-    for block in query.split(max(1, (1 << 22) // len(bank))):
-        scores = torch.addmm(-norm, block, bank.T, alpha=2)
-        predictions.append(scores.topk(min(len(bank), max(widths)), dim=1).indices)
-    near = torch.cat(predictions)
+    near = nearest_keys(bank, query, max(widths), score_cells(bank))
     matches = (labels[near] == targets[:, None]).cumsum(1, dtype=torch.float32)
     votes = [(matches[:, min(w, len(bank)) - 1] + 4 * base) / (min(w, len(bank)) + 4) for w in widths]
     return torch.stack(votes).mean(0)

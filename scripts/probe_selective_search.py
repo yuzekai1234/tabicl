@@ -21,11 +21,12 @@ import time
 import numpy as np
 import pandas as pd
 import torch
+from torch.nn import functional as F
 
 import eval_clf as bench
 from _selective_splits import LONGDEV, iter_tables
 from benchmark_selective_scale import OFFICIAL, RESULTS
-from tabicl._model._neighborhood_cut import _neighbors
+from tabicl._model._regions import Regions
 from tabicl._model._routed_search import nearest_keys, region_votes
 from tabicl.selective import PartitionClassifier
 
@@ -34,6 +35,50 @@ from tabicl.selective import PartitionClassifier
 ROOT = Path(__file__).resolve().parents[1]
 LOGS = Path("/data/yzk/tabicl/logs/selective")
 CASES = ("probes", "queries", "small")
+
+
+# ---- Fixed reference from c864126, independent of the deployed tile size
+def _neighbors(x: torch.Tensor, rows: torch.Tensor, size: int = 32) -> torch.Tensor:
+    norm = x.square().sum(1)
+    out = []
+    for query in rows.split(max(1, (1 << 22) // len(x))):
+        scores = torch.addmm(-norm, x[query], x.T, alpha=2)
+        scores.scatter_(1, query[:, None], -torch.inf)
+        out.append(scores.topk(min(size, len(x) - 1), dim=1).indices)
+    return torch.cat(out)
+
+
+def _original(
+    self: Regions,
+    queries: torch.Tensor,
+    neighbors: int = 32,
+    uniform: float = .125,
+    membership: torch.Tensor | None = None,
+) -> torch.Tensor:
+    if not 0 <= uniform <= 1 or neighbors < 1 or not len(queries):
+        raise ValueError("Expected a nonempty query set and valid neighbor weights")
+    if membership is not None and membership.shape != (len(self.owner), self.views):
+        raise ValueError("Membership must map every support row to all views")
+    with torch.autocast(queries.device.type, enabled=False):
+        index = self.index
+        z = ((queries.float() - index.mean) / index.scale).clamp(-6, 6)
+        weighted = index.bank * index.precision
+        norm = (weighted * index.bank).sum(1)
+        count = min(neighbors, len(self.owner))
+        importance = torch.arange(1, count + 1, device=z.device).float().reciprocal()
+        importance = importance / importance.sum()
+        chunks = []
+        for part in z.split(max(1, (1 << 22) // len(self.owner))):
+            score = torch.addmm(-norm, part, weighted.T, alpha=2)
+            near = score.topk(count, dim=1).indices
+            if membership is None:
+                members = F.one_hot(self.owner[near], self.groups).float()
+            else:
+                members = membership[near]
+            mass = (members * importance[None, :, None]).sum(1)
+            rep = self.views // self.groups if membership is None else 1
+            chunks.append((1 - uniform) * mass.repeat(1, rep) / rep + uniform / self.views)
+        return torch.cat(chunks)
 
 
 def _run(clf: PartitionClassifier, x: torch.Tensor, rows: torch.Tensor, case: str, bits: int) -> torch.Tensor:
@@ -45,7 +90,7 @@ def _run(clf: PartitionClassifier, x: torch.Tensor, rows: torch.Tensor, case: st
         return nearest_keys(bank, bank[rows], 32, 1 << bits, rows)
     queries = x if case == "queries" else x[:2048]
     if not bits:
-        return layout.weights(queries)
+        return _original(layout, queries)
     return region_votes(layout.index, layout.owner, queries, 2, 2, 32, .125, 1 << bits)
 
 

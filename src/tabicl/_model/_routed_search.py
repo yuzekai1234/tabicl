@@ -13,6 +13,13 @@ from ._metric import MetricMemory
 
 
 # ---- Shallow memory
+def score_cells(bank: Tensor) -> int:
+    """Allow a 256 MiB FP32 score buffer on large GPUs, 16 MiB elsewhere."""
+    if bank.is_cuda and torch.cuda.get_device_properties(bank.device).total_memory >= 32 * 2**30:
+        return 1 << 26
+    return 1 << 22
+
+
 @torch.no_grad()
 def nearest_keys(
     bank: Tensor,
