@@ -8,6 +8,7 @@ The probe and active identities must agree between matched settings.
 Alternatively set --single_bank on both commands for thirteen new support
 draws, all production queries, and an eighth, a quarter or half of each draw.
 
+Use --fold_bank on both commands for the paired cross-fitting comparison.
 All inputs are from the original eight development tasks. Draw a new
 stratified support sample on each trial, leaving validation queries intact.
 The optional Rain 0/1 sensitivity fit filters training labels first, with
@@ -42,6 +43,7 @@ PROJECTIONS = (
     "posterior", "prior", "posteriorfloor", "dualmemory", "fast",
 )
 SINGLE_BANK = ("sample", "cut", "count", "loobase", "loo", "looshift", "looboth", "loolocal")
+FOLD_BANK = ("looboth", "foldbase", "foldplain", "foldshift", "fold")
 DRAW_SEEDS = (*SEEDS, 312, 873, 901, 902, 903, 904, 905, 906, 907, 908)
 KEYS = ["dataset", "cap", "trial"]
 DENSE = "t1_codes_first/1/0"
@@ -59,7 +61,7 @@ def _point(method: str, divisor: int, n: int, seed: int):
     elif method == "sample":
         budget = "bp1250" if divisor == 8 else f"f{100 // divisor}"
         point = f"t1_codessample_first/1/{budget}"
-    elif method in SINGLE_BANK:
+    elif method in SINGLE_BANK or method in FOLD_BANK:
         budget = "bp1250" if divisor == 8 else f"f{100 // divisor}"
         point = f"a1_sample_codes{method}_4096_first/1/{budget}"
     elif method in PROJECTIONS:
@@ -92,7 +94,7 @@ def _run(dataset: str, cap: int, trial: int, methods: tuple) -> list[dict]:
         raise ValueError("Missing training rows")
     valid = np.isin(labels, ["0", "1"]) if dataset == "rain01" else np.ones(len(query), dtype=bool)
     records = []
-    divisors = (8, *BUDGETS) if methods == SINGLE_BANK else BUDGETS
+    divisors = (8, *BUDGETS) if methods in (SINGLE_BANK, FOLD_BANK) else BUDGETS
     for divisor, method in [(1, "full"), *itertools.product(divisors, methods)]:
         estimator = _point(method, divisor, n, seed).fit(x, y)
         ledger = anchor.DeepLedger(estimator.engine_.model_.icl_predictor)
@@ -116,16 +118,24 @@ def _run(dataset: str, cap: int, trial: int, methods: tuple) -> list[dict]:
 
 
 # ---- Validate every job and the controlled comparisons
+def _arms(args: argparse.Namespace) -> tuple:
+    if args.fold_bank:
+        return FOLD_BANK
+    if args.single_bank:
+        return SINGLE_BANK
+    return PROJECTIONS if args.projections else METHODS
+
+
 def _summary(args: argparse.Namespace) -> None:
     if (LOGS / args.name / "exit_code").read_text().strip() != "0":
         raise ValueError("Incomplete run")
     frames = [pd.read_csv(f) for f in (scale.RESULTS / args.name).glob("scale_*.csv")]
     runs = pd.concat(frames, ignore_index=True)
     index = KEYS + ["divisor", "method"]
-    methods = SINGLE_BANK if args.single_bank else PROJECTIONS if args.projections else METHODS
-    divisors = (8, *BUDGETS) if args.single_bank else BUDGETS
+    methods = _arms(args)
+    divisors = (8, *BUDGETS) if args.single_bank or args.fold_bank else BUDGETS
     specs = [(1, "full"), *itertools.product(divisors, methods)]
-    jobs = [(*j, d, m) for j in _jobs(args.single_bank) for d, m in specs]
+    jobs = [(*j, d, m) for j in _jobs(args.single_bank or args.fold_bank) for d, m in specs]
     grid = pd.MultiIndex.from_tuples(jobs, names=index)
     if not grid.sort_values().equals(runs.set_index(index).index.sort_values()):
         raise ValueError("Incomplete method or seed grid")
@@ -138,8 +148,8 @@ def _summary(args: argparse.Namespace) -> None:
         ]
         if pairs.loc[pairs.method.str.startswith("project"), "calibration_updates"].sum():
             raise ValueError("Probe-free predictors executed extra rows")
-    if args.single_bank:
-        arms = [SINGLE_BANK[1:]]
+    if args.single_bank or args.fold_bank:
+        arms = [FOLD_BANK if args.fold_bank else SINGLE_BANK[1:]]
         if pairs.calibration_updates.sum() or pairs.summaries.sum() or not (pairs.layers == 12).all():
             raise ValueError("Expected exactly twelve probe-free single-context layers")
     for strategies in arms:
@@ -177,9 +187,10 @@ def main() -> None:
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--single_bank", action="store_true", help="Resample supports for one-bank posterior writes")
     options.add_argument("--projections", action="store_true", help="Compare row posterior updates on the same splits")
+    options.add_argument("--fold_bank", action="store_true", help="Pair holdout and fold calibration on the same K")
     args = parser.parse_args()
     if (not all(re.fullmatch("[a-z0-9_]+", s) for s in (args.name, args.summary or args.name))
-            or not 0 <= args.shard < args.shards <= len(_jobs(args.single_bank))):
+            or not 0 <= args.shard < args.shards <= len(_jobs(args.single_bank or args.fold_bank))):
         parser.error("Invalid output folder or shard")
     if args.summary:
         _summary(args)
@@ -189,8 +200,8 @@ def main() -> None:
     dest = root / f"scale_{args.shard:02d}.csv"
     with scale._resident(True, scale.OFFICIAL):
         frames = []
-        methods = SINGLE_BANK if args.single_bank else PROJECTIONS if args.projections else METHODS
-        for job in _jobs(args.single_bank)[args.shard::args.shards]:
+        methods = _arms(args)
+        for job in _jobs(args.single_bank or args.fold_bank)[args.shard::args.shards]:
             frames.extend(_run(*job, methods))
             print(job, len(frames), flush=True)
     pd.DataFrame(frames).to_csv(dest, mode="x", index=False)
