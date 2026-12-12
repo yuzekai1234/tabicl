@@ -26,7 +26,8 @@ DATA=/data/yzk/tableicl
 ROOT=/data/yzk/tabicl
 ROW_CACHE=${ROW_CACHE:-$DATA/graph_enc/rars_rows_fp32}
 CKPT_DIR="$DATA/checkpoints/rars/$NAME"
-TEACHER="$DATA/checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
+# A later stage can start from an earlier student in a new directory.
+TEACHER=${BASE_CKPT:-$DATA/checkpoints/official/tabicl-classifier-v2-20260212.ckpt}
 LOG_DIR="$ROOT/logs/selective/$NAME"
 
 [[ "$NAME" =~ ^[a-zA-Z0-9_-]+$ && "$MODE" =~ ^[a-z0-9_]+$ ]] || exit 2

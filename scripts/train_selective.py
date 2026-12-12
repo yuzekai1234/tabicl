@@ -174,8 +174,12 @@ def _validate(student: Student, batches: list, args: argparse.Namespace, rank: i
 def _train(args: argparse.Namespace, rank: int, world: int) -> None:
     torch.manual_seed(args.torch_seed + rank)
     path = Path(args.checkpoint_path)
-    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    input_sha = hashlib.sha256(path.read_bytes()).hexdigest()
     ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    # For a new stage only load weights. Keep validating every cache file
+    # against its original dense teacher, even when the student is initialized
+    # from an earlier stage's inference snapshot.
+    sha = ckpt.get("selective", {}).get("teacher_sha256", input_sha)
     model = TabICL(**ckpt["config"])
     model.load_state_dict(ckpt["state_dict"])
     model.requires_grad_(False).eval()
@@ -183,6 +187,12 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
     if args.selective_mode in ("reader_all", "reader_delta"):
         depths = tuple(map(int, args.reader_depths.split(",")))
         reader = ResidualReader(model.icl_predictor.decoder[0].in_features, depths, width=args.reader_width)
+        if "reader" in ckpt:
+            if ckpt["reader"]["config"] != reader.config:
+                raise ValueError("Reader architecture changed between training stages")
+            reader.load_state_dict(ckpt["reader"]["state_dict"])
+    elif "reader" in ckpt:
+        raise ValueError("Refusing to discard a reader from the input checkpoint")
     if args.freeze_icl and reader is None:
         raise ValueError("Freezing ICL requires a trainable reader")
     model.icl_predictor.requires_grad_(not args.freeze_icl)
@@ -197,7 +207,7 @@ def _train(args: argparse.Namespace, rank: int, world: int) -> None:
         groups, lr=args.lr, betas=(args.beta1, args.beta2), weight_decay=args.weight_decay, fused=True
     )
     if rank == 0:
-        config = dict(**vars(args), teacher_sha256=sha, world_size=world)
+        config = dict(**vars(args), teacher_sha256=sha, input_sha256=input_sha, world_size=world)
         with (Path(args.checkpoint_dir) / "experiment.json").open("x") as fp:
             json.dump(config, fp, indent=2, default=str)
         if args.wandb_log:
