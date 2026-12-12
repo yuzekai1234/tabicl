@@ -219,3 +219,33 @@ GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a67_combine \
     --profiles 2/75 2/90 4/90 --sample_seeds 17 71 209 312 873 \
     --strategies cover retain value retain_value prior_value separate_value --balance_jobs
 ```
+
+## 全量路径计时与局部证据的独立验证
+
+a68_time 为计时和精度开销对照。每张表和同精度模式的所有路径均由同一张卡执行，
+每组预热一次后交错测量三次。除原始估计器，加入采用相同分块的全量单视图对照。
+每一行包括加载模型、预处理、分区和预测。计时不复用已编码支持集。保留首次预热和
+运行中出现的异常日志。实测时长优于对照的表数和同预算精度应单独检查。
+
+```sh
+python -u scripts/queue_selective_scale.py --name a68_time \
+    --cases short/32768/2048/amp native/0/2048/amp short32/32768/2048/fp32 \
+    --timed --repeats 3 --sample_seeds 17 \
+    --points dense/1/0 dense/2/0 dense/4/0 t1_dense_inherit/1/0 t1_dense_first/1/0 \
+    t2_cover_soft_first/1/f90 t2_retain_soft_first/1/f90 t2_retain_value_soft_first/1/f90 \
+    t2_retain_value_soft_first/1/f75 t4_retain_value_top2_first/1/f90 \
+    t2_axis_local_soft_first/1/f90 t4_cover_top2_first/1/f100
+CUDA_VISIBLE_DEVICES=0 python scripts/diagnose_selective_guidance.py --name a69_axis
+```
+
+a69_axis 只读取开发任务的训练数据。第一次在去掉最多 2048 个确认样本的支持集上选择
+细粒度增益最高的列。第二次在确认样本上与宽窗口和多维欧氏近邻进行比较。按 8、32、128
+三个尺度的概率均值打分。每个预测以 4 个先验伪计数平滑。比较局部秩分布对宽窗口的
+增益 D、对多维近邻的增益 M、两者各与多维近邻等权混合后局部相对宽窗口的增益 I。
+均按确认样本的正确类别对数概率差求平均。估计标准误仅作经验门槛，不作为统计保证。
+
+a70_gate 将保留近邻的分区作为基础。严格版本要求 D 和 M 均超过各自两倍标准误，
+增量版本要求 D 和 I 均超过两倍标准误，折中版本另要求 M 为正。只在通过条件时沿
+已选列分区，并以秩区间路由，其他情况保留多维近邻分区。按预先固定的删行影响
+策略保留区内样本，并在使用排序列时与普通分层抽样单独比较。对应门槛都只参考
+本张表的支持样本，全量预测和真实验证标签均不作为门槛输入。
