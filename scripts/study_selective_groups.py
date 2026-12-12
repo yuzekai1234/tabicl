@@ -36,8 +36,8 @@ OUTPUTS = {"raw": (), "local": ("pool", "delta"), "conditional": ("pool", "delta
 
 def _lookup(index: RetrievalCalibration, query: Tensor, calibration: bool) -> Tensor:
     metric = index.memory
-    z = ((query.float() - metric.mean) / metric.scale).clamp(-6, 6)
-    bank = metric.bank if calibration else ((index.x.float() - metric.mean) / metric.scale).clamp(-6, 6)
+    z = index.normalize(query)
+    bank = metric.bank if calibration else index.normalize(index.x)
     rows = nearest_keys(bank, z, 64, score_cells(bank), precision=metric.precision)
     return index.visible[rows] if calibration else rows
 

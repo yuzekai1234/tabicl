@@ -85,7 +85,9 @@ def experiment(
     probes = reserve(n, k, seed, args.limit, x.device)
     p, query = len(probes), view.x[n:]
     source = RankGroups.fit(x, y, c, ids, probes, seed)
-    index = RetrievalCalibration.fit(x, y, c, ids, probes, seed, args.adapt, True)
+    index = RetrievalCalibration.fit(
+        x, y, c, ids, probes, seed, args.adapt, True, getattr(args, "representation", "linear"),
+    )
     v = index.visible
     if index.column is None:
         raise ValueError("This study requires 128 visible rows")
