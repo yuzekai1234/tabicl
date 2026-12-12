@@ -14,6 +14,7 @@ GP16 choice of budget.
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import json
 import math
@@ -148,8 +149,19 @@ def _write(
             output = folder / split / f"episode_{index:06d}.pt"
             with output.open("xb") as fp:
                 torch.save(dict(index=index, split=split, sha=sha, batch=batch), fp)
-        print(json.dumps(dict(split=split, rank=rank, file=file, seconds=time.monotonic() - start,
-                              peak_gb=torch.cuda.max_memory_allocated() / 1e9)), flush=True)
+        # Unlike one fitted classifier, this process constructs thousands of
+        # differently sized CUDA graphs. Release unused per-graph pools only
+        # at file boundaries, never in an estimator or a timed prediction.
+        del batch
+        torch.cuda.synchronize()
+        gc.collect()
+        torch.cuda.empty_cache()
+        free, total = torch.cuda.mem_get_info()
+        print(json.dumps(dict(
+            split=split, rank=rank, file=file, seconds=time.monotonic() - start,
+            peak_gb=torch.cuda.max_memory_allocated() / 1e9,
+            reserved_gb=torch.cuda.memory_reserved() / 1e9, used_gb=(total - free) / 1e9,
+        )), flush=True)
 
 
 def main() -> None:
