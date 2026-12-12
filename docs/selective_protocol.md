@@ -493,6 +493,35 @@ RUNNER=study_selective_duplicates GPUS=0,1,2,3,4,5,6,7 bash scripts/study_select
     4096
 ```
 
+## 选行、隐状态、图重放与树学习器的对照（a150–154）
+
+a150、a151 和 a154 均用 `study_selective_fair.py` 汇总。
+a152c、a153 用各自入口的 `--name`、`--summary` 模式汇总。
+图重放需要三项修复 174250f、82057d1 中的图内掩码、主机索引和设备长度标量。
+本节命令中的名称是原实验目录，复跑要换新名称。
+
+```sh
+RUNNER=study_selective_quota_swaps GPUS=3,4,5,6,7 bash scripts/study_selective.sh a150_exchange --profiles 1/4 \
+    1/8 1/2 --sample_seeds 17 71 209 --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_quota_swaps GPUS=0,1,2 bash scripts/study_selective.sh a150_extra --profiles 1/4 1/8 \
+    1/2 --sample_seeds 312 873 901 902 903 904 905 906 907 908 --encoder first --balance_jobs --limit 4096 \
+    --selectors floor safe swap path combined
+RUNNER=study_selective_press GPUS=3,4,5,6,7 bash scripts/study_selective.sh a151_ridge --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_press GPUS=3,4,5,6,7 bash scripts/study_selective.sh a151_light --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --local --ridge .25
+RUNNER=study_selective_press GPUS=3,4,5,6,7 bash scripts/study_selective.sh a151_extra --profiles 1/4 1/2 \
+    --sample_seeds 312 873 901 902 903 904 905 906 907 908 --selectors floor --encoder first --balance_jobs \
+    --limit 4096
+RUNNER=study_selective_query_graph GPUS=3,4,5,6,7 bash scripts/study_selective.sh a152c_cache
+RUNNER=study_selective_distinct_ivf GPUS=0,1,2 bash scripts/study_selective.sh a153_search --profiles 1/4 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_tree_control GPUS=0,1,2 bash scripts/study_selective.sh a154_control --profiles 1/4 \
+    --sample_seeds 17 --selectors floor --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_tree_control GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a154_extra --profiles \
+    1/4 1/2 1/8 --sample_seeds 71 209 312 873 --selectors floor --encoder first --balance_jobs --limit 4096
+```
+
 ## 复核记忆路径、表示写入和端到端耗时（a140–149）
 
 下列命令按组独立运行，前一组退出后才使用相同显卡。st148_path 使用合并前已校验的 st141_path 和 st141_extra。
