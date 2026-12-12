@@ -13,6 +13,7 @@ by trial, separately describes support variation on these particular tables.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 
@@ -28,12 +29,38 @@ METRICS = ["auc", "logloss", "acc", "brier", "ece"]
 EXTRA = ["layers", "updates", "summaries", "query_updates", "calibration_updates", "state_ratio", "total_pairs"]
 
 
+def _restore_probe_free_identity(costs: pd.DataFrame, run: str, selector: str) -> pd.DataFrame:
+    """Recover and verify the empty probe fold in older support-only ledgers."""
+    if not re.fullmatch("st[0-9]+[a-zA-Z0-9_]*", run):
+        raise ValueError("Expected a named probe-free study")
+    raw = RESULTS / ("a" + run[2:])
+    traces = [
+        row
+        for path in sorted(raw.glob("trace_*.jsonl"))
+        for line in path.read_text().splitlines()
+        if (row := json.loads(line))["strategy"].startswith(selector + "_")
+    ]
+    digest = hashlib.sha256(b"").hexdigest()
+    if not traces or any(row["probes"] != 0 or row["fold"] != digest for row in traces):
+        raise ValueError("Missing or nonempty calibration fold")
+    if (costs.calibration_updates != 0).any():
+        raise ValueError("Unexpected calibration updates")
+    key = [*ID, "indices"]
+    verify = pd.DataFrame(traces)
+    joined = costs.merge(verify[key + ["fold"]], how="outer", on=key, indicator=True, validate="one_to_one")
+    if not joined._merge.eq("both").all():
+        raise ValueError("Missing or conflicting raw support identity")
+    return joined.drop(columns="_merge")
+
+
 def _pairs(run: str, selector: str) -> pd.DataFrame:
     root = RESULTS / run
     scores = pd.read_csv(root / "pairs.csv")
     costs = pd.read_csv(root / "costs.csv")
     a = scores[scores.strategy.str.startswith(selector + "_")]
     b = costs[costs.selector == selector]
+    if "fold" not in b:
+        b = _restore_probe_free_identity(b, run, selector)
     keys = ID + ["n", "q", "k"]
     data = a.merge(b[keys + ["indices", "fold", *EXTRA]], how="outer", on=keys, indicator=True,
                    validate="one_to_one")
