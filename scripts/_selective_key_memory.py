@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import combinations
+from typing import Protocol
 
 import torch
 from torch import Tensor
@@ -120,24 +121,38 @@ class KeyMemory:
             dest.copy_(torch.where((pos < n)[..., None], centered, 0.).permute(1, 2, 0))
         return result
 
+    @property
+    def width(self) -> int:
+        """Return the number of addresses probed by each example."""
+        return len(self.keys)
+
     def tensors(self) -> list[Tensor]:
         """Persistent dictionary tensors for memory accounting."""
         return [self.columns, self.values, self.pairs, self.keys, self.counts, self.prior, self.gain]
 
 
 # ---- Same calibration mask for the old and enlarged evidence matrices
+class _ExtraEvidence(Protocol):
+    prior: Tensor
+
+    @property
+    def width(self) -> int: ...
+
+    def read(self, target: Tensor) -> Tensor: ...
+
+
 def _augment(basic: Tensor, extra: Tensor | None, width: int) -> Tensor:
     return basic if not width else torch.cat((basic, extra[:, :, :width]), dim=2)
 
 
 @torch.no_grad()
 def _messages(
-    bank: FoldBank, memory: KeyMemory, xq: Tensor, widths: dict[str, int],
+    bank: FoldBank, memory: _ExtraEvidence, xq: Tensor, widths: dict[str, int],
 ) -> dict[str, RowMessage]:
     geo = bank.geometry
     labels, k = bank.y, len(bank.y)
     classes = len(memory.prior)
-    if not widths or any(w < 0 or w > len(memory.keys) for w in widths.values()):
+    if not widths or any(w < 0 or w > memory.width for w in widths.values()):
         raise ValueError("Invalid set of evidence widths")
     extra = memory.read(bank.x)
     count = torch.bincount(geo.calibration.y.long(), minlength=classes)
