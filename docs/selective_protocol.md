@@ -1470,3 +1470,50 @@ python -u scripts/queue_selective_transfer.py --name a218_wall --suites longdev 
     a1_sample_codescut_4096_first/1/f25 a1_sample_codescount_4096_first/1/f25 --execute
 python scripts/audit_selective_transfer.py --native a218_trace --runs a218_wall_long_longdev --out audit_218
 ```
+
+## 同折映射、干预与绝对行数（a219–a225）
+
+下列命令在独立部署目录下执行。复用目录时使用新的运行名和输出名。a225 只算质量和层数。
+完整独立检验及各项统计口径见[冻结方案](selective_transfer_plan.md)。
+
+```sh
+python -u scripts/queue_selective_transfer.py --name a219_wall --suites longdev --cases long/16384/0 --mode \
+    amp --devices 0 1 2 3 --sample_seeds 17 --timed --repeats 3 --points dense/1/0 t1_codes_first/1/0 \
+    t1_codesfold_first/1/0 a1_sample_codespaired_4096_first/1/f25 a1_sample_codespaired_4096_first/1/bp1250 \
+    a1_sample_codespaired_4096_first/1/f50 a1_sample_codespairedbase_4096_first/1/f25 \
+    a1_sample_codespairedshift_4096_first/1/f25 a1_sample_codespairedplain_4096_first/1/f25 \
+    a1_sample_codescut_4096_first/1/f25 a1_sample_codescount_4096_first/1/f25 t1_codeskv_first/1/0 \
+    a1_sample_codespairedidx_4096_first/1/f25 a1_sample_codesfold_4096_first/1/f25 \
+    a1_sample_codeslooboth_4096_first/1/f25 a1_guided_codespaired_4096_first/1/f25 \
+    a1_impact_codespaired_4096_first/1/f25 t1_codesimpact_first/1/f25 t1_codessample_first/1/f25 \
+    t1_codessample_first/1/bp1250 t1_codessample_first/1/f50 --execute
+python scripts/summarize_selective_scale.py --runs a219_wall_long_longdev --out s219_long_longdev --references \
+    dense/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0 t1_codesfold_first/1/0 \
+    a1_sample_codesfold_4096_first/1/f25
+python scripts/match_selective_scale.py --runs a219_wall_long_longdev --out matched_219
+python -u scripts/queue_selective_scale.py --name a219_resident --cases all/0/0/amp short/8192/0/amp \
+    medium/16384/0/amp --timed --preloaded --repeats 3 --sample_seeds 17 --devices 1 2 3 --points dense/1/0 \
+    t1_codes_first/1/0 t1_codesfold_first/1/0 t1_codeskv_first/1/0 a1_sample_codespaired_4096_first/1/f25 \
+    a1_sample_codespairedidx_4096_first/1/f25 a1_sample_codespairedfused_4096_first/1/f25 \
+    a1_sample_codespaired_4096_first/1/f50 a1_sample_codespaired_4096_first/1/bp1250 \
+    t1_codessample_first/1/f25
+python scripts/summarize_selective_scale.py --runs a219_resident_all --out s219r_all --references dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0 t1_codesfold_first/1/0
+python scripts/summarize_selective_scale.py --runs a219_resident_short --out s219r_short --references \
+    dense/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0 t1_codesfold_first/1/0
+python scripts/summarize_selective_scale.py --runs a219_resident_medium --out s219r_medium --references \
+    dense/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0 t1_codesfold_first/1/0
+RUNNER=study_selective_native GPUS=4,5,6,7 bash scripts/study_selective.sh a220_trace --suites longdev \
+    --sample_seeds 17 71 209 312 873 --reader paired --original_delta
+python scripts/study_selective_native.py --name a220_trace --summary st220_trace
+python scripts/audit_selective_transfer.py --native a220_trace --runs a219_wall_long_longdev --out audit_220
+RUNNER=study_selective_stress GPUS=4,5,6,7 bash scripts/study_selective.sh a223_views --structured --all_views \
+    --shapes 0 1 2 3 4 --points dense/4/0 av_first/4/0 am_sample_paired_4096_first/4/bp625 \
+    am_sample_paired_4096_first/4/f25 am_sample_count_4096_first/4/bp625
+python scripts/report_selective_transfer.py --native a220_trace --runs a219_wall_long_longdev --out report_224
+bash scripts/run_selective_fixed.sh a225_fixed 0
+python scripts/summarize_selective_scale.py --runs a225_fixed_long_longdev --out s225_long_longdev \
+    --references t1_codes_first/1/0 a1_sample_codespaired_4096_first/1/f25
+CUDA_VISIBLE_DEVICES=1 python -m pytest -q tests/test_selective*.py tests/test_prediction_consistency.py -k \
+    'not regression' --disable-warnings --tb=short
+```
