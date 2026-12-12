@@ -1,0 +1,50 @@
+"""Explicitly compare stable integer statistics, gain ties and the next address."""
+
+from pathlib import Path
+
+import pytest
+import torch
+
+from tabicl._model import _anchor_boost, _anchor_graph
+
+pytest.importorskip("triton")
+pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Experimental CUDA kernel")
+
+
+# ---- One tree level
+@pytest.mark.parametrize("n,d,nodes,bins,c", [(29, 2, 1, 32, 2), (8193, 12, 32, 128, 2), (1507, 5, 16, 128, 10)])
+def test_stable_split(monkeypatch, n, d, nodes, bins, c):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from _selective_fused_histogram import _advance, _histograms, _split
+
+    g = torch.Generator(device="cuda").manual_seed(217)
+    inputs = dict(generator=g, device="cuda")
+    x = torch.randint(bins, (d, n), **inputs)
+    x[-1] = x[0]
+    leaf = torch.randint(nodes, (n,), **inputs)
+    p = torch.randn(n, c, **inputs).softmax(1)
+    y = torch.nn.functional.one_hot(torch.randint(c, (n,), **inputs), c).float()
+    grad = torch.cat((y - p, p * (1 - p)), dim=1).T.contiguous()
+    hist = _histograms(x, leaf, grad, nodes, bins)
+    expected = torch.zeros((2 * c, nodes * bins), device="cuda", dtype=torch.int32)
+    expected.index_add_(1, leaf * bins + x[0], _anchor_boost._fixed(grad, n))
+    assert torch.equal(expected, hist[:, :, 0].flatten(1))
+    for terms in (grad, torch.zeros_like(grad)):
+        fast = _split(x, leaf, terms, nodes, bins, 3., True)
+        ref = _anchor_boost._split(x, leaf, terms, nodes, bins, 3., True)
+        assert all(torch.equal(a, b) for a, b in zip(fast, ref))
+        rows = torch.arange(n, device="cuda")
+        direct = _anchor_boost._step(x.T, leaf, *ref, rows)
+        assert torch.equal(direct, _advance(x.T.contiguous(), leaf, *fast, rows))
+
+
+def test_histogram_context_cleanup(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from _selective_fused_histogram import _split, histogram_backend
+
+    original = _anchor_graph._split
+    with pytest.raises(RuntimeError, match="stop"):
+        with histogram_backend(True):
+            assert _anchor_graph._split is _split
+            raise RuntimeError("stop")
+    assert _anchor_graph._split is original
