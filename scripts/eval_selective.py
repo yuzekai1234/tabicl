@@ -40,6 +40,7 @@ from tabicl._model._budget import BudgetChoice, profile_budgets
 from tabicl._model._fusion import EvidenceFusion
 from tabicl._model._regions import Regions, region_logits
 from tabicl._model._cluster_prompts import ClusterPrompts, centroid_weights
+from tabicl._model._balanced_context import assignment, exchange_rows
 
 DATA = Path("/data/yzk/tableicl")
 OFFICIAL = DATA / "checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
@@ -84,6 +85,11 @@ REGIONAL.update({
     "compact_micp_center": ("compact", 4, "micp_center"),
     "compact_micp_full": ("compact", 4, "micp_full"),
     "compact_micp_uniform": ("compact", 4, "micp_uniform"),
+})
+REGIONAL.update({
+    f"compact_region{g}_{kind}_{routing}": ("compact", g, f"{kind}_{routing}")
+    for g in (2, 4, 8) for kind in ("plain", "exchange", "disjoint")
+    for routing in ("assigned", "owner", "uniform") if kind != "plain" or routing == "assigned"
 })
 METHODS += list(REGIONAL)
 
@@ -137,7 +143,7 @@ def _predict(
     encoding, n_views = 0.0, 0
     budgets, pilot_sec = {}, 0.0
     total_views = sum(len(pair[0]) for pair in transformed.values())
-    regions, contexts, routing = {}, {}, {}
+    regions, contexts, routing, assigned = {}, {}, {}, {}
     for key, (xs, ys) in transformed.items():
         for x_view, y_view, shuffle in zip(xs, ys, generator.class_shuffles_[key]):
             x = torch.as_tensor(x_view, device=clf.device_, dtype=torch.float32)
@@ -196,7 +202,7 @@ def _predict(
                     if method in REGIONAL and k < len(y):
                         base, groups, mode = REGIONAL[method]
                         micp = mode.startswith("micp")
-                        learned = not (micp or mode.startswith("plain"))
+                        learned = not (micp or mode.startswith(("plain", "exchange", "disjoint")))
                         layout_key = (groups, learned, micp)
                         if layout_key not in regions:
                             if n_views != 1:
@@ -215,22 +221,32 @@ def _predict(
                                 plan, layout.weights(x[len(y):]), centroid_weights(layout, x[len(y):], centers)
                             )
                         plan, weights, center = regions[layout_key]
-                        if (layout_key, k) not in contexts:
-                            contexts[layout_key, k] = plan.select(k)
-                        ids = contexts[layout_key, k][n_views - 1]
-                        if (base, layout_key, k) not in regional_logits:
-                            regional_logits[base, layout_key, k] = region_logits(
+                        allocation = mode.split("_")[0] if mode.startswith(("exchange", "disjoint")) else "plain"
+                        ck = (layout_key, allocation, k)
+                        if ck not in contexts:
+                            if allocation == "plain":
+                                contexts[ck] = plan.select(k)
+                            else:
+                                contexts[ck] = exchange_rows(plan, k, 0.125 if allocation == "exchange" else 0.)
+                        ids = contexts[ck][n_views - 1]
+                        if (base, ck) not in regional_logits:
+                            regional_logits[base, ck] = region_logits(
                                 clf.model_, memory, args.reader, x, y, ids, clf.inference_config_, clf.n_classes_,
                                 base, False, seed, n_views - 1,
                             )
-                        pred = regional_logits[base, layout_key, k]
+                        pred = regional_logits[base, ck]
                         if mode in ("nca", "plain_nca"):
                             if regional_votes is None:
                                 bank = fit_index(x[:len(y)], y, clf.n_classes_, "nca", seed, n_views - 1)
                                 regional_votes = bank.lookup(x[len(y):])
                                 del bank
                             pred = regional_votes.combine(pred, "pool")
-                        if mode in ("uniform", "plain_uniform", "micp_uniform"):
+                        if mode.endswith("_assigned"):
+                            if ck not in assigned:
+                                membership = assignment(plan, contexts[ck])
+                                assigned[ck] = plan.weights(x[len(y):], membership=membership)
+                            weights = assigned[ck]
+                        elif mode == "uniform" or mode.endswith("_uniform"):
                             weights = torch.full_like(weights, 1 / total_views)
                         elif mode in ("micp_center", "plain_center"):
                             weights = center
@@ -242,7 +258,7 @@ def _predict(
                             winners = weights == weights.amax(1, keepdim=True)
                             weights = winners.float() / winners.sum(1, keepdim=True)
                         if n_views == 1:
-                            selected = contexts[layout_key, k]
+                            selected = contexts[ck]
                             routing[task] = dict(
                                 unique_support=int(selected.unique().numel()),
                                 support_slots=int(selected.numel()),
