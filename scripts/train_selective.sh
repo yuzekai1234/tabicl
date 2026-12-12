@@ -19,7 +19,7 @@ TEMP=${TEMP:-1.0}
 SEED=${SEED:-42}
 DATA=/data/yzk/tableicl
 ROOT=/data/yzk/tabicl
-ROW_CACHE=${ROW_CACHE:-$DATA/graph_enc/rars_rows_v2}
+ROW_CACHE=${ROW_CACHE:-$DATA/graph_enc/rars_rows_fp32}
 CKPT_DIR="$DATA/checkpoints/rars/$NAME"
 TEACHER="$DATA/checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
 LOG_DIR="$ROOT/logs/selective/$NAME"
@@ -44,7 +44,7 @@ mkdir "$LOG_DIR/swanlab"
 export PYTHONPATH="$PWD/src:$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=4 CUDA_VISIBLE_DEVICES="$GPUS"
 export PYTHONHASHSEED=0
-# BF16 matches the frozen row cache. Low learning rates protect the pretrained head.
+# Only the student head uses BF16. The frozen encoder and teacher run in FP32.
 torchrun \
     --standalone \
     --nproc_per_node="$WORLD" \

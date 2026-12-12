@@ -3,7 +3,7 @@
 Run `GPUS=0,1,2,3,4,5,6,7 bash scripts/cache_selective.sh rows_v1 0 512`
 from the deployed project root with the tabicl Conda environment. Each file
 encodes one original 64-table GP16 prior batch. The teacher and students see
-identical BF16 row representations. No dataset is generated or deleted.
+identical stored row representations. No dataset is generated or deleted.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ def _load() -> tuple[TabICL, str]:
 
 # ---- Frozen support-only encoder and teacher
 @torch.no_grad()
-def _encode(model: TabICL, prior: LoadPriorDataset) -> dict:
+def _encode(model: TabICL, prior: LoadPriorDataset, precision: str) -> dict:
     """Trim exactly as in Trainer.run_micro_batch, including v2's ignore_d=True."""
     x, y, d, lengths, splits = [t.to_padded_tensor(0.0) if t.is_nested else t for t in next(prior)]
     if not (len(x) == MICRO and lengths.unique().numel() == splits.unique().numel() == 1):
@@ -56,9 +56,12 @@ def _encode(model: TabICL, prior: LoadPriorDataset) -> dict:
     x = x[:, :t, : int(d.max())].float().cuda()
     y = y[:, :t].long()
     y_train = y[:, :n].float().cuda()
-    with torch.autocast("cuda", dtype=torch.bfloat16):
+    # The frozen *encoder* is sensitive to BF16 on this prior. Never infer
+    # compute precision from the storage dtype of the row embeddings.
+    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=precision == "bf16"):
         col = model.col_embedder(x, y_train=y_train, d=None, embed_with_test=False)
-        rows = model.row_interactor(col, d=None).bfloat16()
+        rows = model.row_interactor(col, d=None)
+        rows = rows.bfloat16() if precision == "bf16" else rows.half()
         # Store pre-label rows so students can learn the label projection.
         teacher = model.icl_predictor._icl_predictions(rows.float(), y_train)[:, n:].float().contiguous()
     if not torch.isfinite(rows).all() or not torch.isfinite(teacher).all():
@@ -66,7 +69,9 @@ def _encode(model: TabICL, prior: LoadPriorDataset) -> dict:
     return {"rows": rows.cpu(), "y": y.clone(), "n": n, "teacher": teacher.cpu()}
 
 
-def _write_split(model: TabICL, sha: str, output: Path, split: str, start: int, count: int) -> None:
+def _write_split(
+    model: TabICL, sha: str, output: Path, split: str, start: int, count: int, precision: str
+) -> None:
     """Each worker owns disjoint file IDs. No writer replaces a previous file."""
     rank, world = int(os.environ["RANK"]), int(os.environ["WORLD_SIZE"])
     source = SOURCE / SOURCE_NAMES[split]
@@ -81,15 +86,16 @@ def _write_split(model: TabICL, sha: str, output: Path, split: str, start: int, 
     if rank == 0:
         with (out / f"source_{start:06d}.json").open("x") as fp:
             json.dump(dict(source=str(source), checkpoint=str(CHECKPOINT), sha256=sha, start=start, count=count,
-                           batch=FILE_BATCH, micro=MICRO, group=GROUP, dtype="bfloat16"), fp, indent=2)
+                           batch=FILE_BATCH, micro=MICRO, group=GROUP, precision=precision,
+                           dtype="bfloat16" if precision == "bf16" else "float16"), fp, indent=2)
     t0 = time.perf_counter()
     for step, idx in enumerate(range(start + rank, start + count, world), 1):
         if prior.current_idx != idx or prior.buffer_size:
             raise RuntimeError("Unexpected prior grouping")
-        micros = [_encode(model, prior) for _ in range(FILE_BATCH // MICRO)]
+        micros = [_encode(model, prior, precision) for _ in range(FILE_BATCH // MICRO)]
         path = out / f"batch_{idx:06d}.pt"
         with path.open("xb") as fp:
-            torch.save(dict(source=str(source), file=idx, sha256=sha, micros=micros), fp)
+            torch.save(dict(source=str(source), file=idx, sha256=sha, precision=precision, micros=micros), fp)
         if step == 1 or step % 8 == 0:
             elapsed = time.perf_counter() - t0
             print(f"rank={rank} {split} file={idx} files={step} elapsed={elapsed:.1f} s/file={elapsed/step:.2f}",
@@ -104,6 +110,7 @@ def main() -> None:
     parser.add_argument("--file_start", dest="start", type=int, required=True)
     parser.add_argument("--count", type=int, required=True)
     parser.add_argument("--val_count", type=int, default=0)
+    parser.add_argument("--precision", choices=("fp32", "bf16"), default="fp32")
     args = parser.parse_args()
     if (min(args.start, args.val_count) < 0 or args.count < 1 or args.start + args.count > 10000
             or args.val_count > 50 or not args.name.startswith("rars_") or Path(args.name).name != args.name):
@@ -112,9 +119,14 @@ def main() -> None:
     torch.manual_seed(42)
     model, sha = _load()
     out = DESTINATION / args.name
+    if args.start:
+        with (out / "train/source_000000.json").open() as fp:
+            reference = json.load(fp)
+        if reference["sha256"] != sha or reference.get("precision", "bf16") != args.precision:
+            raise ValueError("Cannot mix teacher checkpoints or compute precisions within a row cache")
     if args.val_count:
-        _write_split(model, sha, out, "val", 0, args.val_count)
-    _write_split(model, sha, out, "train", args.start, args.count)
+        _write_split(model, sha, out, "val", 0, args.val_count, args.precision)
+    _write_split(model, sha, out, "train", args.start, args.count, args.precision)
 
 
 if __name__ == "__main__":
