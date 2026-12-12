@@ -943,3 +943,115 @@ RUNNER=study_selective_occupancy GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selecti
     --profiles 1/4 1/2 --sample_seeds 17 71 209 --selectors floor2048 --encoder first --balance_jobs --limit \
     4096
 ```
+
+## 单库留一、标签来源和单视图成本（a169–175）
+
+同前在独立部署目录运行。按完整运行名保存原始输出。若复跑改名，同步替换汇总中的输入名称。
+标签来源的配对审核将 3 个种子与另外 10 个不重复种子合并，只接受活跃行签名相同的观测。
+
+```sh
+python -u scripts/queue_selective_scale.py --name a169_cross --cases queries/0/0/amp --timed --repeats 3 \
+    --sample_seeds 17 --points dense/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0 \
+    a1_guided_codesfast_4096_first/1/f25 a1_guided_codescross_4096_first/1/f25 \
+    a1_guided_codescrossshift_4096_first/1/f25 a1_guided_codescrossblend_4096_first/1/f25 \
+    a1_guided_codescrossblendidx_4096_first/1/f25 a1_guided_codescrossbase_4096_first/1/f25 \
+    a1_guided_codescrossfree_4096_first/1/f25 a1_guided_codescrossmix_4096_first/1/f25 \
+    a1_guided_codesmix_4096_first/1/f25 a1_guided_codescrosslocal_4096_first/1/f25 \
+    a1_guided_codescrossbare_4096_first/1/f25 a1_guided_codesproject_4096_first/1/f25 \
+    a1_guided_codescrossblend_4096_first/1/bp1250 a1_guided_codescrossblend_4096_first/1/f50 \
+    a1_guided_codescrossmix_4096_first/1/f50 t1_codessample_first/1/f25 t1_codessample_first/1/f35 \
+    t1_codessample_first/1/f45 t1_codessample_first/1/f50 t1_codessample_first/1/f55 \
+    t1_codessample_first/1/f65 t1_codessample_first/1/f75 t1_codessample_first/1/f85 \
+    t1_codessample_first/1/f95
+python scripts/summarize_selective_scale.py --runs a169_cross_queries --out s169_queries --references \
+    dense/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0 a1_guided_codesfast_4096_first/1/f25
+python scripts/match_selective_scale.py --runs a169_cross_queries --out matched_169
+RUNNER=study_selective_exclusion GPUS=3,4,5,6,7 bash scripts/study_selective.sh a170_delete --profiles 1/4 1/2 \
+    1/8 --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 4096 --inner \
+    wide
+python scripts/study_selective_exclusion.py --name a170_delete --summary st170_delete
+RUNNER=study_selective_exclusion GPUS=1,2 bash scripts/study_selective.sh a170_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 4096 --inner wide \
+    --max_train 16384
+python scripts/study_selective_exclusion.py --name a170_medium --summary st170_medium
+RUNNER=study_selective_exclusion GPUS=1,2 bash scripts/study_selective.sh a170_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 4096 --inner wide \
+    --max_train 8192
+python scripts/study_selective_exclusion.py --name a170_short --summary st170_short
+RUNNER=study_selective_prevalence GPUS=3,4,5,6,7 bash scripts/study_selective.sh a171_count --profiles 1/4 1/2 \
+    1/8 --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 4096 --inner \
+    wide
+python scripts/study_selective_prevalence.py --name a171_count --summary st171_count
+RUNNER=study_selective_prevalence GPUS=1,2 bash scripts/study_selective.sh a171_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 4096 --inner wide \
+    --max_train 16384
+python scripts/study_selective_prevalence.py --name a171_medium --summary st171_medium
+RUNNER=study_selective_prevalence GPUS=1,2 bash scripts/study_selective.sh a171_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 4096 --inner wide \
+    --max_train 8192
+python scripts/study_selective_prevalence.py --name a171_short --summary st171_short
+RUNNER=study_selective_label_source GPUS=3,4,5,6,7 bash scripts/study_selective.sh a172_source --profiles 1/4 \
+    1/2 1/8 --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 4096 \
+    --inner wide
+python scripts/study_selective_label_source.py --name a172_source --summary st172_source
+RUNNER=study_selective_label_source GPUS=5,6,7 bash scripts/study_selective.sh a172_extra --profiles 1/4 1/2 \
+    1/8 --sample_seeds 312 873 901 902 903 904 905 906 907 908 --selectors guided floor --encoder first \
+    --balance_jobs --limit 4096 --inner wide
+python scripts/study_selective_label_source.py --name a172_extra --summary st172_extra
+python scripts/summarize_selective_path.py --runs st172_source st172_extra --out st172_floortruebothraw \
+    --selector floor --method truebothraw --vs nonebase truebase trueactiveraw truesizeraw trueomittedraw \
+    truewrongraw nonebothraw nullwrongraw truebothshift truebothdual
+python scripts/summarize_selective_path.py --runs st172_source st172_extra --out st172_floortruebothdual \
+    --selector floor --method truebothdual --vs nonefixed truefixed trueactivedual truesizedual \
+    trueomitteddual truewrongdual nonebothdual nullwrongdual truebothonly truebothshift shallowboth
+python scripts/summarize_selective_path.py --runs st172_source st172_extra --out st172_guidedtruebothraw \
+    --selector guided --method truebothraw --vs nonebase truebase trueactiveraw truesizeraw trueomittedraw \
+    truewrongraw nonebothraw nullwrongraw truebothshift truebothdual
+python scripts/summarize_selective_path.py --runs st172_source st172_extra --out st172_guidedtruebothdual \
+    --selector guided --method truebothdual --vs nonefixed truefixed trueactivedual truesizedual \
+    trueomitteddual truewrongdual nonebothdual nullwrongdual truebothonly truebothshift shallowboth
+```
+
+生产代码选项 `cross_read="loo"` 对应单库，`prior_shift="both"` 分别修正深层和浅层先验。
+按表上限的计时保留原生查询，不与固定查询数结果合并。
+
+```sh
+python -u scripts/queue_selective_scale.py --name a173_one --cases queries/0/0/amp --timed --repeats 3 \
+    --sample_seeds 17 --devices 0 3 4 --points dense/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0 \
+    a1_guided_codescrossblend_4096_first/1/f25 a1_guided_codescrossboth_4096_first/1/f25 \
+    a1_guided_codescrossbothidx_4096_first/1/f25 a1_guided_codesloo_4096_first/1/f25 \
+    a1_guided_codeslooshift_4096_first/1/f25 a1_guided_codeslooblend_4096_first/1/f25 \
+    a1_guided_codeslooboth_4096_first/1/f25 a1_guided_codesloobothidx_4096_first/1/f25 \
+    a1_guided_codesloobase_4096_first/1/f25 a1_guided_codesloolocal_4096_first/1/f25 \
+    a1_guided_codesloolow_4096_first/1/f25 a1_guided_codeslooboth_4096_first/1/bp1250 \
+    a1_guided_codeslooboth_4096_first/1/f50 a1_guided_codeslooshift_4096_first/1/f50 \
+    t1_codessample_first/1/f25 t1_codessample_first/1/f35 t1_codessample_first/1/f45 \
+    t1_codessample_first/1/f50 t1_codessample_first/1/f55 t1_codessample_first/1/f65 \
+    t1_codessample_first/1/f75 t1_codessample_first/1/f85 t1_codessample_first/1/f95
+python scripts/summarize_selective_scale.py --runs a173_one_queries --out s173_queries --references dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0 a1_guided_codescrossblend_4096_first/1/f25
+python scripts/match_selective_scale.py --runs a173_one_queries --out matched_173
+python -u scripts/queue_selective_scale.py --name a173_caps --cases small/8192/0/amp medium/16384/0/amp \
+    long/32768/0/amp --timed --repeats 3 --sample_seeds 17 --devices 1 2 --points dense/1/0 t1_codes_first/1/0 \
+    t1_codeskv_first/1/0 a1_guided_codeslooboth_4096_first/1/f25 a1_guided_codesloobothidx_4096_first/1/f25 \
+    a1_guided_codesloo_4096_first/1/f25 a1_guided_codeslooshift_4096_first/1/f25 \
+    a1_guided_codesloolocal_4096_first/1/f25 a1_guided_codesloolow_4096_first/1/f25 \
+    a1_guided_codeslooboth_4096_first/1/bp1250 a1_guided_codeslooboth_4096_first/1/f50 \
+    a1_guided_codesfast_4096_first/1/f25 a1_guided_codescrossboth_4096_first/1/f25 \
+    a1_guided_codesproject_4096_first/1/f25 t1_codessample_first/1/f25 t1_codessample_first/1/f50 \
+    t1_codessample_first/1/f75 t1_codessample_first/1/f90 t1_codessample_first/1/f95
+python scripts/summarize_selective_scale.py --runs a173_caps_small --out s173caps_small --references dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0
+python scripts/summarize_selective_scale.py --runs a173_caps_medium --out s173caps_medium --references \
+    dense/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0
+python scripts/summarize_selective_scale.py --runs a173_caps_long --out s173caps_long --references dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0
+python scripts/match_selective_scale.py --runs a173_caps_small a173_caps_medium a173_caps_long --out \
+    matched_173caps
+RUNNER=study_selective_channels GPUS=1,2 bash scripts/study_selective.sh a174_channels --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --inner wide
+python scripts/study_selective_channels.py --name a174_channels --summary st174_channels
+RUNNER=study_selective_reserve GPUS=3,4 bash scripts/study_selective.sh a175_candidates --profiles 1/4 1/8 \
+    --sample_seeds 17 71 209 --encoder first --balance_jobs --limit 4096 --inner wide
+python scripts/study_selective_reserve.py --name a175_candidates --summary st175_candidates
+```
