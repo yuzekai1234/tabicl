@@ -11,7 +11,7 @@ from sklearn.utils.validation import check_is_fitted
 
 from tabicl import TabICLClassifier
 from tabicl._model._compact import CompactCache, compact_indices, compact_logits
-from tabicl._model._evidence import VoteIndex
+from tabicl._model._metric import fit_index
 from tabicl._model._reader import ResidualReader
 from tabicl._model._selective import RowMemory, predict_rows
 from tabicl._model._selective_cache import SelectiveCache, storage_bytes
@@ -76,6 +76,11 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
     fp32_columns : bool, default=False
         Keep the target-aware column encoder in full precision when using
         AMP for the row and ICL modules. Also applies to dense fallback.
+    pool_metric : {"angular", "l2", "nca"}, default="angular"
+        Distance for pool=True. "nca" fits diagonal feature weights on
+        labeled support subsets for 16 updates per view. With cache=True
+        that fit happens once, otherwise it is repeated by each predict
+        call. No TabICL parameters are changed.
     """
 
     def __init__(
@@ -92,6 +97,7 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         pool: bool = False,
         memory: str = "rows",
         fp32_columns: bool = False,
+        pool_metric: str = "angular",
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -105,16 +111,19 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
         self.pool = pool
         self.memory = memory
         self.fp32_columns = fp32_columns
+        self.pool_metric = pool_metric
 
     @torch.no_grad()
     def fit(self, X, y) -> SelectiveClassifier:
-        """Fit preprocessing on support only. No model parameters are optimized."""
+        """Fit preprocessing and optional support indexes. TabICL remains frozen."""
         if not isinstance(self.active_rows, int) or self.active_rows < 1 or self.n_estimators < 1:
             raise ValueError("active_rows and n_estimators must be positive integers")
         if self.sampling not in ("stratified", "cells", "conflict", "coverage", "cycle"):
             raise ValueError("Unknown active-row sampling method")
         if self.memory not in ("features", "rows"):
             raise ValueError("Unknown support memory")
+        if self.pool_metric not in ("angular", "l2", "nca") or (not self.pool and self.pool_metric != "angular"):
+            raise ValueError("Expected angular, l2 or nca retrieval with pool enabled for non-default metrics")
         if self.memory == "features" and self.sampling not in ("stratified", "cycle"):
             raise ValueError("Feature memory requires stratified or cycle sampling")
         if not 2 <= len(np.unique(y)) <= 10:
@@ -146,13 +155,13 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
                         ids = compact_indices(y_tensor, self.active_rows, self.sample_seed, self.sampling, offset + i)
                         state = CompactCache.prefill(
                             engine.model_, self._tensor(x), y_tensor, engine.inference_config_, engine.n_classes_,
-                            ids, self.pool,
+                            ids, self.pool, self.pool_metric, self.sample_seed, offset + i,
                         )
                     else:
                         state = SelectiveCache.prefill(
                             engine.model_, engine.reader_, self._tensor(x), y_tensor, engine.inference_config_,
                             self.active_rows, self.sample_seed, engine.mode_ != "reader_all", self.sampling,
-                            view=offset + i, pool=self.pool,
+                            view=offset + i, pool=self.pool, metric=self.pool_metric,
                         )
                     self.caches_[key].append(state)
                 offset += len(xs)
@@ -193,7 +202,8 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
                         y = self._tensor(data[1][i])
                         ids = compact_indices(y, self.active_rows, self.sample_seed, self.sampling, len(outputs))
                         logits = compact_logits(
-                            engine.model_, self._tensor(x), y, engine.inference_config_, engine.n_classes_, ids, self.pool
+                            engine.model_, self._tensor(x), y, engine.inference_config_, engine.n_classes_, ids,
+                            self.pool, self.pool_metric, self.sample_seed, len(outputs),
                         )
                 elif self.caches_:
                     logits = self.caches_[key][i].logits(
@@ -213,7 +223,10 @@ class SelectiveClassifier(ClassifierMixin, BaseEstimator):
                         )
                     if self.pool:
                         n = len(memory.labels)
-                        index = VoteIndex.fit(memory.raw[:n], memory.labels, memory.n_classes)
+                        index = fit_index(
+                            memory.raw[:n], memory.labels, memory.n_classes, self.pool_metric,
+                            self.sample_seed, len(outputs),
+                        )
                         logits = index.lookup(memory.raw[n:]).combine(logits, "pool")
                         del index
                     del memory

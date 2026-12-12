@@ -10,11 +10,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import zlib
 
 import torch
 from torch import Tensor
 
-from ._evidence import Votes, _votes
+from ._evidence import VoteIndex, Votes, _votes
 
 
 # ---- Diagonal metric objective
@@ -126,3 +127,20 @@ class MetricMemory:
                 score = torch.addmm(-norm, query, weighted.T, alpha=2)
                 result.append(_votes(score, self.labels, self.classes, (1, 4, 16, 64)))
             return Votes(torch.cat(result), None)
+
+
+def fit_index(
+    x: Tensor,
+    y: Tensor,
+    classes: int,
+    metric: str,
+    seed: int,
+    view: int,
+) -> VoteIndex | MetricMemory:
+    """Build a view-specific index, matching the research evaluator's varying view seed."""
+    if metric == "angular":
+        return VoteIndex.fit(x, y, classes)
+    if metric not in ("l2", "nca"):
+        raise ValueError("Unknown local evidence metric")
+    view_seed = zlib.crc32(f"{seed}|{view + 1}".encode()) % (2**31)
+    return MetricMemory.fit(x, y, classes, view_seed, steps=16 if metric == "nca" else 0)

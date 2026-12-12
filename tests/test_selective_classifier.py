@@ -126,3 +126,27 @@ def test_selective_precision_policies(tiny_checkpoint, table, mode):
     # Also cover the reverse transition used in the crossed ablation.
     cfg.update_from_dict({"COL_CONFIG": {"use_amp": True}, "ROW_CONFIG": {"use_amp": False}})
     assert np.isfinite(cold.predict_proba(test)).all()
+
+
+@pytest.mark.parametrize("mode", ["features", "rows"])
+@pytest.mark.parametrize("metric", ["l2", "nca"])
+def test_metric_cache_cold_parity(tiny_checkpoint, table, mode, metric):
+    """Exercise real support-only metric updates and reuse across query batches."""
+    x, y, test = table
+    x = pd.concat((x, x), ignore_index=True)
+    y = np.tile(y, 2)
+    cold = SelectiveClassifier(
+        tiny_checkpoint, active_rows=17, sampling="cycle", memory=mode, pool=True, pool_metric=metric,
+        n_estimators=4, device="cpu", sample_seed=17,
+    ).fit(x, y)
+    warm = clone(cold).set_params(cache=True).fit(x, y)
+    expected = cold.predict_proba(test)
+    assert warm.cache_bytes_ > 0
+    np.testing.assert_allclose(expected, warm.predict_proba(test), atol=2e-5)
+    np.testing.assert_allclose(expected[[7]], warm.predict_proba(test.iloc[[7]]), atol=2e-5)
+    for group in warm.caches_.values():
+        for state in group:
+            weights = state.votes.precision
+            assert torch.allclose(weights, torch.ones_like(weights)) == (metric == "l2")
+    with pytest.raises(ValueError, match="metric"):
+        clone(cold).set_params(pool=False).fit(x, y)

@@ -10,6 +10,7 @@ from torch import Tensor
 from ._reader import ReaderCache, ResidualReader
 from ._active import choose_active, cyclic_indices
 from ._evidence import VoteIndex
+from ._metric import MetricMemory, fit_index
 from ._selective import stratified_indices
 from .inference_config import InferenceConfig
 from .kv_cache import KVCache, KVCacheEntry
@@ -29,7 +30,7 @@ class SelectiveCache:
     n_classes: int
     n_features: int
     use_amp: bool
-    votes: VoteIndex | None = None
+    votes: VoteIndex | MetricMemory | None = None
 
     @property
     def storage_bytes(self) -> int:
@@ -62,6 +63,7 @@ class SelectiveCache:
         sampling: str = "stratified",
         view: int = 0,
         pool: bool = False,
+        metric: str = "angular",
     ) -> SelectiveCache:
         """Encode every labeled support, then cache K deep keys and values per layer."""
         if model.training or x.ndim != 2 or y.ndim != 1 or len(x) != len(y):
@@ -85,7 +87,7 @@ class SelectiveCache:
         with torch.autocast(x.device.type, enabled=amp):
             support = model.icl_predictor.prepare_repr_cache(keys.clone(), y[None])
             rows = reader.prefill(model.icl_predictor, support, keys, ids[None], subtract_active, raw=x[None])
-        votes = VoteIndex.fit(x, y, count) if pool else None
+        votes = fit_index(x, y, count, metric, seed, view) if pool else None
         return cls(columns, rows, count, x.size(1), amp, votes)
 
     @torch.no_grad()

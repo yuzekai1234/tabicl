@@ -1,4 +1,4 @@
-"""Training-free control: full shallow feature memory and K expensive support encodings."""
+"""Frozen backbone with full shallow feature memory and K expensive support encodings."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from torch import Tensor
 
 from ._active import cyclic_indices
 from ._evidence import VoteIndex
+from ._metric import MetricMemory, fit_index
 from ._selective import RowMemory, read_context, stratified_indices
 from ._selective_cache import storage_bytes
 from .inference_config import InferenceConfig
@@ -34,6 +35,9 @@ def compact_logits(
     classes: int,
     ids: Tensor,
     pool: bool,
+    metric: str = "angular",
+    seed: int = 0,
+    view: int = 0,
 ) -> Tensor:
     """Cold path. All N raw feature rows remain available to the nearest-neighbor read."""
     n = len(y)
@@ -42,7 +46,7 @@ def compact_logits(
     with torch.autocast(x.device.type, enabled=config.ICL_CONFIG.use_amp):
         out = read_context(model.icl_predictor, m.support[None], m.query[None], classes)[0]
     if pool:
-        votes = VoteIndex.fit(x[:n], y, classes).lookup(x[n:])
+        votes = fit_index(x[:n], y, classes, metric, seed, view).lookup(x[n:])
         out = votes.combine(out, "pool")
     return out
 
@@ -52,7 +56,7 @@ class CompactCache:
     """One ordinary TabICL cache on active rows and optional raw feature memory."""
 
     active: TabICLCache
-    votes: VoteIndex | None
+    votes: VoteIndex | MetricMemory | None
 
     @property
     def storage_bytes(self) -> int:
@@ -74,6 +78,9 @@ class CompactCache:
         classes: int,
         ids: Tensor,
         pool: bool,
+        metric: str = "angular",
+        seed: int = 0,
+        view: int = 0,
     ) -> CompactCache:
         """Encode the selected support rows while retaining the full class vocabulary."""
         if model.training or model.has_cache:
@@ -87,7 +94,7 @@ class CompactCache:
             active.num_classes = classes
         finally:
             model.clear_cache()
-        return cls(active, VoteIndex.fit(x, y, classes) if pool else None)
+        return cls(active, fit_index(x, y, classes, metric, seed, view) if pool else None)
 
     @torch.no_grad()
     def logits(self, model: TabICL, x: Tensor, config: InferenceConfig) -> Tensor:

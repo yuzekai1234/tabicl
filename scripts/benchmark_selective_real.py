@@ -44,7 +44,7 @@ def _new(method: str, args: argparse.Namespace, seed: int):
         return SelectiveClassifier(
             model_path=OFFICIAL if compact else args.ckpt, active_rows=args.k, sampling=args.sampling, sample_seed=seed,
             cache=method.endswith("_cache"), pool=args.pool, memory="features" if compact else "rows", **common,
-            fp32_columns=args.fp32_columns,
+            fp32_columns=args.fp32_columns, pool_metric=args.pool_metric,
         )
     return TabICLClassifier(
         model_path=OFFICIAL, allow_auto_download=False, kv_cache=False if method == "dense" else method,
@@ -107,6 +107,7 @@ def main() -> None:
     p.add_argument("--k", type=int, default=4096)
     p.add_argument("--sampling", choices=("stratified", "cells", "conflict", "coverage", "cycle"), default="stratified")
     p.add_argument("--pool", action="store_true", help="Mix local evidence on the selective paths")
+    p.add_argument("--pool_metric", choices=("angular", "l2", "nca"), default="angular")
     p.add_argument("--max_train", type=int, default=32768)
     p.add_argument("--min_train", type=int, default=10000)
     p.add_argument("--max_features", type=int, default=0)
@@ -128,7 +129,8 @@ def main() -> None:
                    choices=("dense", "reader", "kv", "repr", "reader_cache", "compact", "compact_cache"))
     args = p.parse_args()
     if (not args.name or Path(args.name).name != args.name or args.name in (".", "..")
-            or min(args.k, args.repeats, args.warmup) < 1 or not 0 <= args.shard < args.shards):
+            or min(args.k, args.repeats, args.warmup) < 1 or not 0 <= args.shard < args.shards
+            or (not args.pool and args.pool_metric != "angular")):
         p.error("Invalid configuration")
     args.max_train = args.max_train or None
     args.max_test = args.max_test or None
@@ -142,7 +144,7 @@ def main() -> None:
     rng = random.Random(5531 + args.shard)
     columns = ["dataset", "split", "n", "d", "q", "k", "method", "rep", "amp", "views", "sampling", "pool",
                "fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib", "cache_mib", "repeat_diff",
-               "uncached_diff", "auc", "logloss", "acc", "error", "fp32_columns"]
+               "uncached_diff", "auc", "logloss", "acc", "error", "fp32_columns", "pool_metric"]
     with target.open("x") as fp:
         writer = csv.DictWriter(fp, fieldnames=columns)
         writer.writeheader()
@@ -169,6 +171,7 @@ def main() -> None:
                     record = dict(dataset=name, split=split, n=len(ytr), d=xtr.shape[1], q=len(yte), k=args.k,
                                   method=method, rep=rep, amp=args.amp, views=args.n_estimators, sampling=args.sampling,
                                   pool=args.pool and method.startswith(("reader", "compact")),
+                                  pool_metric=args.pool_metric if method.startswith(("reader", "compact")) else "",
                                   fp32_columns=(args.fp32_columns if method.startswith(("reader", "compact"))
                                                 else args.dense_fp32_columns))
                     try:
