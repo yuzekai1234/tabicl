@@ -13,6 +13,7 @@ from tabicl._model._selective import (
 )
 from tabicl._model.learning import ICLearning
 from tabicl._model._pages import Pages, read_pages
+from tabicl._model._panels import panel_logits
 
 
 @pytest.fixture
@@ -105,3 +106,31 @@ def test_shared_pages(case, k, anchors):
     direct = read_context(p, m.support[pages.rows[route]], m.query[:, None], m.n_classes)[:, 0]
     for batch in (1, 35, 1024):
         torch.testing.assert_close(read_pages(p, m, pages, route, batch), direct)
+
+
+@pytest.mark.parametrize("mode", ["panel", "shuffle", "local_panel", "hybrid_panel"])
+def test_panels_match_dense_at_full_budget(case, mode):
+    """Panel flattening may permute keys, but each query sees exactly one copy of every row."""
+    p, m = case
+    actual = panel_logits(p, m.support[None], m.query[None], 21, 9, mode, m.keys[None])
+    torch.testing.assert_close(actual[0, :, :3], predict_rows(p, m, "full", 21, 9))
+
+
+def test_panels_preserve_all_query_keys(case):
+    """Compare with an explicit reference including a short final panel and gradient flow."""
+    p, m = case
+    support = torch.stack((m.support, m.support.flip(0))).detach().requires_grad_()
+    query = torch.stack((m.query, m.query.flip(0)))
+    k = 8
+    actual = panel_logits(p, support, query, k, 5, "panel")
+    perm = torch.randperm(21, generator=torch.Generator().manual_seed(5))
+    h = support[:, perm]
+    first, last = p.tf_icl.blocks
+    q = first(query, k=h, v=h)
+    parts = [first(h[:, :8]), first(h[:, 8:16]), first(torch.cat((h[:, 16:], h[:, :3]), 1))[:, :5]]
+    h = torch.cat(parts, dim=1)
+    q = last(q, k=h, v=h)
+    expected = p.decoder(p.ln(q) if p.norm_first else q)
+    torch.testing.assert_close(actual, expected)
+    actual.sum().backward()
+    assert torch.isfinite(support.grad).all() and (support.grad.abs().sum(-1) > 0).all()

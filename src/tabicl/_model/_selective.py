@@ -196,6 +196,13 @@ def predict_rows(
     if method in ("landmarks", "rotate"):
         idx = stratified_indices(memory.labels, k, seed)
         return read_with_landmarks(predictor, memory, idx, rotate=method == "rotate")
+    if method in ("panel", "shuffle", "local_panel", "hybrid_panel"):
+        from ._panels import panel_logits
+
+        logits = panel_logits(
+            predictor, memory.support[None], memory.query[None], k, seed, method, memory.keys[None]
+        )
+        return logits[0, :, :memory.n_classes]
     if method in ("pages", "pages_mixed", "dual_pages", "dual_pages_mixed"):
         from ._pages import Pages, read_pages
 

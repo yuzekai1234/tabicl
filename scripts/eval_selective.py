@@ -37,6 +37,7 @@ METHODS = [
     "full", "subset", "shared", "cosine", "baked", "mixed", "dual", "dual_mixed",
     "attn", "attn_mixed", "landmarks", "rotate",
     "pages", "pages_mixed", "dual_pages", "dual_pages_mixed",
+    "panel", "shuffle", "local_panel", "hybrid_panel",
 ]
 
 
@@ -48,6 +49,7 @@ def _clock() -> float:
 
 def _record_config(args: argparse.Namespace, out: Path) -> None:
     files = [Path(__file__), Path(sel.__file__), Path(bench.__file__), args.ckpt]
+    files.extend(sorted(Path(sel.__file__).parent.glob("_*.py")))
     info = {
         "args": vars(args),
         "torch": torch.__version__,
