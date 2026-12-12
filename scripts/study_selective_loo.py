@@ -9,6 +9,8 @@ the support and query sides of the residual. Also condition on all K IDs
 when shuffling omitted labels, preserving every count and the true K labels.
 The full+blend control uses the original N-row logits and the same prior.
 All controls are standalone inference paths for layer accounting only.
+Use --reader fold for the cross-fitted K readout instead of holding out R.
+Use --memory local to exclude the shallow trees for the whole study.
 """
 
 from __future__ import annotations
@@ -99,9 +101,11 @@ def _methods(
         raise ValueError("Use the production AMP policy with zero probe slots")
 
     def fit(labels: Tensor) -> AnchorClassifier:
+        reader = getattr(args, "reader", "loo")
         estimator = AnchorClassifier(
             model_path=anchor.OFFICIAL, active_rows=k, probe_rows=args.limit, feature_groups="repeats",
-            min_class_rows=2048, readout="direct", row_memory="wide", cross_read="loo", prior_shift="both",
+            min_class_rows=2048, readout="direct", row_memory=getattr(args, "memory", "wide"),
+            cross_read=reader, prior_shift="both" if reader == "loo" else True,
             preprocessing="codes", encoder="first", sample_seed=seed, device="cuda:0", use_amp=True, blend=.25,
         )
         plan = AnchorPlan(ids, probes, None, "fixed", None)
@@ -125,7 +129,7 @@ def _methods(
     student = fit(y)
     message = student._message(target, k)
     prior = message.scores[k:]
-    adjusted = prior + student.shallow_shift_
+    adjusted = prior if student.shallow_shift_ is None else prior + student.shallow_shift_
     yield "fullblend", .75 * teacher + .25 * adjusted, dense_cost
     yield "shallow", adjusted, fair._cost(depth=len(dense_cost["calls"]))
     bare = encode(None)
@@ -167,6 +171,8 @@ def main() -> None:
     parser = anchor.parser(POINTS)
     parser.set_defaults(selectors=["sample"], encoder="first")
     parser.add_argument("--limit", type=int, default=4096)
+    parser.add_argument("--reader", choices=("loo", "fold"), default="loo")
+    parser.add_argument("--memory", choices=("wide", "local"), default="wide")
     args = parser.parse_args()
     if args.summary:
         anchor.summarize(args.name, args.summary, _verify)

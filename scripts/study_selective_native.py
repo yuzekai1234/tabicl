@@ -6,7 +6,8 @@ A800, conda tabicl. Example on development only:
     python scripts/study_selective_native.py --name a206_native --summary st206_native
 
 Run the same script with --suites tabarena talent for a locked evaluation.
-Each full baseline and each K mask are shared across paired interventions.
+The default uses R from U. Use --reader fold to fit K logits on complementary
+labels. Add --memory local to exclude trees. Each baseline and each K mask are shared across paired interventions.
 This is an accuracy and layer accounting study. Use queue_selective_transfer.py
 for end-to-end latency of independent estimators.
 """
@@ -234,6 +235,8 @@ def main() -> None:
     p.add_argument("--shards", type=int, default=1)
     p.add_argument("--suites", nargs="+", default=["longdev"], choices=("longdev", "tabarena", "talent"))
     p.add_argument("--min_train", type=int, default=8193)
+    p.add_argument("--reader", choices=("loo", "fold"), default="loo")
+    p.add_argument("--memory", choices=("wide", "local"), default="wide")
     p.add_argument("--max_native", type=int, default=0)
     p.add_argument("--sample_seeds", type=int, nargs="+", default=[17, 71, 209])
     p.add_argument("--profiles", nargs="+", choices=("1/4", "1/2", "1/8"), default=["1/4", "1/2", "1/8"])
