@@ -162,3 +162,22 @@ a114 中把 log(出现次数) 加入注意力分数是已有的比例注意力�
 
 工程实现采用 [PyTorch 的 CUDA Graphs](https://docs.pytorch.org/docs/stable/notes/cuda.html#cuda-graphs)。
 图只在同一次表拟合中复用，计入当次捕获时间。浮点重复不确定性和执行图差异需要分开测试。
+
+## 未选行后验与表示干预
+
+[Scaling Context Down for On-Device Tabular Foundation Models](https://arxiv.org/abs/2611.36830)
+也对 TabICLv2 检查极短上下文，固定 128 行并在笔记本上比较时间和内存。这篇工作
+报告的评判尺度包括是否落在 5 个 AUC 百分点以内。本研究关心明显更小的差距，
+核验相同时间内能处理的分层抽样规模及单表最大退化。不能直接移植其加速数字。
+
+[InducedTFMs](https://arxiv.org/abs/2611.32504) 使用双轴诱导注意力重新设计预训练模型，
+在两个轴上实现线性复杂度。对保留 K 个原始深层键的方案，每层仍有 K(K+Q) 作用对。
+若固定 K/N，把 N 加倍仍会使支持间作用对变为四倍。这里验证的是在实际表长区间的
+常数节约及冻结主干的可用性。倒排索引、排序和浅层树训练也需要独立核算。
+
+[LEACE](https://proceedings.neurips.cc/paper_files/paper/2023/file/d066d21c619d0a78c5b557fa3291a8f4-Paper-Conference.pdf)
+和 [MidSteer](https://proceedings.mlr.press/v306/gaintseva26a.html) 表明，在隐表示上做
+闭式的线性干预、控制概念方向都已有先例。本研究的候选贡献限定为表内的操作。先在真实活跃集以外拟合每行的类别后验，利用活跃集上可识别的共同坐标，把差额写入真实
+支持和查询。每个支持保留预训练的原始标签投影，正式查询独立读取。
+a159、a160 的对照还显示，直接加完整后验与加残差的差距很小。将新颖性放在线性代数
+公式本身缺乏证据，需检查相同几何下的坐标置换、仅输出融合和无校准探针的独立泛化。

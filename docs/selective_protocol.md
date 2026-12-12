@@ -493,6 +493,65 @@ RUNNER=study_selective_duplicates GPUS=0,1,2,3,4,5,6,7 bash scripts/study_select
     4096
 ```
 
+## 后验和真实行写入的复核（a155–160、a163）
+
+此前“训练只使用合成任务”指跨任务共享模型参数。新增的表内监督学习包括距离、轴、
+分裂、浅层标签后验、正则线性投影和校准系数。每张表从该表训练支持重新拟合并计入开销，
+没有跨任务保存这些参数。带有表内拟合的模型不能称为零拟合分类器。测试标签只在评分时使用。
+a155 的标识为 a155_search_queries，汇总名称为 s155_queries。a156、159 用
+`study_selective_fair.py` 汇总，a157、158 用各自脚本，a160 用 `study_selective_anchor.py`。
+加上 `--name` 和 `--summary`，例如 a160_extra 和 st160_extra。a163 需要服务器保留
+a160 的原始 trace。诊断不在复用中间结果的多臂运行上计算速度比。
+
+```sh
+python -u scripts/queue_selective_scale.py --name a155_search --cases queries/0/0/amp --timed --repeats 3 \
+    --sample_seeds 17 --points dense/1/0 kv/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0 \
+    a1_guided_codesalign_4096_first/1/f25 a1_guided_codeswide_4096_first/1/f25 t1_codessample_first/1/bp1250 \
+    t1_codessample_first/1/f25 t1_codessample_first/1/f35 t1_codessample_first/1/f45 \
+    t1_codessample_first/1/f50 t1_codessample_first/1/f55 t1_codessample_first/1/f65 \
+    t1_codessample_first/1/f75 t1_codessample_first/1/f85 t1_codessample_first/1/f95 \
+    a1_guided_codesfast_4096_first/1/bp1250 a1_guided_codessearch_4096_first/1/bp1250 \
+    a1_guided_codesfast_4096_first/1/bp1875 a1_guided_codessearch_4096_first/1/bp1875 \
+    a1_guided_codesfast_4096_first/1/f25 a1_guided_codessearch_4096_first/1/f25 \
+    a1_guided_codesscan_4096_first/1/f25 a1_guided_codessearchidx_4096_first/1/f25 \
+    a1_guided_codesfastidx_4096_first/1/f25 a1_guided_codesalignidx_4096_first/1/f25 \
+    a1_guided_codesfast_4096_first/1/f50 a1_guided_codessearch_4096_first/1/f50
+RUNNER=study_selective_posterior GPUS=3,4,5,6,7 bash scripts/study_selective.sh a156_posterior --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --inner wide
+RUNNER=study_selective_posterior GPUS=3,4,5,6,7 bash scripts/study_selective.sh a156_lite --profiles 1/4 1/8 \
+    1/2 --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --inner none
+RUNNER=study_selective_support_scale GPUS=1,2 bash scripts/study_selective.sh a157_lengths
+RUNNER=study_selective_dual_share GPUS=3,4,5,6,7 bash scripts/study_selective.sh a158_roles --profiles 1/4 1/2 \
+    1/8 --sample_seeds 17 71 209 --selectors floor half most guided --encoder first --balance_jobs --limit \
+    4096 --inner wide
+RUNNER=study_selective_dual_share GPUS=3,4,5,6,7 bash scripts/study_selective.sh a158_extra --profiles 1/4 1/2 \
+    1/8 --sample_seeds 312 873 901 902 903 904 905 906 907 908 --selectors floor guided --encoder first \
+    --balance_jobs --limit 4096 --inner wide
+RUNNER=study_selective_pullback GPUS=0,1,2 bash scripts/study_selective.sh a159_pullback --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --inner wide
+RUNNER=study_selective_probe_free GPUS=0,1,2 bash scripts/study_selective.sh a160_noprobe --profiles 1/4 1/8 \
+    1/2 --sample_seeds 17 71 209 --selectors guided half floor --encoder first --balance_jobs --limit 4096 \
+    --inner wide
+RUNNER=study_selective_probe_free GPUS=3,4,5,6,7 bash scripts/study_selective.sh a160_extra --profiles 1/4 1/8 \
+    1/2 --sample_seeds 312 873 901 902 903 904 905 906 907 908 --selectors guided floor --encoder first \
+    --balance_jobs --limit 4096 --inner wide
+RUNNER=study_selective_probe_free GPUS=0,1,2 bash scripts/study_selective.sh a160_lite --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 --selectors guided floor --encoder first --balance_jobs --limit 4096 --inner none
+```
+
+```sh
+python scripts/summarize_selective_path.py --runs st160_noprobe st160_extra --out st163_project --selector \
+    guided --method alignraw --vs subset baseraw shuffledraw nocolraw liftraw alignblend baseblend
+python scripts/summarize_selective_path.py --runs st160_noprobe st160_extra --out st163_blend --selector \
+    guided --method alignblend --vs subset baseraw shuffledraw nocolblend liftblend alignraw baseblend
+python scripts/summarize_selective_path.py --runs st160_noprobe st160_extra --out st163_floor --selector floor \
+    --method aligndual --vs subset baseraw shuffledraw nocoldual liftdual alignraw basedual
+python scripts/summarize_selective_path.py --runs st158_roles st158_extra --out st163_roles --selector guided \
+    --method alignraw --vs baseraw alignonly baseonly alignlate baselate shallowprior
+python scripts/summarize_selective_path.py --runs st158_roles st158_extra --out st163_posterior --selector \
+    guided --method alignonly --vs baseraw alignraw baseonly alignlate baselate shallowprior
+```
+
 ## 选行、隐状态、图重放与树学习器的对照（a150–154）
 
 a150、a151 和 a154 均用 `study_selective_fair.py` 汇总。
