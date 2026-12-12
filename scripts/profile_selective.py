@@ -10,6 +10,10 @@ Time fixed-precision tiled paths with the same preprocessing. CUDA events
 bracket calls on the current stream. They can include host launch gaps.
 Instrumentation and the separate phase synchronization make these diagnostic
 measurements unsuitable for reporting final end-to-end speedups.
+For a cross-fitted profile add --points t1_codes_first/1/0
+    a1_sample_codesfold_4096_first/1/f25 --caps 0
+The three folded calibration fits share one dictionary. The geometry, bank,
+masked terms and regression times are contained in posterior_fit.
 """
 
 from __future__ import annotations
@@ -37,7 +41,7 @@ from study_selective_anchor import DeepLedger
 from tabicl import TabICLClassifier
 from tabicl._model import _anchor_calibration, _anchor_equality, _anchor_groups, _anchor_order
 from tabicl._model import _anchor_distinct, _anchor_policy, _anchor_posterior, _anchor_selection
-from tabicl._model import _anchor_exclusion, _anchor_ivf, _anchor_metric
+from tabicl._model import _anchor_exclusion, _anchor_fold, _anchor_ivf, _anchor_metric
 from tabicl._model import _partition_plan, _support_value, _tiled_context
 from tabicl._model.interaction import RowInteraction
 from tabicl._sklearn import classifier
@@ -95,6 +99,15 @@ class _Timer:
             ("input_votes", AnchorClassifier, "_extra"),
             ("posterior_fit", _anchor_posterior.OmittedPrior, "fit"),
             ("posterior_read", _anchor_posterior.OmittedPrior, "read"),
+            ("posterior_fit", _anchor_fold.FoldPrior, "fit"),
+            ("posterior_read", _anchor_fold.FoldPrior, "read"),
+            ("geometry", _anchor_fold.FoldGeometry, "fit"),
+            ("bank", _anchor_fold.FoldBank, "build"),
+            ("fold_terms", _anchor_fold.FoldBank, "training"),
+            ("fold_readout", _anchor_fold.FoldReadout, "fit"),
+            ("fold_near", _anchor_fold, "_neighbors"),
+            ("primary", _anchor_fold, "column_scale_gain"),
+            ("self_rank", _anchor_fold, "rank_without_self"),
             ("posterior_write", _anchor_posterior.RowMessage, "__call__"),
             ("projection_fit", _anchor_posterior.Pullback, "fit"),
             ("index", AnchorClassifier, "_build_index"),
@@ -222,7 +235,8 @@ def _summarize(args: argparse.Namespace) -> None:
     med = data.groupby(keys, as_index=False).median(numeric_only=True)
     for part in ("preprocess", "plan", "rows", "columns", "row_transformer", "icl", "routing_dispatch",
                  "selection", "index", "correct", "neighbors", "rank", "readout",
-                 "posterior_fit", "posterior_read", "posterior_write", "projection_fit"):
+                 "posterior_fit", "posterior_read", "posterior_write", "projection_fit",
+                 "geometry", "bank", "fold_terms", "fold_readout"):
         if part in med:
             med[part + "_ratio"] = med[part] / med.cold
     summary = med.groupby(keys[1:], as_index=False).mean(numeric_only=True)
