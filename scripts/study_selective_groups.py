@@ -24,6 +24,7 @@ from study_selective_order import select
 from tabicl._model._anchor_calibration import Calibration, RetrievalCalibration, _center, neighborhood_terms
 from tabicl._model._anchor_groups import RankGroups
 from tabicl._model._anchor_order import ConditionalOrder, reserve
+from tabicl._model._anchor_policy import RULES
 from tabicl._model._routed_search import nearest_keys, score_cells
 from tabicl._model._tiled_context import tiled_logits
 
@@ -93,7 +94,7 @@ def _outputs(args: argparse.Namespace, batch: tuple, trials: list[int]) -> Itera
 
 def main() -> None:
     """Evaluate the same output and input combinations for each choice of anchors."""
-    p = anchor.parser()
+    p = anchor.parser(RULES)
     p.add_argument("--modes", nargs="+", choices=MODES, default=list(MODES))
     p.add_argument("--limit", type=int, default=4096)
     p.add_argument("--penalty", type=float, default=24.)

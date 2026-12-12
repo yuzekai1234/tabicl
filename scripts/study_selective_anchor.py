@@ -327,11 +327,11 @@ def summarize(name: str, out: str) -> None:
     print("Checked", len(measured), "layer traces", sorted(measured.layers.unique()))
 
 
-def parser() -> argparse.ArgumentParser:
+def parser(selectors: tuple = SELECTORS) -> argparse.ArgumentParser:
     """Set common single-context budgets and seed defaults."""
     p = setup._parser()
     p.set_defaults(profiles=["1/4", "1/2", "1/8"], policies=["single"])
-    p.add_argument("--selectors", choices=SELECTORS, nargs="+", default=["sample", "impact"])
+    p.add_argument("--selectors", choices=selectors, nargs="+", default=["sample", "impact"])
     p.add_argument("--small_validation", action="store_true", help="Stress on the original small development tasks")
     p.add_argument("--summary")
     return p

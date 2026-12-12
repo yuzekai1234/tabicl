@@ -20,7 +20,8 @@ from torch import Tensor
 import study_selective_anchor as anchor
 from study_selective_calibration import predict
 from tabicl._model._anchor_calibration import Calibration, RetrievalCalibration
-from tabicl._model._anchor_order import ConditionalOrder, reserve, reserved_selection
+from tabicl._model._anchor_order import ConditionalOrder, reserve
+from tabicl._model._anchor_policy import RULES, AnchorPlan
 
 
 # ---- Choose the probe fold before stratification
@@ -37,8 +38,8 @@ TERMS = {
 def select(view: anchor.View, k: int, seed: int, selection: str, args: argparse.Namespace) -> Tensor:
     """First draw the probe fold, then pick exactly K among the remaining N-P rows."""
     n = len(view.y)
-    ids, _ = reserved_selection(view.x[:n], view.y, view.clf.n_classes_, k, seed, args.limit, selection)
-    return ids
+    plan = AnchorPlan.build(view.x[:n], view.y, view.clf.n_classes_, k, seed, args.limit, selection)
+    return plan.ids
 
 
 def _methods(
@@ -73,7 +74,7 @@ def _outputs(args: argparse.Namespace, batch: tuple, trials: list[int]) -> Itera
 
 def main() -> None:
     """Run a shard with a fixed calibration fold."""
-    p = anchor.parser()
+    p = anchor.parser(RULES)
     p.add_argument("--limit", type=int, default=4096)
     p.add_argument("--penalty", type=float, default=24.)
     p.add_argument("--adapt", type=int, default=16)
