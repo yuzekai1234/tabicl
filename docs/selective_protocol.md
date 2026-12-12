@@ -1055,3 +1055,64 @@ RUNNER=study_selective_reserve GPUS=3,4 bash scripts/study_selective.sh a175_can
     --sample_seeds 17 71 209 --encoder first --balance_jobs --limit 4096 --inner wide
 python scripts/study_selective_reserve.py --name a175_candidates --summary st175_candidates
 ```
+
+## 同一批真实行的可学习门控、资源与检索项（a176–181）
+
+先准备长先验的 `rars_long02_rows` 及其对应原始先验。服务器缓存放在
+`/data/yzk/tableicl/graph_enc/rars_<缓存名>`。每次训练使用独立且不存在的目录，
+运行前确认已取得训练授权。a176_gate 是早先中断的残留缓存，
+下列命令明确使用通过校验的 a176b_gate。复跑需要同时更换输入、输出和下游权重名称。
+先验证 2 步，再运行短训与真实迁移。不要重用 checkpoint 目录。非交互运行用 tmux。
+
+```sh
+GPUS=0 bash scripts/cache_selective_gate.sh a176_smoke 1 1
+GPUS=0,3,4,5,6,7 bash scripts/cache_selective_gate.sh a176b_gate 192 6
+GPUS=1,2 CACHE=a176_smoke STEPS=2 VAL_STEPS=1 bash scripts/train_selective_gate.sh a177_smoke 0 0
+GPUS=0,1,2,3,4,5,6,7 CACHE=a176b_gate STEPS=192 SAVE=96 VAL_STEPS=6 bash scripts/train_selective_gate.sh \
+    a177_gate 0 0
+GPUS=0,1,2,3,4,5,6,7 CACHE=a176b_gate STEPS=192 SAVE=96 VAL_STEPS=6 bash scripts/train_selective_gate.sh \
+    a177_joint 2 0.1
+```
+
+`a178_test` 使用四个冻结快照。以实际调用的 ICL 副本核算全部深层行。
+对齐同 ID 和空探针后复核成对收益。a179 仅用随机数据，a180 和 a181 只使用开发表。
+
+```sh
+RUNNER=study_selective_gate GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a178_test --profiles 1/4 1/2 \
+    1/8 --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --grid --weights \
+    a177_gate/96 a177_gate/192 a177_joint/96 a177_joint/192
+python scripts/study_selective_gate.py --name a178_test --summary st178_test
+RUNNER=study_selective_gate GPUS=4,5,6,7 bash scripts/study_selective.sh a178_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --weights a177_gate/192 \
+    a177_joint/192 --max_train 16384
+python scripts/study_selective_gate.py --name a178_medium --summary st178_medium
+RUNNER=study_selective_gate GPUS=4,5,6,7 bash scripts/study_selective.sh a178_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --weights a177_gate/192 \
+    a177_joint/192 --max_train 8192
+python scripts/study_selective_gate.py --name a178_short --summary st178_short
+RUNNER=study_selective_gate GPUS=4,5,6,7 bash scripts/study_selective.sh a178_val --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --selectors floor --encoder first --weights a177_gate/192 a177_joint/192 \
+    --small_validation
+python scripts/study_selective_gate.py --name a178_val --summary st178_val
+python scripts/summarize_selective_path.py --runs st178_test --out st178_testaudit --selector floor --method \
+    fixeddual --vs a177gates192gatedual a177joints192jointdual a177joints192headdual a177joints192gatedual \
+    basedual fixedshift fixedraw
+python scripts/summarize_selective_path.py --runs st178_medium --out st178_mediumaudit --selector floor \
+    --method fixeddual --vs a177gates192gatedual a177joints192jointdual a177joints192headdual \
+    a177joints192gatedual basedual fixedshift fixedraw
+python scripts/summarize_selective_path.py --runs st178_short --out st178_shortaudit --selector floor --method \
+    fixeddual --vs a177gates192gatedual a177joints192jointdual a177joints192headdual a177joints192gatedual \
+    basedual fixedshift fixedraw
+python scripts/summarize_selective_path.py --runs st178_val --out st178_valaudit --selector floor --method \
+    fixeddual --vs a177gates192gatedual a177joints192jointdual a177joints192headdual a177joints192gatedual \
+    basedual fixedshift fixedraw
+RUNNER=study_selective_stress GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a179_stress
+GPUS=0,1,2,3 bash scripts/profile_selective.sh a180_cost --caps 0 --train_caps 8192 16384 32768 0 --reps 3 \
+    --points t1_codes_first/1/0 a1_guided_codeslooboth_4096_first/1/f25 a1_guided_codesloolow_4096_first/1/f25 \
+    a1_guided_codesloolocal_4096_first/1/f25 a1_guided_codeslooboth_4096_first/1/f50 \
+    a1_guided_codeslooboth_4096_first/1/bp1250
+python scripts/profile_selective.py --name a180_cost --summary c180_cost
+RUNNER=study_selective_families GPUS=4,5,6,7 bash scripts/study_selective.sh a181_parts --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs
+python scripts/study_selective_families.py --name a181_parts --summary st181_parts
+```
