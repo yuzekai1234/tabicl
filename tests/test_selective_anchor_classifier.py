@@ -266,3 +266,34 @@ def test_floor_benchmark_point_and_cycle_validation(monkeypatch, tiny):
     for bad in (dict(min_class_rows=-1), dict(representation="bad")):
         with pytest.raises(ValueError):
             clone(base).set_params(**bad).fit(x, y)
+
+def test_common_resident_model_preserves_table_independence(monkeypatch, tiny):
+    from tabicl import TabICLClassifier
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import benchmark_selective_scale as scale
+
+    args = Namespace(target=8192, ckpt=tiny, seed=42)
+    _, cfg = scale._resolve(args, "a1_guided_hybrid_4096_first/1/bp1250", 401, "amp")
+    assert cfg.k == 51
+    rng = np.random.default_rng(433)
+    x = rng.standard_normal((239, 4))
+    y = rng.integers(0, 3, size=224)
+    subset = AnchorClassifier(tiny, 80, "guided", min_class_rows=32, representation="hybrid", device="cpu")
+    base = TabICLClassifier(model_path=tiny, n_estimators=1, device="cpu", use_amp=False, allow_auto_download=False)
+    cases = [base, subset, clone(base).set_params(kv_cache="kv"), clone(subset).set_params(cache="index")]
+    ref = [clone(t).fit(x[:224], y).predict_proba(x[224:]) for t in cases]
+    original = TabICLClassifier._load_model
+    with scale._resident(True, tiny, "cpu"):
+        trained = []
+        for case, expected in zip(cases, ref):
+            est = clone(case).fit(x[:224], y)
+            engine = getattr(est, "engine_", est)
+            trained.append(engine)
+            np.testing.assert_allclose(est.predict_proba(x[224:]), expected, atol=3e-5)
+        assert len({id(t.model_) for t in trained}) == 1
+        assert len({id(t.ensemble_generator_) for t in trained}) == len(cases)
+        with pytest.raises(ValueError):
+            clone(base).set_params(model_path=tiny.with_name("missing.ckpt")).fit(x[:224], y)
+    assert TabICLClassifier._load_model is original
+    with scale._resident(False, tiny, "cpu"):
+        assert TabICLClassifier._load_model is original

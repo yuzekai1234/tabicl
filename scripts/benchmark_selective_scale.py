@@ -10,11 +10,17 @@ f75 means roughly .75*N support slots split among G contexts, with K
 rounded up. "pa" chooses the smallest power of two giving N/G <= --target.
 "p4" forces four regions. Actual slots and context counts are exported.
 Use --timed for one warmup plus interleaved cold/cache observations.
+Use --preloaded to retain a single on-device model across fits for ALL
+methods. In those runs cold_ms means first fit+prediction after weights
+are resident. Never combine the two timing policies. A bp1250 budget is
+exactly one eighth of the support size, rounded up.
 """
 
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
+from contextlib import contextmanager
 import csv
 import hashlib
 import itertools
@@ -25,6 +31,7 @@ import random
 import re
 import time
 import traceback
+from unittest.mock import patch
 import warnings
 
 import numpy as np
@@ -34,6 +41,7 @@ import torch
 import eval_clf as bench
 from _selective_splits import LONGDEV
 from benchmark_selective_real import ANCHORS, OFFICIAL, RESULTS, SINGLE, SUBSETS, TILED, _measure, _new, _points
+from tabicl import TabICLClassifier
 from tabicl.selective import AnchorClassifier, AnchorEnsembleClassifier, PartitionClassifier
 
 
@@ -47,7 +55,7 @@ MODES = {
     "protected": (True, True, True),
 }
 COLUMNS = [
-    "suite", "dataset", "family", "strict_source", "split", "row_key", "seed", "sample_seed", "precision",
+    "suite", "dataset", "family", "strict_source", "split", "row_key", "seed", "sample_seed", "precision", "preloaded",
     "point", "method", "rep", "n", "d", "q", "classes", "views", "k", "actual_views", "contexts",
     "support_slots", "unique_support", "probes", "fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib",
     "cache_mib", "repeat_diff", "auc", "logloss", "acc", "brier", "ece", "tail_count", "tail_logloss", "error",
@@ -136,11 +144,12 @@ def _resolve(args: argparse.Namespace, point: str, n: int, mode: str) -> tuple[s
             raise ValueError("Unsupported number of partition contexts")
     elif method.startswith("regions"):
         groups = 4
-    if budget.startswith("f"):
-        percent = int(budget[1:])
-        if not 0 < percent <= 200 or (groups == 1 and method not in SUBSETS and method not in ANCHORS):
+    if budget.startswith(("f", "bp")):
+        units = 10000 if budget.startswith("bp") else 100
+        fraction = int(budget[2:] if units == 10000 else budget[1:])
+        if not 0 < fraction <= 2 * units or (groups == 1 and method not in SUBSETS and method not in ANCHORS):
             raise ValueError("Fractional budgets require a selective method")
-        k = math.ceil(n * percent / (100 * groups))
+        k = math.ceil(n * fraction / (units * groups))
     else:
         k = int(budget)
     if k >= n:
@@ -196,6 +205,7 @@ def _run(args: argparse.Namespace, task: dict, batch: tuple, writer: csv.DictWri
     classes = np.unique(np.concatenate((ytr, yte)))
     assignment = _key(args.suite, name, split, tr, te)
     base = dict(suite=args.suite, dataset=name, split=split, n=n, q=q, d=d, classes=len(np.unique(ytr)),
+                preloaded=args.preloaded,
                 family=task["family"], strict_source=task["strict_source"], row_key=assignment, seed=args.seed)
     print(name, split, f"{n}+{q}x{d}", flush=True)
     errors = 0
@@ -234,6 +244,33 @@ def _run(args: argparse.Namespace, task: dict, batch: tuple, writer: csv.DictWri
 
 
 # ---- Shard entry point
+@contextmanager
+def _resident(enabled: bool, path: Path, device: str = "cuda:0") -> Iterator[None]:
+    """Share only evaluation weights in this single-worker process, never fitted table state."""
+    if not enabled:
+        yield
+        return
+    owner = TabICLClassifier(model_path=path, allow_auto_download=False, device=device)
+    owner._load_model()
+    owner.model_.to(device)
+    if torch.device(device).type == "cuda":
+        torch.cuda.synchronize(device)
+
+    def attach(estimator: TabICLClassifier) -> None:
+        if (estimator.model_path is None or Path(estimator.model_path) != path
+                or estimator.device_ != torch.device(device) or owner.model_.training):
+            raise ValueError("Resident benchmark must use one checkpoint and device for every fit")
+        estimator.model_ = owner.model_
+        estimator.model_path_ = owner.model_path_
+        estimator.model_config_ = owner.model_config_.copy()
+
+    versions = [p._version for p in owner.model_.parameters()]
+    with patch.object(TabICLClassifier, "_load_model", attach):
+        yield
+    if versions != [p._version for p in owner.model_.parameters()]:
+        raise RuntimeError("A benchmark changed resident weights")
+
+
 def _fingerprint(args: argparse.Namespace, jobs: list[dict]) -> dict:
     paths = [Path(__file__), Path(bench.__file__), OFFICIAL, RESULTS / args.catalog / "tables.csv",
              ROOT / "scripts/benchmark_selective_real.py", ROOT / "scripts/eval_selective.py"]
@@ -268,8 +305,12 @@ def main() -> None:
     p.add_argument("--target", type=int, default=8192, help="Maximum rows per region at f100 with auto G")
     p.add_argument("--modes", nargs="+", choices=MODES, default=["fp32"])
     p.add_argument("--timed", action="store_true")
+    p.add_argument("--preloaded", action="store_true", help="Reuse the same frozen weights across every timed fit")
     p.add_argument("--repeats", type=int, default=3, help="Repetitions per seed, excluding warmup, with --timed")
     args = p.parse_args()
+    if (args.preloaded and (not args.timed or args.ckpt != OFFICIAL or
+                           any(s.startswith("reader") for s in args.points))):
+        p.error("Resident timing only supports the shared official checkpoint")
     if (not all(re.fullmatch("[A-Za-z0-9_-]+", label) for label in (args.name, args.catalog))
             or not 0 <= args.shard < args.shards or min(args.min_train, args.target, args.tabarena_repeats,
                                                        args.repeats) < 1
@@ -286,7 +327,7 @@ def main() -> None:
     start, errors, count = time.perf_counter(), 0, 0
     with path.with_suffix(".json").open("x") as fp:
         json.dump(_fingerprint(args, jobs), fp, indent=2, default=str)
-    with path.open("x", newline="") as fp:
+    with _resident(args.preloaded, OFFICIAL), path.open("x", newline="") as fp:
         writer = csv.DictWriter(fp, fieldnames=COLUMNS)
         writer.writeheader()
         for task in jobs:

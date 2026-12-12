@@ -86,6 +86,8 @@ def _cases(args: argparse.Namespace) -> list[tuple]:
             ]
             if args.timed:
                 cmd.append("--timed")
+            if getattr(args, "preloaded", False):
+                cmd.append("--preloaded")
             costs.append((work * (2.5 if mode == "fp32" else 1.), name, shard, cmd))
     return sorted(costs, key=lambda t: -t[0])
 
@@ -100,9 +102,13 @@ def main() -> None:
     p.add_argument("--sample_seeds", type=int, nargs="+", default=[17])
     p.add_argument("--repeats", type=int, default=3)
     p.add_argument("--timed", action="store_true")
+    p.add_argument("--preloaded", action="store_true", help="Exclude loading and reuse weights for all timed fits")
+    p.add_argument("--devices", type=int, nargs="+", choices=range(8), default=list(range(8)),
+                   help="Only schedule tasks on these physical A800 indices")
     args = p.parse_args()
     if (not re.fullmatch("[a-zA-Z0-9_-]+", args.name) or len(set(args.points)) != len(args.points)
-            or args.repeats < 1 or len(set(args.sample_seeds)) != len(args.sample_seeds)):
+            or args.repeats < 1 or len(set(args.sample_seeds)) != len(args.sample_seeds)
+            or len(set(args.devices)) != len(args.devices) or args.preloaded and not args.timed):
         p.error("Invalid experiment name or duplicate grid")
     cases = _cases(args)
     root = LOGS / args.name
@@ -116,8 +122,8 @@ def main() -> None:
             (LOGS / name).mkdir(exist_ok=False)
         for case in cases:
             queue.put(case)
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            workers = [pool.submit(_worker, i, queue) for i in range(8)]
+        with ThreadPoolExecutor(max_workers=len(args.devices)) as pool:
+            workers = [pool.submit(_worker, i, queue) for i in args.devices]
             for worker in workers:
                 worker.result()
         code = 0

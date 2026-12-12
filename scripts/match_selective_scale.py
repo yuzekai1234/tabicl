@@ -120,7 +120,8 @@ def main() -> None:
         frame, metadata[name] = _read(name)
         pairs = _match(frame)
         tables, summary = _summarize(pairs)
-        files.append([df.assign(run=name) for df in (pairs, tables, summary)])
+        resident = metadata[name]["args"].get("preloaded", False)
+        files.append([df.assign(run=name, preloaded=resident) for df in (pairs, tables, summary)])
     dst = RESULTS / args.out
     dst.mkdir(exist_ok=False)
     for tag, frames in zip(("pairs", "tables", "summary"), zip(*files)):

@@ -72,6 +72,8 @@ def _read(run: str) -> tuple[pd.DataFrame, dict]:
 def _validate(raw: pd.DataFrame, args: dict) -> pd.DataFrame:
     """Check the declared cross product and collapse only timing repetitions."""
     timed = args["timed"]
+    if "preloaded" in args and ("preloaded" not in raw or not (raw.preloaded == args["preloaded"]).all()):
+        raise ValueError("Inconsistent resident model policy")
     anchors = raw.method.str.startswith(("a1_", "am_", "ash_", "acy_"))
     if "probes" not in raw and not anchors.any():
         raw = raw.assign(probes=0)
@@ -125,7 +127,7 @@ def _validate(raw: pd.DataFrame, args: dict) -> pd.DataFrame:
     df["single_states"] = (states / (df.n + df.q)).where(single)
     df["single_pairs"] = (df.single_states * df.slots).where(single)
     # All views below execute every query. Region-based query routing is excluded.
-    all_queries = df.method.str.startswith(("a1_", "am_", "ash_", "acy_", "av_")) | df.method.isin(["dense", "kv"])
+    all_queries = df.method.str.startswith(("a1_", "am_", "ash_", "acy_", "av_")) | df.method.isin(["dense", "kv", "repr"])
     state_total = (df.support_slots + df.contexts * df.q + df.probes) / (df.n + df.q)
     df["states_per_dense_view"] = state_total.where(all_queries)
     df["pairs_per_dense_view"] = (state_total * df.slots / df.contexts).where(all_queries)
@@ -243,7 +245,9 @@ def main() -> None:
     root = RESULTS / args.out
     root.mkdir(exist_ok=False)
     for name, frame in (("pairs", pairs), ("tables", table), ("summary", summary)):
-        frame.to_csv(root / f"{name}.csv", index=False, mode="x")
+        frame.assign(preloaded=headers[0]["args"].get("preloaded", False)).to_csv(
+            root / f"{name}.csv", index=False, mode="x",
+        )
     with (root / "config.json").open("x") as fp:
         json.dump(dict(args=vars(args), inputs=headers), fp, indent=2)
     print(f"Saved {len(summary)} summaries for {len(table[TABLE].drop_duplicates())} tables under {root}")
