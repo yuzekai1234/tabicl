@@ -33,6 +33,7 @@ from tabicl._model import _selective as sel
 from tabicl._model._active import cyclic_indices
 from tabicl._model._evidence import VoteIndex
 from tabicl._model._feature_reader import FeatureReader
+from tabicl._model._rank_memory import RankMemory
 
 DATA = Path("/data/yzk/tableicl")
 OFFICIAL = DATA / "checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
@@ -60,6 +61,8 @@ METHODS += [f"{prefix}_{rule}" for prefix in ("active", "reader", "reader_learne
             for rule in ("cells", "coverage", "conflict")]
 METHODS += [f"{prefix}_{rule}" for prefix in ("raw", "cal", "center")
             for rule in ("pages", "pages_mixed", "blend", "blend_global")]
+RANK_RULES = {f"{m}_cycle_{r}": r for m in ("subset", "reader") for r in ("rank", "guided", "guided_raw")}
+METHODS += list(RANK_RULES)
 
 
 # ---- Clock and run identity
@@ -138,6 +141,8 @@ def _predict(
                                else sel.stratified_indices(memory.labels, k, view_seed))
                         chosen = _subset(clf, x, y, idx)
                         base_method = "full"
+                    if method in RANK_RULES and method.startswith("reader_"):
+                        base_method = "reader_cycle"
                     if method == "cycle_pool":
                         base_method = "cycle"
                     if method in ("reader_features", "reader_uniform") and k < len(y):
@@ -168,6 +173,10 @@ def _predict(
                             )
                         if method in ("cycle_pool", "subset_pool", "subset_cycle_pool") and k < len(y):
                             bank = VoteIndex.fit(x[:len(y)], y, clf.n_classes_)
+                            pred = bank.lookup(x[len(y):]).combine(pred, "pool")
+                            del bank
+                        if method in RANK_RULES and k < len(y):
+                            bank = RankMemory.fit(x[:len(y)], y, clf.n_classes_, view_seed, RANK_RULES[method])
                             pred = bank.lookup(x[len(y):]).combine(pred, "pool")
                             del bank
                     elapsed[task] += _clock() - start
