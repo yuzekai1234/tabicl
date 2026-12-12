@@ -78,3 +78,22 @@ def test_tiled_rows_reject_unknown_precision_or_training():
         tiled_rows(model, x, y, config, "unsupported")
     with pytest.raises(ValueError):
         tiled_rows(model.train(), x, y, config)
+
+@pytest.mark.parametrize("grouping", [False, "same", "valid"])
+def test_added_groups_do_not_change_raw_membership(grouping):
+    model, config, x, y, _ = _toy("cpu", grouping)
+    original = model.col_embedder.feature_grouping(x)
+    extra = torch.randn(*x.shape[:2], 2, original.size(3))
+    seen = []
+    handle = model.col_embedder.in_linear.register_forward_pre_hook(lambda module, args: seen.append(args[0]))
+    try:
+        logits = tiled_logits(model, x, y, config, 3, cell_limit=350, extra_groups=extra)
+    finally:
+        handle.remove()
+    groups = torch.cat(seen, 1).transpose(1, 2)
+    torch.testing.assert_close(groups, torch.cat((original, extra), 2))
+    extra[:, -1] = -91.
+    changed = tiled_logits(model, x, y, config, 3, cell_limit=350, extra_groups=extra)
+    torch.testing.assert_close(changed[:, :-1], logits[:, :-1])
+    with pytest.raises(ValueError, match="feature groups"):
+        tiled_logits(model, x, y, config, 3, extra_groups=extra[:, :-1])

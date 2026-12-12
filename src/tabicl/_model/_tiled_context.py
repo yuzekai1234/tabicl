@@ -54,6 +54,7 @@ def tiled_rows(
     config: InferenceConfig,
     precision: str = "inherit",
     cell_limit: int = 1 << 19,
+    extra_groups: Tensor | None = None,
 ) -> Tensor:
     """Encode equal-sized contexts on the current device without automatic offload.
 
@@ -75,6 +76,9 @@ def tiled_rows(
         Maximum cells per temporary attention tile when a complete column
         and a complete row each fit. The result and the input still have
         to fit on the device. There is no automatic disk or CPU offload.
+    extra_groups : Tensor, optional
+        Extra groups of shape (batch, rows, groups, group_width), appended
+        after raw feature grouping. Raw group membership remains unchanged.
     """
     col, row = model.col_embedder, model.row_interactor
     if (model.training or not col.target_aware or col.affine or not model.max_classes or precision not in PRECISIONS
@@ -84,6 +88,11 @@ def tiled_rows(
     if precision == "inherit":
         precision = "amp" if config.COL_CONFIG.use_amp else "fp32"
     groups = col.feature_grouping(x)
+    if extra_groups is not None:
+        if (extra_groups.ndim != 4 or extra_groups.shape[:2] != groups.shape[:2]
+                or extra_groups.size(3) != groups.size(3) or extra_groups.device != x.device):
+            raise ValueError("Additional feature groups must match the original rows and group width")
+        groups = torch.cat((groups, extra_groups.to(groups.dtype)), dim=2)
     batch, length, width = groups.shape[:3]
     cls = row.num_cls
     tile = max(1, cell_limit // (batch * length))
@@ -117,11 +126,12 @@ def tiled_logits(
     classes: int,
     precision: str = "inherit",
     cell_limit: int = 1 << 19,
+    extra_groups: Tensor | None = None,
 ) -> Tensor:
     """Use the standard ICL head after fixed-size encoder tiles."""
     if not 2 <= classes <= model.max_classes or x.size(1) <= y.size(1):
         raise ValueError("Expected at least one query and a native class count")
-    rows = tiled_rows(model, x, y, config, precision, cell_limit)
+    rows = tiled_rows(model, x, y, config, precision, cell_limit, extra_groups)
     k = y.size(1)
     with torch.autocast(x.device.type, enabled=config.ICL_CONFIG.use_amp):
         support = model.icl_predictor.prepare_repr_cache(rows[:, :k].clone(), y)

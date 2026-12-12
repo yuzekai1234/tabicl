@@ -1,0 +1,81 @@
+"""Read a disjoint omitted row bank into groups consumed by the pretrained column encoder.
+
+Raw TabICL groups are formed first. Each additional group is one vector per
+class (one contrast for binary targets) containing several ordered evidence
+scales. Every token corresponds to a column group on an existing row. No new
+support positions, attention masks, deep labels or learned weights are added.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import torch
+from torch import Tensor
+
+from ._anchor_calibration import _rank_terms
+from ._anchor_memory import _complement
+from ._anchor_order import ConditionalOrder
+from ._axis_regions import column_scale_gain
+from ._rank_memory import _bounds
+
+
+# ---- Disjoint, training-only source
+@dataclass
+class RankGroups:
+    """An input feature source whose values never depend on anchor or probe labels."""
+
+    x: Tensor
+    y: Tensor
+    classes: int
+    order: ConditionalOrder
+    seed: int
+
+    @classmethod
+    @torch.no_grad()
+    def fit(
+        cls, x: Tensor, y: Tensor, classes: int, ids: Tensor, probes: Tensor, seed: int,
+    ) -> RankGroups:
+        """Fit only on U = supports minus K anchors and P calibration queries."""
+        used = torch.cat((ids, probes))
+        if (len(used) >= len(y) or used.unique().numel() != len(used) or not len(ids)
+                or x.ndim != 2 or y.shape != (len(x),)):
+            raise ValueError("Need disjoint anchors, calibration and a nonempty remaining bank")
+        rows = _complement(used[None], len(y))[0]
+        x, y = x[rows], y[rows]
+        first = int(column_scale_gain(x, y, classes, seed)[1].argmax())
+        return cls(x, y, classes, ConditionalOrder.fit(x, y, classes, seed, first), seed)
+
+    @torch.no_grad()
+    def retrieve(self, x: Tensor, k: int, width: int, mode: str) -> Tensor:
+        """Form K-normalized local evidence for existing K, P and Q rows."""
+        if not 0 < k <= len(x) or width < 1:
+            raise ValueError("Invalid group or context shape")
+        y = self.y
+        gen = torch.Generator(device=x.device).manual_seed(self.seed + 7)
+        if mode == "shuffle":
+            y = y[torch.randperm(len(y), generator=gen, device=y.device)]
+        c = self.classes if self.classes > 2 else 1
+        if mode == "zero":
+            return x.new_zeros(1, len(x), c, width)
+        if mode == "code":
+            j = self.order.first
+            values = self.x[:, j].reshape(1, -1).contiguous().sort().values
+            left, right = _bounds(values, x[:, j:j + 1])
+            random = torch.randn(2 * len(self.x) + 1, c, width, generator=gen, device=x.device)
+            data = random[(left + right)[0]]
+        else:
+            if mode in ("axis", "shuffle"):
+                terms = _rank_terms(self.x, y, x, self.classes, self.order.first)
+            elif mode == "pair":
+                terms = self.order.terms(self.x, y, x, self.classes)
+            elif mode == "joint":
+                axis = _rank_terms(self.x, y, x, self.classes, self.order.first)
+                pair = self.order.terms(self.x, y, x, self.classes)
+                terms = {"a": axis["axis8"], "b": axis["axis32"], "p": pair["pair8"], "q": pair["pair32"]}
+            else:
+                raise ValueError("Unknown grouping rule")
+            values = list(terms.values())
+            data = torch.stack([values[i % len(values)][:, -c:] for i in range(width)], -1)
+        std, mean = torch.std_mean(data[:k], dim=0, correction=0)
+        return ((data - mean) / std.clamp_min(1e-4)).clamp(-6, 6)[None]
