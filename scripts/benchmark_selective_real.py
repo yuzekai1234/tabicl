@@ -31,6 +31,9 @@ import eval_clf as bench
 from _selective_splits import SUITES, iter_tables
 from eval_selective import OFFICIAL, RESULTS
 from tabicl import TabICLClassifier
+from tabicl._model._active import cyclic_indices
+from tabicl._model._metric import MetricMemory
+from tabicl._model._support_value import _contest, row_value
 from tabicl._model._selective_cache import storage_bytes
 from tabicl._model._tiled_context import PRECISIONS
 from tabicl._model._partition_plan import GEOMETRIES, SELECTIONS
@@ -47,12 +50,43 @@ TILED = {
     for thinning in SELECTIONS for suffix in ("" if thinning == "random" else f"_{thinning}",)
 }
 TILED.update({f"t1_dense_{encoder}": (1, "soft", encoder, "pca", "random") for encoder in PRECISIONS})
+SUBSETS = {
+    f"t1_{kind}_{encoder}": (1, "soft", encoder, "pca", thinning)
+    for kind, thinning in (("sample", "random"), ("impact", "value")) for encoder in PRECISIONS
+}
+TILED.update(SUBSETS)
 REGIONS = ("regions", "regions_cache")
 SINGLE = {
     f"p{g}_{rule}_{policy}{cache}": (g, rule, policy)
     for g in (2, 4, 8, 16, 32, 64, 128) for rule in ("plain", "cover", "exchange")
     for policy in ("soft", "hard", "top2", "mass90") for cache in ("", "_cache", "_pack")
 }
+
+
+class _SampledControl(PartitionClassifier):
+    """Single contiguous deep context, with the same full-table preprocessing.
+
+    This speed control performs no routing. It keeps only K normalized rows
+    for the neural network and never computes a useless neighborhood index
+    for the stratified sample. It uses the unpartitioned tiled implementation.
+    """
+
+    @torch.no_grad()
+    def fit(self, X, y):
+        if self.active_rows < len(y) or self.cache or self.encoder == "standard":
+            raise ValueError("The sampled baseline needs the cold, unpartitioned tiled path")
+        super().fit(X, y)
+        labels = self.labels_.long()
+        ids = cyclic_indices(labels, self.sample_rows, self.sample_seed, 0)
+        if self.thinning == "value":
+            classes = self.engine_.n_classes_
+            bank = MetricMemory.fit(self.support_, labels, classes, self.sample_seed, steps=0)
+            values = row_value(bank.bank, labels, classes, "value", self.sample_seed)
+            ids = _contest(labels, ids, values, self.sample_seed + 17)
+        self.support_ = self.support_[ids]
+        self.labels_ = self.labels_[ids]
+        self.support_slots_ = self.unique_support_ = len(ids)
+        return self
 
 
 def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace]]:
@@ -64,7 +98,7 @@ def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace
         method, v, k = spec.split("/")
         selective = method.startswith(("compact", "reader")) or method in REGIONS or method in SINGLE
         if method in TILED:
-            selective = TILED[method][0] != 1
+            selective = TILED[method][0] != 1 or method in SUBSETS
         config = copy.copy(args)
         config.n_estimators, config.k = int(v), int(k)
         if method in REGIONS:
@@ -91,12 +125,16 @@ def _new(method: str, args: argparse.Namespace, seed: int):
     if method in TILED:
         groups, policy, encoder, geometry, thinning = TILED[method]
         common.pop("n_estimators")
-        return PartitionClassifier(
+        cls = _SampledControl if method in SUBSETS else PartitionClassifier
+        result = cls(
             model_path=OFFICIAL, active_rows=args.k if groups > 1 else 2**62, n_regions=max(2, groups),
             allocation="cover", routing=policy, encoder=encoder, sample_seed=seed, context_batch_size=groups,
             geometry=geometry, thinning=thinning,
-            fp32_columns=args.fp32_columns if groups > 1 else args.dense_fp32_columns, **common,
+            fp32_columns=args.fp32_columns if groups > 1 or method in SUBSETS else args.dense_fp32_columns, **common,
         )
+        if method in SUBSETS:
+            result.sample_rows = args.k
+        return result
     if method in SINGLE:
         groups, allocation, routing = SINGLE[method]
         common.pop("n_estimators")
@@ -253,7 +291,7 @@ def main() -> None:
                     method, cfg = points[point]
                     selective = method.startswith(("reader", "compact")) or method in REGIONS or method in SINGLE
                     if method in TILED:
-                        selective = TILED[method][0] != 1
+                        selective = TILED[method][0] != 1 or method in SUBSETS
                     record = dict(dataset=name, split=split, n=len(ytr), d=xtr.shape[1], q=len(yte), k=cfg.k,
                                   method=method, point=point, rep=rep, amp=args.amp, views=cfg.n_estimators,
                                   sampling=cfg.sampling if selective else "",

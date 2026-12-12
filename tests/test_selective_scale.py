@@ -71,3 +71,26 @@ def test_workers_assign_whole_tasks_to_exactly_one_device(scale, tmp_path, monke
     cfg["datasets"] = ["t5"]
     with pytest.raises(ValueError, match="unavailable"):
         scale._work(Namespace(**cfg, shard=0))
+
+@pytest.mark.parametrize("method", ["sample", "impact"])
+def test_matched_tiled_single_context(scale, tmp_path, method):
+    import torch
+    from tabicl._model.tabicl import TabICL
+
+    config = dict(max_classes=3, embed_dim=16, col_num_blocks=2, col_nhead=2, col_num_inds=8, row_num_blocks=2,
+                  row_nhead=2, row_num_cls=2, icl_num_blocks=2, icl_nhead=2)
+    model = TabICL(**config).eval()
+    file = tmp_path / "toy.ckpt"
+    torch.save(dict(config=config, state_dict=model.state_dict()), file)
+    args = Namespace(target=8192, ckpt=file, seed=42)
+    tag, cfg = scale._resolve(args, f"t1_{method}_fp32/1/f60", 180, "fp32")
+    clf = scale._new(tag, cfg, 53).set_params(model_path=file, device="cpu")
+    x = np.random.default_rng(351).normal(size=(200, 7))
+    clf.fit(x[:180], np.arange(180) % 3)
+    assert clf.n_contexts_ == 1
+    assert clf.support_slots_ == clf.unique_support_ == len(clf.labels_) == len(clf.support_) == 108
+    assert torch.bincount(clf.labels_.long()).tolist() == [36, 36, 36]
+    assert clf.partition_ is None
+    np.testing.assert_allclose(clf.predict_proba(x[180:]).sum(1), 1., atol=1e-5)
+    with pytest.raises(ValueError):
+        scale._resolve(args, f"t1_{method}_fp32/1/0", 180, "fp32")

@@ -33,7 +33,7 @@ import torch
 
 import eval_clf as bench
 from _selective_splits import LONGDEV
-from benchmark_selective_real import OFFICIAL, RESULTS, SINGLE, TILED, _measure, _new, _points
+from benchmark_selective_real import OFFICIAL, RESULTS, SINGLE, SUBSETS, TILED, _measure, _new, _points
 from tabicl.selective import PartitionClassifier, SelectiveClassifier
 
 
@@ -138,8 +138,8 @@ def _resolve(args: argparse.Namespace, point: str, n: int, mode: str) -> tuple[s
         groups = 4
     if budget.startswith("f"):
         percent = int(budget[1:])
-        if not 0 < percent <= 200 or groups == 1:
-            raise ValueError("Fractional budgets require a partition or regional method")
+        if not 0 < percent <= 200 or (groups == 1 and method not in SUBSETS):
+            raise ValueError("Fractional budgets require a selective method")
         k = math.ceil(n * percent / (100 * groups))
     else:
         k = int(budget)
