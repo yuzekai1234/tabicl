@@ -546,3 +546,21 @@ python -u scripts/queue_selective_scale.py --name a117_views --cases pilot/32768
     ash_guided_repeats_4096_first/4/f50 am_sample_repeats_4096_first/4/f50 acy_sample_repeats_4096_first/4/f50 \
     acy_sample_hold_4096_first/4/f50 am_guided_repeatsraw_4096_first/4/f50
 ```
+
+## 类别与检索的补充复现命令（a118–122）
+
+a119 用 study_selective_tail.py 汇总。其余用 study_selective_anchor.py 汇总。
+a120b 为修正显存问题后的复跑，不能把首次失败的 a120_prior 混入汇总。
+
+```sh
+RUNNER=study_selective_allocation GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a118_power --profiles \
+    1/4 1/2 --sample_seeds 17 71 209 312 873 --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_tail GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a119_tail
+RUNNER=study_selective_prior GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a120b_prior --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors floor2048 --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_metric GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a121_metric --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors floor2048 --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_occupancy GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a122_occupancy \
+    --profiles 1/4 1/2 --sample_seeds 17 71 209 --selectors floor2048 --encoder first --balance_jobs --limit \
+    4096
+```
