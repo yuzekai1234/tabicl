@@ -63,14 +63,18 @@ def _exercise(x: torch.Tensor, y: torch.Tensor, mode: str, fits: int) -> list[di
 
     def make():
         obj = original()
-        watchers.append(weakref.ref(obj))
+        try:
+            watchers.append(weakref.ref(obj))
+        except TypeError:
+            # Some pybind objects expose reset() but no weak references.
+            watchers.append(None)
         if mode == "reset":
             retained.append(obj)
         return obj
 
     def record(label: str, step: int, signature: str, elapsed: float = 0.) -> dict:
         return dict(mode=mode, label=label, step=step, tree_hash=signature, elapsed=elapsed,
-                    graphs=sum(ref() is not None for ref in watchers), **_measure())
+                    graphs=-1 if None in watchers else sum(ref() is not None for ref in watchers), **_measure())
 
     data = []
     with patch.object(torch.cuda, "CUDAGraph", make), (
