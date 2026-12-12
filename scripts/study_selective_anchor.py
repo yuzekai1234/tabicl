@@ -267,8 +267,13 @@ def evaluate(args: argparse.Namespace, methods: tuple, outputs: Callable, files:
 def _verify(record: dict, n: int, q: int, k: int) -> dict:
     """Reject missing layers, uncounted summaries and repeated calls."""
     layers = len(record["calls"])
+    probes = record.get("probes", 0)
+    probes = 0 if pd.isna(probes) else int(probes)
+    if not 0 <= probes <= n - k:
+        raise ValueError("Calibration probes must come from outside the K deep slots")
     for key, expected in (
-        ("calls", 1), ("support", k), ("summary", 0), ("query", q), ("pairs", k * k), ("query_pairs", q * k),
+        ("calls", 1), ("support", k), ("summary", 0), ("query", q + probes),
+        ("pairs", k * k), ("query_pairs", (q + probes) * k),
     ):
         if not layers or record[key] != [expected] * layers:
             raise ValueError(f"Layer count mismatch: {key} in {record['strategy']}")
@@ -276,6 +281,8 @@ def _verify(record: dict, n: int, q: int, k: int) -> dict:
         layers=layers, updates=sum(record["support"]), summaries=sum(record["summary"]),
         calls=sum(record["calls"]), query_updates=sum(record["query"]),
         fraction=sum(record["support"]) / (layers * n),
+        calibration_updates=probes * layers, state_ratio=(k + q + probes) / (n + q),
+        total_pairs=(k + q + probes) * k / ((n + q) * n),
         pair_ratio=sum(record["pairs"]) / (layers * n * n),
         query_ratio=sum(record["query_pairs"]) / (layers * n * q),
     )
