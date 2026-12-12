@@ -96,3 +96,41 @@ a48_regions 的探索中，K=8192 的 compact_region4_plain 在 8 张开发表�
 每张表各个种子先作配对平均，再以表为单位报告不确定性。另列每个种子、逐表异常、
 不同视图的支持行并集和近邻路由的集中度。探索时的点与复核的 17 号种子相同，不重复计数。
 四视图总计 32768 次支持行深层处理可能触及绝大多数支持行，必须与 4N 的原始工作量区分。
+
+## 区域方案的部署和机制对照
+
+a51_time 复用 a49_time 的同时间协议。把区域路由完整接到 sklearn 风格估计器上，
+从创建实例到首次 predict_proba 计入所有处理，另对缓存计时。4 个区域，分区度量固定为
+第一视图标准化后的欧氏距离，不混入标签池。4 视图每个区域一份上下文。8 视图时
+每个区域有两份，按类轮换选行，区域内等权。主预算 8192，其他点用于看成本曲线。
+增加双方全 AMP 的压力测试，以评估列编码精度对结果的影响。
+
+a52_micp 以 [MICP 的静态路由](https://arxiv.org/pdf/2405.16156#page=5) 为机制参照。
+每个分区一个 TabICLv2 视图，确保总支持交互行数相同。大簇均匀抽取 K 行，小簇取全表中
+最近簇中心的 K 行。硬路由使用最近中心。所有机制消融先计算同一组上下文的输出供不同
+规则复用，这里的时间不可用于比较稀疏推理速度。另比较在聚类分区下用全表软路由、
+在均衡分区下用最近中心，以及在相同的均衡分区上使用近邻投票的硬选择。
+
+a54_exchange 检查改变总覆盖率和投票规则能否在固定预算下降低误差。若区域各有
+`n_g` 行且大小相差至多 1，每个区域先提供 `min(K,n_g)` 个不同的本地样本。
+所有区域交换相同数量的样本，再补齐不足。这样并集大小为 `Σ_g min(K,n_g)=min(GK,N)`。
+原始分区标记投票与按行实际所在视图均摊投票两种方案使用相同的深层预测。
+额外对照保留所有能放入本地上下文的样本，只有容量剩余时才补充区域外样本。
+上述机制实验使用与 a50 相同的五个选行种子。预期覆盖率对 GK 接近 N 的点最有影响。
+
+```sh
+python -u scripts/benchmark_selective_frontier.py --name a51_time --ckpt /data/yzk/tableicl/checkpoints/official/tabicl-classifier-v2-20260212.ckpt \
+    --modes fp32 mixed protected amp --sample_seed 17 --repeats 3 \
+    --points dense/1/0 dense/2/0 dense/3/0 dense/4/0 compact/4/8192 \
+    regions/4/4096 regions/4/8192 regions/4/12288 regions/4/16384 regions/8/8192 \
+    kv/2/0 kv/4/0 regions_cache/4/8192 regions_cache/4/12288
+python -u scripts/replicate_selective.py --name a52_micp --views 4 --ks 8192 12288 \
+    --sample_seeds 17 71 209 312 873 --methods full compact_region4_plain \
+    compact_region4_plain_center compact_region4_plain_hard compact_region4_plain_uniform \
+    compact_micp_center compact_micp_full compact_micp_uniform
+python -u scripts/replicate_selective.py --name a54_exchange --views 4 --ks 4096 8192 10240 \
+    --sample_seeds 17 71 209 312 873 --methods full compact_region4_plain \
+    compact_region4_plain_assigned compact_region4_exchange_owner compact_region4_exchange_assigned \
+    compact_region4_exchange_uniform compact_region4_disjoint_owner compact_region4_disjoint_assigned \
+    compact_region4_disjoint_uniform
+```
