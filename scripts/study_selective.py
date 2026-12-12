@@ -30,17 +30,19 @@ import torch
 from torch import Tensor
 
 import eval_clf as bench
-from _selective_splits import iter_tables
+from _selective_splits import LONGDEV, iter_tables
 from benchmark_selective_scale import _reliability
 from eval_selective import OFFICIAL, RESULTS
 from tabicl import TabICLClassifier
 from tabicl._model._neighborhood_cut import RULES, neighborhood_partition
 from tabicl._model._partition import Partition, route_mass
 from tabicl._model._support_value import THINNING, thin_partition
+from tabicl._model._rare_allocation import reserve_rare
 
 
 # ---- Policies
 STRATEGIES = ("cover", *RULES, *THINNING)
+RARE_RULES = ("rare_local", "rare_double", "rare_all")
 POLICIES = ("soft", "top2", "hard", "uniform", "mass90")
 ROOT = Path(__file__).resolve().parents[1]
 LOGS = Path("/data/yzk/tabicl/logs/selective")
@@ -60,8 +62,29 @@ def _layout(
     raise ValueError("Unknown partition strategy")
 
 
+def _experts(
+    args: argparse.Namespace, clf: TabICLClassifier, x: Tensor, y: Tensor, plan: Partition, strategy: str,
+):
+    """Pair changed prevalence with corrected and uncorrected logits from identical experts."""
+    c = clf.n_classes_
+    if not args.rare:
+        yield strategy, plan, plan.candidates(clf.model_, x, y, clf.inference_config_, c)
+        return
+    cache = []
+    for variant, copies in zip(("cover", *RARE_RULES), (0, 1, 2, plan.layout.groups)):
+        adjusted = reserve_rare(plan, copies) if copies else None
+        choice = adjusted.plan if adjusted is not None else plan
+        logits = next((v for ids, v in cache if torch.equal(ids, choice.ids)), None)
+        if logits is None:
+            logits = choice.candidates(clf.model_, x, y, clf.inference_config_, c)
+            cache.append((choice.ids, logits))
+        yield variant, choice, logits
+        if adjusted is not None:
+            yield variant + "_correct", choice, logits + clf.softmax_temperature * adjusted.adjustment
+
+
 @torch.no_grad()
-def _outputs(args: argparse.Namespace, batch: tuple):
+def _outputs(args: argparse.Namespace, batch: tuple, trials: list[int]):
     """Infer with no access to validation labels. Reuse full logits within a table."""
     name, split, xtr, ytr, xte = batch
     clf = TabICLClassifier(
@@ -79,10 +102,11 @@ def _outputs(args: argparse.Namespace, batch: tuple):
     overall = torch.bincount(y.long(), minlength=c) / n
     base = dict(dataset=name, split=split, n=n, d=xtr.shape[1], q=len(xte), classes=c)
     print(name, split, f"{n}+{len(xte)} x {xtr.shape[1]}", flush=True)
-    dense = clf.predict_proba(xte)
-    yield base | dict(strategy="dense", policy="dense", groups=1, k=n, trial=-1, profile="full",
-                      coverage=1., fraction=1., route_max=1., visits=1., shift=0.), dense, clf.classes_
-    jobs = list(itertools.product(args.profiles, args.sample_seeds, args.strategies))
+    if args.sample_seeds[0] in trials:
+        dense = clf.predict_proba(xte)
+        yield base | dict(strategy="dense", policy="dense", groups=1, k=n, trial=-1, profile="full",
+                          coverage=1., fraction=1., route_max=1., visits=1., shift=0.), dense, clf.classes_
+    jobs = list(itertools.product(args.profiles, trials, args.strategies))
     random.Random(bench._seed(name, split, "jobs")).shuffle(jobs)
     for profile, trial, strategy in jobs:
         groups, percent = map(int, profile.split("/"))
@@ -92,22 +116,43 @@ def _outputs(args: argparse.Namespace, batch: tuple):
         if (plan.ids.shape != (groups, k) or len(plan.layout.owner) != n
                 or (plan.ids.sort(1).values.diff(dim=1) == 0).any()):
             raise ValueError("Unexpected budget or repeated within-context support")
-        counts = torch.stack([torch.bincount(y[i].long(), minlength=c) for i in plan.ids])
-        shift = (counts / k - overall).abs().sum(1).mean() * 0.5
-        logits = plan.candidates(clf.model_, x, y, clf.inference_config_, c)
         mass = plan.layout.weights(x[n:])
-        info = base | dict(strategy=strategy, groups=groups, k=k, trial=trial, profile=profile,
-                           fraction=k * groups / n, coverage=plan.ids.unique().numel() / n, shift=float(shift))
-        for policy in args.policies:
-            weights = route_mass(mass, policy)
-            raw = (weights.unsqueeze(-1) * logits).sum(1)
-            values = raw.cpu().numpy()[:, shuffle]
-            prediction = clf.softmax(values, axis=-1, temperature=clf.softmax_temperature)
-            stats = info | dict(policy=policy, route_max=float(weights.amax(1).mean()),
-                                visits=float((weights > 0).float().sum(1).mean()))
-            yield stats, prediction / prediction.sum(1, keepdims=True), clf.classes_
+        for variant, active, logits in _experts(args, clf, x, y, plan, strategy):
+            counts = torch.stack([torch.bincount(y[i].long(), minlength=c) for i in active.ids])
+            shift = (counts / k - overall).abs().sum(1).mean() * 0.5
+            info = base | dict(strategy=variant, groups=groups, k=k, trial=trial, profile=profile,
+                               fraction=k * groups / n, coverage=active.ids.unique().numel() / n, shift=float(shift))
+            for policy in args.policies:
+                weights = route_mass(mass, policy)
+                raw = (weights.unsqueeze(-1) * logits).sum(1)
+                values = raw.cpu().numpy()[:, shuffle]
+                prediction = clf.softmax(values, axis=-1, temperature=clf.softmax_temperature)
+                stats = info | dict(policy=policy, route_max=float(weights.amax(1).mean()),
+                                    visits=float((weights > 0).float().sum(1).mean()))
+                yield stats, prediction / prediction.sum(1, keepdims=True), clf.classes_
         print(name, trial, profile, strategy, flush=True)
     del clf
+
+
+def _assign(args: argparse.Namespace, dst: Path):
+    """Claim independent table and seed pairs. A failed worker invalidates the entire run."""
+    if not args.balance_jobs:
+        for item in iter_tables(args):
+            yield item, args.sample_seeds
+        return
+    # Schedule the most expensive table first, independent of model predictions.
+    names = list(LONGDEV) if not args.datasets else args.datasets.split(",")
+    names.sort(key=lambda n: (n != "volkert", n))
+    for j, (name, seed) in enumerate(itertools.product(names, args.sample_seeds)):
+        try:
+            with (dst / f"claim_{j:04d}").open("x") as fp:
+                fp.write(f"{name} {seed} {args.shard}\n")
+        except FileExistsError:
+            continue
+        config = argparse.Namespace(**vars(args))
+        config.datasets, config.shard, config.shards = name, 0, 1
+        item, = iter_tables(config)
+        yield item, [seed]
 
 
 def _evaluate(args: argparse.Namespace) -> None:
@@ -125,10 +170,10 @@ def _evaluate(args: argparse.Namespace) -> None:
         warnings.simplefilter("ignore")
         writer = csv.DictWriter(fp, fieldnames=fields)
         writer.writeheader()
-        for batch in iter_tables(args):
+        for batch, trials in _assign(args, dst):
             ytr, yte = batch[3], batch[-1]
             vocabulary = np.unique(np.concatenate([ytr, yte]))
-            for meta, pred, classes in _outputs(args, batch[:-1]):
+            for meta, pred, classes in _outputs(args, batch[:-1], trials):
                 if (not np.isfinite(pred).all() or not np.allclose(pred.sum(1), 1, atol=2e-5)
                         or (pred < 0).any()):
                     raise ValueError("Invalid probabilities")
@@ -146,7 +191,13 @@ def _validate(df: pd.DataFrame, spec: dict) -> pd.DataFrame:
     dense = df[df.profile == "full"]
     grid = ["profile", "trial", "strategy", "policy"]
     table = ["dataset", "split"]
-    required = set(itertools.product(spec["profiles"], spec["sample_seeds"], spec["strategies"], spec["policies"]))
+    strategies = list(spec["strategies"])
+    if spec.get("rare"):
+        strategies += list(RARE_RULES) + [s + "_correct" for s in RARE_RULES]
+    names = set(spec["datasets"].split(",")) if spec["datasets"] else set(LONGDEV)
+    if set(df.dataset) != names:
+        raise ValueError("Missing development tasks")
+    required = set(itertools.product(spec["profiles"], spec["sample_seeds"], strategies, spec["policies"]))
     if (not len(dense) or dense.duplicated(table).any() or data.duplicated(table + grid).any()
             or len(data) != len(dense) * len(required)
             or not np.isfinite(df[PROFILE + STATS[:-1]]).all().all()
@@ -215,6 +266,8 @@ def main() -> None:
     p.add_argument("--strategies", choices=STRATEGIES, nargs="+", default=["cover", *RULES])
     p.add_argument("--policies", choices=POLICIES, nargs="+", default=["soft", "top2"])
     p.add_argument("--sample_seeds", nargs="+", type=int, default=[17, 71, 209])
+    p.add_argument("--rare", action="store_true", help="Reserve context space for classes below 5% support")
+    p.add_argument("--balance_jobs", action="store_true", help="Assign complete table and trial pairs to free GPUs")
     p.add_argument("--max_train", type=int, default=32768)
     p.add_argument("--max_test", type=int, default=2048)
     p.add_argument("--datasets", default="")
@@ -228,6 +281,10 @@ def main() -> None:
     if args.summary:
         _summarize(args.name, args.summary)
         return
+    if args.rare and args.strategies != ["cover"]:
+        p.error("--rare requires --strategies cover")
+    if args.datasets and not set(args.datasets.split(",")) <= set(LONGDEV):
+        p.error("Expected long development tasks")
     if (not 0 <= args.shard < args.shards or min(args.max_train, args.max_test) < 0
             or any(len(set(a)) != len(a) for a in (args.profiles, args.strategies, args.policies, args.sample_seeds))
             or any(not re.fullmatch(r"(2|4|8|16)/([1-9][0-9]|1[0-5][0-9])", s) for s in args.profiles)):
