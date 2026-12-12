@@ -181,3 +181,14 @@ a114 中把 log(出现次数) 加入注意力分数是已有的比例注意力�
 支持和查询。每个支持保留预训练的原始标签投影，正式查询独立读取。
 a159、a160 的对照还显示，直接加完整后验与加残差的差距很小。将新颖性放在线性代数
 公式本身缺乏证据，需检查相同几何下的坐标置换、仅输出融合和无校准探针的独立泛化。
+
+## 支持样本的分布匹配
+
+[Supervised Kernel Thinning](https://proceedings.neurips.cc/paper_files/paper/2024/hash/0bd7c1a579459520e4d731a14b7bda7d-Abstract-Conference.html)
+针对核平滑和核岭回归分析监督压缩。
+[Conditional Distribution Compression via the Kernel Conditional Mean Embedding](https://proceedings.neurips.cc/paper_files/paper/2025/hash/7283957fa5aa3bd79870ac8753f2f742-Abstract-Conference.html)
+比较条件分布差异并构造线性成本的压缩算法。
+[CRUMB](https://arxiv.org/abs/2606.11473) 则为不同测试簇匹配支持集。
+a195 的交换只减少类内的经验特征均值误差，不随查询而变，也没有复现这些论文的目标与算法。
+核估计器的误差界不能直接用于冻结的深层 ICL。更合适的检验是在同一批 K 上控制是否
+提供未选行信息，并用 ID 打乱、未选标签打乱和完整模型相同输出融合分别检查机制。

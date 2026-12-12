@@ -1189,3 +1189,134 @@ RUNNER=study_selective_joint_quota GPUS=4,5,6,7 bash scripts/study_selective.sh 
     --sample_seeds 17 71 --encoder first --small_validation
 python scripts/study_selective_joint_quota.py --name a189_val --summary st189_val
 ```
+
+## 单库的系统成本与可迁移性检查（a190–202）
+
+以上一节确定的分层选择主方案做测试。不同表计时使用独占设备，吞吐和精度分开报告。
+原生、截长、缓存、真新进程、常驻和多视图不混合。a196 中 fresh 指新进程，首次初始化
+CUDA，隔离 Triton 编译目录。a197 与 a202 中固定已选 ID 后才改标签，另检查同样查询规模下的
+调序与替换。a200 的 --single_bank 同时作用于评估与汇总，重新抽取支持行，不改查询。
+
+```sh
+GPUS=0,1,2,3 bash scripts/time_selective_loo.sh a190_wall
+python scripts/summarize_selective_scale.py --runs a190_wall_queries --out s190_queries --references dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0 a1_sample_codesloobase_4096_first/1/f25
+python scripts/summarize_selective_scale.py --runs a190_wall_medium --out s190_medium --references dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0 a1_sample_codesloobase_4096_first/1/f25
+python scripts/match_selective_scale.py --runs a190_wall_queries a190_wall_medium --out matched_190
+RUNNER=study_selective_tied_scores GPUS=4,5,6,7 bash scripts/study_selective.sh a192_address --profiles 1/4 \
+    1/2 1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_tied_scores.py --name a192_address --summary st192_address
+RUNNER=study_selective_tied_scores GPUS=4,5,6,7 bash scripts/study_selective.sh a192_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 16384
+python scripts/study_selective_tied_scores.py --name a192_medium --summary st192_medium
+RUNNER=study_selective_tied_scores GPUS=4,5,6,7 bash scripts/study_selective.sh a192_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 8192
+python scripts/study_selective_tied_scores.py --name a192_short --summary st192_short
+RUNNER=study_selective_tied_scores GPUS=4,5,6,7 bash scripts/study_selective.sh a192_val --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --selectors sample --encoder first --small_validation
+python scripts/study_selective_tied_scores.py --name a192_val --summary st192_val
+python -u scripts/queue_selective_scale.py --name a193_views --cases native/0/0/amp --timed --repeats 3 \
+    --sample_seeds 17 --devices 0 1 2 3 --points dense/1/0 dense/2/0 dense/4/0 av_first/2/0 av_first/4/0 \
+    t1_codes_first/1/0 a1_sample_codeslooboth_4096_first/1/f25 a1_sample_looboth_4096_first/1/f25 \
+    am_sample_looboth_4096_first/2/bp625 am_sample_count_4096_first/2/bp625 \
+    am_sample_looboth_4096_first/2/bp1250 am_sample_count_4096_first/2/bp1250 \
+    am_sample_looboth_4096_first/2/f25 am_sample_count_4096_first/2/f25 am_sample_loobase_4096_first/2/f25 \
+    ash_sample_looboth_4096_first/2/f25 am_sample_looboth_4096_first/4/bp625 \
+    am_sample_count_4096_first/4/bp625 am_sample_looboth_4096_first/4/bp1250 \
+    am_sample_count_4096_first/4/bp1250 am_sample_looboth_4096_first/4/f25 am_sample_count_4096_first/4/f25 \
+    am_sample_loobase_4096_first/4/f25 ash_sample_looboth_4096_first/4/f25
+python scripts/summarize_selective_scale.py --runs a193_views_native --out s193_native --references dense/1/0 \
+    dense/4/0 av_first/4/0 a1_sample_codeslooboth_4096_first/1/f25
+python -u scripts/queue_selective_scale.py --name a193_fused --cases queries/0/0/amp medium/16384/0/amp \
+    long/32768/0/amp --timed --preloaded --repeats 3 --sample_seeds 17 --devices 4 5 6 7 --points dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0 a1_sample_codeslooboth_4096_first/1/f25 \
+    a1_sample_codesloofused_4096_first/1/bp1250 a1_sample_codesloofused_4096_first/1/f25 \
+    a1_sample_codesloofused_4096_first/1/f50 a1_sample_codesloofusedshift_4096_first/1/bp1250 \
+    a1_sample_codesloofusedshift_4096_first/1/f25 a1_sample_codesloofusedshift_4096_first/1/f50 \
+    a1_sample_codescount_4096_first/1/bp1250 a1_sample_codescount_4096_first/1/f25 \
+    a1_sample_codescount_4096_first/1/f50 a1_sample_codesloofusedidx_4096_first/1/f25 \
+    a1_sample_codesloofusedbase_4096_first/1/f25 a1_sample_codescut_4096_first/1/f25 \
+    t1_codessample_first/1/bp1250 t1_codessample_first/1/f20 t1_codessample_first/1/f25 \
+    t1_codessample_first/1/f30 t1_codessample_first/1/f35 t1_codessample_first/1/f40 \
+    t1_codessample_first/1/f45 t1_codessample_first/1/f50 t1_codessample_first/1/f55 \
+    t1_codessample_first/1/f60 t1_codessample_first/1/f65 t1_codessample_first/1/f70 \
+    t1_codessample_first/1/f75 t1_codessample_first/1/f80 t1_codessample_first/1/f85 \
+    t1_codessample_first/1/f90 t1_codessample_first/1/f95
+python scripts/summarize_selective_scale.py --runs a193_fused_queries --out s193b_queries --references \
+    dense/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0 a1_sample_codesloofusedbase_4096_first/1/f25
+python scripts/summarize_selective_scale.py --runs a193_fused_medium --out s193b_medium --references dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0 a1_sample_codesloofusedbase_4096_first/1/f25
+python scripts/summarize_selective_scale.py --runs a193_fused_long --out s193b_long --references dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0 a1_sample_codesloofusedbase_4096_first/1/f25
+python scripts/match_selective_scale.py --runs a193_fused_queries a193_fused_medium a193_fused_long --out \
+    matched_193b
+RUNNER=study_selective_anchor_refit GPUS=4,5,6,7 bash scripts/study_selective.sh a194_refit --profiles 1/4 1/2 \
+    1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_anchor_refit.py --name a194_refit --summary st194_refit
+RUNNER=study_selective_anchor_refit GPUS=4,5,6,7 bash scripts/study_selective.sh a194_medium --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 16384
+python scripts/study_selective_anchor_refit.py --name a194_medium --summary st194_medium
+RUNNER=study_selective_anchor_refit GPUS=4,5,6,7 bash scripts/study_selective.sh a194_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 8192
+python scripts/study_selective_anchor_refit.py --name a194_short --summary st194_short
+RUNNER=study_selective_anchor_refit GPUS=4,5,6,7 bash scripts/study_selective.sh a194_val --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --selectors sample --encoder first --small_validation
+python scripts/study_selective_anchor_refit.py --name a194_val --summary st194_val
+RUNNER=study_selective_balance GPUS=4,5,6,7 bash scripts/study_selective.sh a195_balance --profiles 1/4 1/8 \
+    1/2 --sample_seeds 17 71 209 --encoder first --balance_jobs
+python scripts/study_selective_balance.py --name a195_balance --summary st195_balance
+RUNNER=study_selective_disagreement GPUS=4,5,6,7 bash scripts/study_selective.sh a198_disagreement --profiles \
+    1/4 1/2 1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_disagreement.py --name a198_disagreement --summary st198_disagreement
+RUNNER=study_selective_balance GPUS=4,5,6,7 bash scripts/study_selective.sh a195_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --encoder first --balance_jobs --max_train 16384
+python scripts/study_selective_balance.py --name a195_medium --summary st195_medium
+RUNNER=study_selective_disagreement GPUS=4,5,6,7 bash scripts/study_selective.sh a198_medium --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 16384
+python scripts/study_selective_disagreement.py --name a198_medium --summary st198_medium
+RUNNER=study_selective_balance GPUS=4,5,6,7 bash scripts/study_selective.sh a195_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --encoder first --balance_jobs --max_train 8192
+python scripts/study_selective_balance.py --name a195_short --summary st195_short
+RUNNER=study_selective_disagreement GPUS=4,5,6,7 bash scripts/study_selective.sh a198_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 8192
+python scripts/study_selective_disagreement.py --name a198_short --summary st198_short
+RUNNER=study_selective_balance GPUS=4,5,6,7 bash scripts/study_selective.sh a195_val --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --encoder first --small_validation
+python scripts/study_selective_balance.py --name a195_val --summary st195_val
+RUNNER=study_selective_disagreement GPUS=4,5,6,7 bash scripts/study_selective.sh a198_val --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --selectors sample --encoder first --small_validation
+python scripts/study_selective_disagreement.py --name a198_val --summary st198_val
+RUNNER=study_selective_cold GPUS=1,2,3 bash scripts/study_selective.sh a196_cold --repeats 2
+python scripts/study_selective_cold.py --name a196_cold --summary st196_cold
+RUNNER=study_selective_independence GPUS=1,2,3 bash scripts/study_selective.sh a197_independence --repeats 3
+python scripts/study_selective_independence.py --name a197_independence --summary st197_independence
+RUNNER=study_selective_independence GPUS=4,5,6,7 bash scripts/study_selective.sh a202_amp --repeats 3 \
+    --precision amp
+python scripts/study_selective_independence.py --name a202_amp --summary st202_amp
+RUNNER=study_selective_independence GPUS=4,5,6,7 bash scripts/study_selective.sh a202_float --repeats 3 \
+    --precision fp32
+python scripts/study_selective_independence.py --name a202_float --summary st202_float
+RUNNER=study_selective_crossfit GPUS=1,2,3 bash scripts/study_selective.sh a201_crossfit --profiles 1/4 1/2 \
+    1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_crossfit.py --name a201_crossfit --summary st201_crossfit
+RUNNER=study_selective_crossfit GPUS=1,2,3 bash scripts/study_selective.sh a201_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 16384
+python scripts/study_selective_crossfit.py --name a201_medium --summary st201_medium
+RUNNER=study_selective_crossfit GPUS=1,2,3 bash scripts/study_selective.sh a201_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 8192
+python scripts/study_selective_crossfit.py --name a201_short --summary st201_short
+RUNNER=study_selective_crossfit GPUS=1,2,3 bash scripts/study_selective.sh a201_val --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --selectors sample --encoder first --small_validation
+python scripts/study_selective_crossfit.py --name a201_val --summary st201_val
+python -u scripts/queue_selective_scale.py --name a199_full --cases queries/0/0/amp --timed --repeats 3 \
+    --sample_seeds 17 --devices 0 1 2 3 --points dense/1/0 t1_codes_first/1/0 t1_codesboth_first/1/0 \
+    t1_codesbothfused_first/1/0 a1_sample_codeslooboth_4096_first/1/f25 \
+    a1_sample_codesloofused_4096_first/1/f25 a1_sample_codesloofusedshift_4096_first/1/f25 \
+    a1_sample_codesloofusedbase_4096_first/1/f25 a1_sample_codescut_4096_first/1/f25 \
+    a1_sample_codescount_4096_first/1/f25 t1_codessample_first/1/f25
+python scripts/summarize_selective_scale.py --runs a199_full_queries --out s199_queries --references dense/1/0 \
+    t1_codes_first/1/0 t1_codesboth_first/1/0 t1_codesbothfused_first/1/0
+RUNNER=study_selective_support_scale GPUS=4,5,6,7 bash scripts/study_selective.sh a200_draw --single_bank
+python scripts/study_selective_support_scale.py --name a200_draw --summary st200_draw --single_bank
+```
