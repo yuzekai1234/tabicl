@@ -30,6 +30,8 @@ import eval_clf as bench
 import _selective_splits as splits
 from tabicl import TabICLClassifier
 from tabicl._model import _selective as sel
+from tabicl._model._active import cyclic_indices
+from tabicl._model._evidence import VoteIndex
 from tabicl._model._feature_reader import FeatureReader
 
 DATA = Path("/data/yzk/tableicl")
@@ -50,6 +52,7 @@ METHODS = [
     "reader_unguided",
     "cycle", "reader_cycle", "reader_cycle_pool",
     "reader_features", "reader_uniform",
+    "cycle_pool", "subset_pool", "subset_cycle", "subset_cycle_pool",
     "prefix1", "prefix2", "prefix4", "prefix6", "prefix8", "prefix10", "prefix11",
 ] + [f"transfer_{m}_{i}" for m in ("static", "class", "near", "same") for i in (0, 4, 6, 8)]
 METHODS += [f"{prefix}_{rule}" for prefix in ("active", "reader", "reader_learned")
@@ -80,11 +83,10 @@ def _record_config(args: argparse.Namespace, out: Path) -> None:
 
 # ---- One table, matched views and supports
 def _subset(
-    clf: TabICLClassifier, x: Tensor, y: Tensor, memory: sel.RowMemory, k: int, seed: int
+    clf: TabICLClassifier, x: Tensor, y: Tensor, ids: Tensor
 ) -> sel.RowMemory:
-    idx = sel.stratified_indices(memory.labels, k, seed)
     return sel.RowMemory.encode(
-        clf.model_, torch.cat((x[idx], x[len(y) :])), y[idx], clf.inference_config_, clf.n_classes_
+        clf.model_, torch.cat((x[ids], x[len(y) :])), y[ids], clf.inference_config_, clf.n_classes_
     )
 
 
@@ -129,8 +131,14 @@ def _predict(
                 try:
                     start = _clock()
                     chosen = memory
-                    if method == "subset" and k < len(y):
-                        chosen = _subset(clf, x, y, memory, k, view_seed)
+                    base_method = method
+                    if method.startswith("subset") and k < len(y):
+                        idx = (cyclic_indices(memory.labels, k, seed, n_views - 1) if "cycle" in method
+                               else sel.stratified_indices(memory.labels, k, view_seed))
+                        chosen = _subset(clf, x, y, idx)
+                        base_method = "full"
+                    if method == "cycle_pool":
+                        base_method = "cycle"
                     if method in ("reader_features", "reader_uniform") and k < len(y):
                         pred = args.reader.logits(
                             clf.model_, x, y, clf.inference_config_, clf.n_classes_, k, view_seed,
@@ -153,10 +161,14 @@ def _predict(
                     else:
                         with torch.autocast("cuda", enabled=args.amp):
                             pred = sel.predict_rows(
-                                clf.model_.icl_predictor, chosen, "full" if method == "subset" else method,
+                                clf.model_.icl_predictor, chosen, base_method,
                                 max(k, 1), view_seed, args.batch_tokens, args.reader,
                                 view=n_views - 1, cycle_seed=seed,
                             )
+                        if method in ("cycle_pool", "subset_pool", "subset_cycle_pool") and k < len(y):
+                            bank = VoteIndex.fit(x[:len(y)], y, clf.n_classes_)
+                            pred = bank.lookup(x[len(y):]).combine(pred, "pool")
+                            del bank
                     elapsed[task] += _clock() - start
                     out = pred.cpu().numpy()[:, shuffle]
                     if not np.isfinite(out).all():
