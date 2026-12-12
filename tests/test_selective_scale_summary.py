@@ -96,3 +96,19 @@ def test_counts_calibration_work(scale_summary):
     raw.loc[mask, "probes"] = 0
     with pytest.raises(ValueError, match="probe"):
         scale_summary._validate(raw, args)
+
+
+@pytest.mark.parametrize("mode", ["hold", "inputraw", "repeatsraw"])
+def test_no_unexecuted_probes_counted(scale_summary, mode):
+    raw, args = _grid()
+    method = f"a1_guided_{mode}_4096_first"
+    args["points"][1] = method + "/1/f75"
+    mask = raw.contexts > 1
+    raw["probes"] = 0
+    raw.loc[mask, ["point", "method", "contexts", "k"]] = [args["points"][1], method, 1, 24576]
+    out = scale_summary._validate(raw, args)
+    point = out[out.method == method].iloc[0]
+    assert point.single_states == pytest.approx((24576 + 4096) / (32768 + 4096))
+    raw.loc[mask, "probes"] = 2730
+    with pytest.raises(ValueError, match="probe"):
+        scale_summary._validate(raw, args)
