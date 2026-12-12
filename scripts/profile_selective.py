@@ -33,7 +33,8 @@ from _selective_splits import LONGDEV, iter_tables
 from benchmark_selective_scale import OFFICIAL, RESULTS, _new, _resolve
 from study_selective_anchor import DeepLedger
 from tabicl import TabICLClassifier
-from tabicl._model import _anchor_calibration, _anchor_groups, _anchor_order, _anchor_policy, _anchor_selection
+from tabicl._model import _anchor_calibration, _anchor_equality, _anchor_groups, _anchor_order
+from tabicl._model import _anchor_policy, _anchor_selection
 from tabicl._model import _partition_plan, _support_value, _tiled_context
 from tabicl._model.interaction import RowInteraction
 from tabicl._sklearn import classifier
@@ -84,6 +85,7 @@ class _Timer:
             ("influence", _anchor_selection, "row_value"),
             ("selection", _anchor_policy.AnchorPlan, "build"),
             ("input_fit", _anchor_groups.RankGroups, "fit"),
+            ("repeat_fit", _anchor_equality.EqualRows, "build"),
             ("input_votes", AnchorClassifier, "_extra"),
             ("index", AnchorClassifier, "_build_index"),
             ("metric", _anchor_calibration.MetricMemory, "fit"),

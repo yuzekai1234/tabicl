@@ -13,6 +13,7 @@ from torch import Tensor
 from tabicl import TabICLClassifier
 from tabicl._model._anchor_cache import AnchorKV
 from tabicl._model._anchor_calibration import Calibration, RetrievalCalibration
+from tabicl._model._anchor_equality import EqualRows, equality_group
 from tabicl._model._anchor_groups import GroupScale, RankGroups
 from tabicl._model._anchor_index import EvidenceIndex, WindowIndex
 from tabicl._model._anchor_order import ConditionalOrder
@@ -76,7 +77,9 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     feature_groups : str, default="none"
         "axis" appends multiscale rank votes from rows outside K and P to
         the pretrained column groups. "joint" also resolves ties using a
-        second ordering. No extra neural support tokens are added.
+        second ordering. "repeats" uses the axis plus exact class counts
+        and log frequency if at least 1% of omitted rows have a duplicate
+        there. No extra neural support tokens are added.
 
     Notes
     -----
@@ -126,7 +129,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     def fit(self, X, y) -> AnchorClassifier:
         """Fit preprocessing, draw a probe fold, then select and index support rows."""
         if (not isinstance(self.active_rows, int) or self.active_rows < 1 or self.selection not in RULES
-                or self.feature_groups not in ("none", "axis", "joint")
+                or self.feature_groups not in ("none", "axis", "joint", "repeats")
                 or self.cache not in (True, False, "index")
                 or self.readout not in READOUTS or not isinstance(self.probe_rows, int) or self.probe_rows < 1
                 or not isinstance(self.metric_steps, int) or self.metric_steps < 0
@@ -158,6 +161,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.kv_, self.calibration_ = None, None
         self.groups_, self.scale_ = None, None
         self.lookup_, self.input_tables_ = None, None
+        self.repeats_ = None
         self.selected_by_ = "full"
         if n <= self.active_rows:
             self.ids_ = torch.arange(n, device=self.labels_.device)
@@ -172,6 +176,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 self.groups_ = RankGroups.fit(
                     self.support_, self.labels_, engine.n_classes_, plan.ids, plan.probes, self.sample_seed,
                 )
+                if self.feature_groups == "repeats":
+                    bank = EqualRows.build(self.groups_.x, self.groups_.y, engine.n_classes_, self.sample_seed)
+                    if bank.repeated >= .01:
+                        self.repeats_ = bank
             if self.readout == "hold":
                 # Reserve the same rows for the matched control but never execute them.
                 self.probes_ = self.probes_[:0].clone()
@@ -207,13 +215,18 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             return None
         col = self.engine_.model_.col_embedder
         width = col.feature_group_size if col.feature_group else 1
-        if self.scale_ is None and not fit:
-            return self.groups_.retrieve(target, len(self.ids_), width, self.feature_groups)
         if self.input_tables_ is not None:
             primary, secondary = self.input_tables_
             data = primary.group(target, width, secondary)
         else:
-            data = self.groups_.features(target, width, self.feature_groups)
+            mode = "axis" if self.feature_groups == "repeats" else self.feature_groups
+            data = self.groups_.features(target, width, mode)
+        if self.repeats_ is not None:
+            evidence = equality_group(self.repeats_.counts(target))
+            channels = [round(2 * i / (width - 1)) for i in range(width)] if width > 1 else [-1]
+            data = torch.cat((data, evidence[:, -data.size(1):, channels]), dim=1)
+        if self.scale_ is None and not fit:
+            return GroupScale.fit(data, len(self.ids_)).transform(data)
         if fit:
             self.scale_ = GroupScale.fit(data, len(self.ids_))
         return self.scale_.transform(data)
@@ -245,6 +258,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             tensors.append(self.calibration_.weights)
         if self.groups_ is not None:
             tensors.extend((self.groups_.x, self.groups_.y))
+        if self.repeats_ is not None:
+            tensors.extend(self.repeats_.tensors())
         if self.scale_ is not None:
             tensors.extend((self.scale_.mean, self.scale_.scale))
         if self.lookup_ is not None:

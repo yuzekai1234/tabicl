@@ -61,6 +61,7 @@ TILED.update(SUBSETS)
 ANCHOR_GROUPS = {
     "input": "axis", "inputkv": "axis", "inputraw": "axis", "joint": "joint", "jointkv": "joint",
     "inputidx": "axis", "jointidx": "joint",
+    "repeats": "repeats", "repeatsidx": "repeats", "repeatsraw": "repeats",
 }
 ANCHORS = {
     f"a1_{rule}_{mode}_{limit}_{encoder}": (rule, mode, limit, encoder)
@@ -137,7 +138,7 @@ def _new(method: str, args: argparse.Namespace, seed: int):
     if method in ANCHORS:
         selection, mode, limit, encoder = ANCHORS[method]
         common.pop("n_estimators")
-        readout = mode if mode in READOUTS else ("hold" if mode == "inputraw" else "conditional")
+        readout = mode if mode in READOUTS else ("hold" if mode.endswith("raw") else "conditional")
         return AnchorClassifier(
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
             readout=readout, cache="index" if mode.endswith("idx") else mode.endswith("kv"),

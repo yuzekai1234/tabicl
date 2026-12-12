@@ -176,3 +176,43 @@ def test_prepared_bank_matches_unprepared_kv(tiny, group, classes):
     np.testing.assert_allclose(cached.predict_proba(x[442:443]), model.predict_proba(x[442:443]), atol=3e-5)
     with pytest.raises(ValueError, match="includes calibration"):
         cached._evidence(cached.support_, None, True)
+
+@pytest.mark.parametrize("classes", [2, 3])
+@pytest.mark.parametrize("readout", ["hold", "conditional"])
+def test_omitted_repeat_inputs_identical_for_compiled_and_cold(tiny, classes, readout):
+    from tabicl._model._anchor_groups import RankGroups
+    from tabicl._model._anchor_order import reserve
+    from tabicl._model._anchor_equality import equality_group
+    from tabicl._model._anchor_frequency import input_group
+
+    gen = np.random.default_rng(17)
+    x = gen.normal(size=(32, 7))[gen.integers(32, size=445)]
+    y = gen.integers(classes, size=411)
+    model = AnchorClassifier(
+        tiny, active_rows=100, selection="guided", feature_groups="repeats", probe_rows=91,
+        sample_seed=31, device="cpu", cache=False, readout=readout,
+    ).fit(x[:411], y)
+    assert model.repeats_ is not None
+    assert model.repeats_.x is model.groups_.x
+    probes = reserve(len(y), 100, 31, 91, model.support_.device)
+    source = RankGroups.fit(model.support_, model.labels_, classes, model.ids_, probes, 31)
+    torch.testing.assert_close(model.repeats_.x, source.x)
+    target = torch.cat((model.support_[model.ids_], model.support_[probes], model._query(x[411:])))
+    width = model.engine_.model_.col_embedder.feature_group_size
+    raw = (source.x[:, None, :] == target[None, :, :]).all(2)
+    counts = raw.T.float() @ torch.nn.functional.one_hot(source.y.long(), classes).float()
+    expected = torch.cat((source.retrieve(target, 100, width, "axis"),
+                          input_group(equality_group(counts), 100, width)), dim=2)
+    torch.testing.assert_close(model._extra(target), expected)
+    prediction = model.predict_proba(x[411:])
+    for cache in (True, "index"):
+        other = clone(model).set_params(cache=cache).fit(x[:411], y)
+        assert other.repeats_ is not None
+        assert other.cache_bytes_ > other.kv_.storage_bytes + other.repeats_.prefix.numel() * 4
+        np.testing.assert_allclose(other.predict_proba(x[411:]), prediction, atol=3e-5)
+        np.testing.assert_allclose(other.predict_proba(x[419:420]), prediction[8:9], atol=3e-5)
+    unique = gen.normal(size=(411, 7))
+    model.fit(unique, y)
+    assert model.repeats_ is None
+    ref = clone(model).set_params(feature_groups="axis").fit(unique, y)
+    np.testing.assert_allclose(ref.predict_proba(x[411:]), model.predict_proba(x[411:]), atol=3e-5)
