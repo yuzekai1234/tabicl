@@ -284,3 +284,36 @@ python scripts/measure_selective_nested.py --name a249_nested --devices 4 5 --ex
 python scripts/measure_selective_nested.py --name a249_nested --summary nested_249 --trace a244_trace \
     --teacher a239_full
 ```
+
+## 重合输入对 AUC 和 log loss 的实际贡献
+
+a251 为额外的机制检验，在打开独立成绩前规定。固定主方案 K/N=25%，种子 17，
+同样的 47 个任务与 71 个划分，开发表另算。用同一训练集变换后的完整输入向量比较等值关系，
+不用真实类别。各查询按下述优先级分为三类。
+
+|编号|条件|
+|---|---|
+|0|整个训练集没有同一特征向量|
+|1|只有未选行中有同一特征向量|
+|2|K 中已存在同一特征向量，U 中有无均可|
+
+相同输入指模型预处理后的数值相同。不同原始行可能在变换后成为相同向量。
+这一划分只用于解释得分，不改变预测，不按是否匹配丢弃任一行。
+
+对每个 OvR 类，把正负查询对分派到两端编号的较大值。分数并列时给半分。
+各部分的 AUC 分子都除以该类全部正负对数，再按原指标给类别等权。
+因而 0 只含两端均未命中训练键的配对，1 表示至少一端仅命中 U 且另一端没有命中 K，
+2 表示至少一端命中 K。三部分 ΔAUC 之和必须等于该表完整 ΔAUC。
+log loss 按查询所属组贡献求和，分母仍为全体查询。各部分是对总体的贡献量，
+不能据此推断固定某个子人群重新计算的 AUC。
+
+固定参照为原全量、关闭写回、同 K 截断、去掉附加列、全量加末端、纯浅层、
+打乱 K 的写回位置和打乱 U 标签后重新拟合。种子 17 的共同项和原生逐层实验核对，
+另报分层权重及套件或来源的 20 000 次重采样区间。关注不含等值匹配的部分是否仍有收益。
+
+```sh
+python scripts/study_selective_overlap_pairs.py --name a251_dev --devices 3 --development --execute
+python scripts/study_selective_overlap_pairs.py --name a251_dev --summary overlap_251_dev --trace a220_trace
+python scripts/study_selective_overlap_pairs.py --name a251_keys --devices 4 5 --execute
+python scripts/study_selective_overlap_pairs.py --name a251_keys --summary overlap_251 --trace a244_trace
+```
