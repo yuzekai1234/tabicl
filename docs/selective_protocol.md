@@ -1544,3 +1544,30 @@ RUNNER=study_selective_leaf_newton GPUS=1 bash scripts/study_selective.sh a232_l
 python scripts/study_selective_leaf_newton.py --name a232_leaf_newton --summary st232_leaf_newton
 python scripts/report_selective_caps.py --runs a225_fixed_long_longdev --out caps_234_dev
 ```
+
+## 开发集中的固定状态校准、回归开销与增强全量
+
+a235 的校准占用从 K 中扣除。a236 使用预加载权重，测同一台设备的替代执行方式。
+a237、a239 与 a241 共享若干中间计算，用于机制归因。逐表隔离、短表与实际计数的命令另见
+[独立检验方案](selective_transfer_plan.md)。
+
+```sh
+RUNNER=study_selective_budget_blend GPUS=2 bash scripts/study_selective.sh a235_blend --profiles 1/4 1/2 1/8 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_budget_blend.py --name a235_blend --summary st235_blend
+RUNNER=study_selective_backend GPUS=2 bash scripts/study_selective.sh a236_batch --paired --batched --caps \
+    8192 16384 0 --repeats 3 --preloaded
+python scripts/study_selective_backend.py --paired --batched --name a236_batch --summary c236_batch
+RUNNER=study_selective_projection_noise GPUS=3 bash scripts/study_selective.sh a237_noise --profiles 1/4 1/2 \
+    1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_projection_noise.py --name a237_noise --summary st237_noise
+RUNNER=study_selective_dense_reader GPUS=3 bash scripts/study_selective.sh a239_dev --suites longdev --reader \
+    paired --profiles 1/4 --sample_seeds 17 71 209
+python scripts/study_selective_dense_reader.py --name a239_dev --summary st239_dev
+python scripts/audit_selective_dense_reader.py --native a220_trace --teacher a239_dev --out audit_240_dev
+RUNNER=study_selective_spectral GPUS=3 bash scripts/study_selective.sh a241_spectral --profiles 1/4 1/2 1/8 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_spectral.py --name a241_spectral --summary st241_spectral
+python scripts/report_selective_lengths.py --runs a219_wall_long_longdev --development --out lengths_242_dev
+python scripts/render_selective_report.py --report report_224 --out preview_247
+```
