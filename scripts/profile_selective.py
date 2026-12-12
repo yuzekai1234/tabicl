@@ -34,7 +34,7 @@ from benchmark_selective_scale import OFFICIAL, RESULTS, _new, _resolve
 from study_selective_anchor import DeepLedger
 from tabicl import TabICLClassifier
 from tabicl._model import _anchor_calibration, _anchor_equality, _anchor_groups, _anchor_order
-from tabicl._model import _anchor_distinct, _anchor_policy, _anchor_selection
+from tabicl._model import _anchor_distinct, _anchor_policy, _anchor_posterior, _anchor_selection
 from tabicl._model import _partition_plan, _support_value, _tiled_context
 from tabicl._model.interaction import RowInteraction
 from tabicl._sklearn import classifier
@@ -90,6 +90,10 @@ class _Timer:
             ("input_fit", _anchor_groups.RankGroups, "fit"),
             ("repeat_fit", _anchor_equality.EqualRows, "build"),
             ("input_votes", AnchorClassifier, "_extra"),
+            ("posterior_fit", _anchor_posterior.OmittedPrior, "fit"),
+            ("posterior_read", _anchor_posterior.OmittedPrior, "read"),
+            ("posterior_write", _anchor_posterior.RowMessage, "__call__"),
+            ("projection_fit", _anchor_posterior.Pullback, "fit"),
             ("index", AnchorClassifier, "_build_index"),
             ("tree_fit", _anchor_distinct.LeafMemory, "fit"),
             ("tree_query", _anchor_distinct.LeafMemory, "terms"),
@@ -204,7 +208,8 @@ def _summarize(args: argparse.Namespace) -> None:
         raise ValueError("Invalid timing grid")
     med = data.groupby(keys, as_index=False).median(numeric_only=True)
     for part in ("preprocess", "plan", "rows", "columns", "row_transformer", "icl", "routing_dispatch",
-                 "selection", "index", "correct", "neighbors", "rank", "readout"):
+                 "selection", "index", "correct", "neighbors", "rank", "readout",
+                 "posterior_fit", "posterior_read", "posterior_write", "projection_fit"):
         if part in med:
             med[part + "_ratio"] = med[part] / med.cold
     summary = med.groupby(["point", "cap"], as_index=False).mean(numeric_only=True)
