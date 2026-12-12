@@ -26,7 +26,7 @@ RESULTS = ROOT / "results/selective"
 LOGS = ROOT / "logs/selective"
 KEYS = ["suite", "dataset", "split", "row_key", "precision", "sample_seed", "seed"]
 SHAPE = ["n", "d", "q", "classes", "family", "strict_source", "tail_count"]
-CONFIG = ["point", "method", "views", "actual_views", "k", "contexts", "support_slots"]
+CONFIG = ["point", "method", "views", "actual_views", "k", "contexts", "support_slots", "probes"]
 QUALITY = ["auc", "logloss", "acc", "brier", "ece"]
 TIMES = ["fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib", "cache_mib", "repeat_diff"]
 
@@ -72,6 +72,16 @@ def _read(run: str) -> tuple[pd.DataFrame, dict]:
 def _validate(raw: pd.DataFrame, args: dict) -> pd.DataFrame:
     """Check the declared cross product and collapse only timing repetitions."""
     timed = args["timed"]
+    anchors = raw.method.str.startswith("a1_")
+    if "probes" not in raw and not anchors.any():
+        raw = raw.assign(probes=0)
+    if "probes" not in raw or not (raw.loc[~anchors, "probes"] == 0).all():
+        raise ValueError("Missing calibration cost or unexpected probe rows")
+    for row in raw[anchors].itertuples():
+        _, _, readout, limit, _ = row.method.split("_")
+        count = min(int(limit), max(1, (row.n - row.k) // 3)) if readout != "hold" else 0
+        if row.probes != count or row.contexts != 1 or row.unique_support != row.k:
+            raise ValueError("Invalid single-context probe or support count")
     metrics = QUALITY + (TIMES if timed else [])
     if (raw.empty or raw.error.fillna("").ne("").any()
             or raw[KEYS + SHAPE + CONFIG].isna().any().any()
@@ -107,6 +117,11 @@ def _validate(raw: pd.DataFrame, args: dict) -> pd.DataFrame:
     df["slots"] = df.support_slots / df.n
     df["coverage"] = df.unique_support / df.n
     df["support_pairs"] = df.contexts * np.square(np.where(df.k > 0, df.k / df.n, 1.))
+    # Exact for one context. Sparse multi-region query visits need a separate trace.
+    single = df.contexts == 1
+    states = df.support_slots + df.q + df.probes
+    df["single_states"] = (states / (df.n + df.q)).where(single)
+    df["single_pairs"] = (df.single_states * df.slots).where(single)
     return df
 
 
@@ -165,6 +180,7 @@ def _summary(group: pd.DataFrame, samples: int) -> dict:
     rng = np.random.default_rng(1789)
     indices = rng.integers(len(group), size=(samples, len(group)))
     for key in ["n", "q", "k", "contexts", "slots", "coverage", "ratio_slots", "ratio_support_pairs",
+                "probes", "single_states", "single_pairs",
                 "auc", "ref_auc", "logloss", "ref_logloss", "d_auc", "d_logloss", "d_acc", "d_brier", "d_ece",
                 "d_tail_logloss", "cold_ms", "repeat_ms", "peak_mib", "cache_mib",
                 "log_speed_cold_ms", "log_speed_repeat_ms", "log_speed_peak_mib"]:

@@ -1,0 +1,226 @@
+"""One real K-row context, an all-support shallow index and a support-only readout."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import torch
+from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.utils.validation import check_is_fitted
+from torch import Tensor
+
+from tabicl import TabICLClassifier
+from tabicl._model._anchor_calibration import Calibration, RetrievalCalibration
+from tabicl._model._anchor_order import ConditionalOrder, reserved_selection
+from tabicl._model._anchor_selection import SELECTORS
+from tabicl._model._tiled_context import PRECISIONS, tiled_logits
+from tabicl._sklearn.sklearn_utils import validate_data
+
+
+READOUTS = {
+    "hold": (),
+    "temp": ("empty",),
+    "local": ("pool", "delta"),
+    "axis": ("pool", "delta", "axis"),
+    "conditional": ("pool", "delta", "pair"),
+}
+
+
+class AnchorClassifier(ClassifierMixin, BaseEstimator):
+    """Fit a single-view TabICLv2 with selective deep supports.
+
+    Parameters
+    ----------
+    model_path : str or pathlib.Path
+        Local official classifier checkpoint. No auto-download.
+    active_rows : int, default=8192
+        Maximum number of training rows to use as deep keys. At or above N
+        the estimator uses all rows without reserving a calibration fold.
+    selection : str, default="impact"
+        Anchor selection policy. "sample" uses stratified sampling. "impact"
+        uses estimated deletion effects within fixed class quotas.
+    readout : str, default="conditional"
+        "hold" gives exactly the K-only model with the same IDs, "temp" adjusts
+        the temperature, "local" adds multiscale full and missing neighbor
+        evidence. "axis" and "conditional" also retrieve labels in sorted rank
+        windows with one or two support-selected coordinates.
+    probe_rows : int, default=4096
+        Reserve up to this many rows before selecting anchors. Probe rows are
+        extra queries. They are excluded from the calibration index, but are
+        part of the full support memory for predictions.
+    metric_steps : int, default=16
+        Number of training-split updates to the diagonal neighbor metric.
+    penalty : float, default=24
+        Ridge penalty toward unchanged model logits in the calibration fit.
+    device : str, optional
+        PyTorch device for the backbone and memory.
+    use_amp : bool, default=False
+        Enable AMP in the row encoder and ICL. Uses first-block protection
+        in the column encoder by default.
+    encoder : str, optional
+        Explicit tiled column precision, e.g. "first" or "fp32".
+    random_state : int, default=42
+        Preprocessing seed for the single frozen view.
+    sample_seed : int, default=0
+        Seed for the independent probe split and support-only operations.
+
+    Notes
+    -----
+    This experimental path supports 2 to 10 native classes. All training rows
+    undergo the usual preprocessing. Only K + P + Q rows reach the neural
+    encoder. There are no per-query contexts, synthetic summary tokens or
+    stored deep states. Each prediction call includes the probe readout fit.
+    The index is retained on device and exact neighbor distances are tiled.
+    """
+
+    def __init__(
+        self,
+        model_path: str | Path,
+        active_rows: int = 8192,
+        selection: str = "impact",
+        readout: str = "conditional",
+        probe_rows: int = 4096,
+        metric_steps: int = 16,
+        penalty: float = 24.,
+        device: str | None = None,
+        use_amp: bool = False,
+        encoder: str | None = None,
+        random_state: int = 42,
+        sample_seed: int = 0,
+    ):
+        self.model_path = model_path
+        self.active_rows = active_rows
+        self.selection = selection
+        self.readout = readout
+        self.probe_rows = probe_rows
+        self.metric_steps = metric_steps
+        self.penalty = penalty
+        self.device = device
+        self.use_amp = use_amp
+        self.encoder = encoder
+        self.random_state = random_state
+        self.sample_seed = sample_seed
+
+    def _tensor(self, array: np.ndarray) -> Tensor:
+        return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
+
+    @torch.no_grad()
+    def fit(self, X, y) -> AnchorClassifier:
+        """Fit preprocessing, draw a probe fold, then select and index support rows."""
+        if (not isinstance(self.active_rows, int) or self.active_rows < 1 or self.selection not in SELECTORS
+                or self.readout not in READOUTS or not isinstance(self.probe_rows, int) or self.probe_rows < 1
+                or not isinstance(self.metric_steps, int) or self.metric_steps < 0
+                or self.penalty <= 0 or not np.isfinite(self.penalty)):
+            raise ValueError("Invalid selective prediction settings")
+        precision = self.encoder if self.encoder is not None else ("first" if self.use_amp else "fp32")
+        if precision not in PRECISIONS or (not self.use_amp and precision not in ("fp32", "inherit")):
+            raise ValueError("Expected a supported precision policy compatible with use_amp")
+        engine = TabICLClassifier(
+            model_path=self.model_path, allow_auto_download=False, n_estimators=1,
+            device=self.device, use_amp=self.use_amp, use_fa3=False, random_state=self.random_state,
+            support_many_classes=False,
+        ).fit(X, y)
+        if not 2 <= engine.n_classes_ <= min(10, engine.model_.max_classes):
+            raise ValueError("A native classifier with 2 to 10 classes is required")
+        self.engine_, self.precision_ = engine, precision
+        self.classes_, self.n_features_in_ = engine.classes_, engine.n_features_in_
+        if hasattr(engine, "feature_names_in_"):
+            self.feature_names_in_ = engine.feature_names_in_
+        elif hasattr(self, "feature_names_in_"):
+            del self.feature_names_in_
+        views = engine.ensemble_generator_.transform(X=None, mode="train")
+        (xs, ys), = views.values()
+        self.support_, self.labels_ = self._tensor(xs[0]), self._tensor(ys[0])
+        n = len(self.labels_)
+        self.n_contexts_ = 1
+        self.support_slots_ = self.unique_support_ = min(n, self.active_rows)
+        self.memory_, self.order_ = None, None
+        if n <= self.active_rows:
+            self.ids_ = torch.arange(n, device=self.labels_.device)
+            self.probes_ = self.ids_[:0]
+            return self
+        self.ids_, self.probes_ = reserved_selection(
+            self.support_, self.labels_, engine.n_classes_, self.support_slots_, self.sample_seed,
+            self.probe_rows, self.selection,
+        )
+        if self.readout == "hold":
+            # Reserve the same rows for the matched control but never execute them.
+            self.probes_ = self.probes_[:0].clone()
+        elif self.readout != "temp":
+            self._build_index()
+        return self
+
+    def _build_index(self) -> None:
+        cls = self.engine_.n_classes_
+        memory = RetrievalCalibration.fit(
+            self.support_, self.labels_, cls, self.ids_, self.probes_, self.sample_seed,
+            self.metric_steps, self.readout in ("axis", "conditional"),
+        )
+        if self.readout == "conditional" and memory.column is not None:
+            self.order_ = ConditionalOrder.fit(
+                self.support_[memory.visible], self.labels_[memory.visible], cls, self.sample_seed, memory.column,
+            )
+            # There is no single-axis feature in the conditional model.
+            memory.column = None
+        self.memory_ = memory
+
+    @property
+    def cache_bytes_(self) -> int:
+        """Retained tensor storage, excluding model weights and CPU preprocessing."""
+        check_is_fitted(self, "ids_")
+        tensors = [self.support_, self.labels_, self.ids_, self.probes_]
+        if self.memory_ is not None:
+            tensors += [self.memory_.visible, *[v for v in vars(self.memory_.memory).values() if isinstance(v, Tensor)]]
+        return sum({t.untyped_storage().data_ptr(): t.untyped_storage().nbytes() for t in tensors}.values())
+
+    def _query(self, X) -> Tensor:
+        engine = self.engine_
+        X = validate_data(engine, X, reset=False, dtype=None, skip_check_array=True)
+        values = engine.X_encoder_.transform(X)
+        views = engine.ensemble_generator_.transform(values, mode="test")
+        return self._tensor(next(iter(views.values()))[0][0])
+
+    def _deep(self, query: Tensor) -> Tensor:
+        x, y = self.support_, self.labels_
+        engine = self.engine_
+        rows = torch.cat((x[self.ids_], x[self.probes_], query))
+        logits = tiled_logits(
+            engine.model_, rows[None], y[self.ids_][None], engine.inference_config_,
+            engine.n_classes_, self.precision_,
+        )
+        return logits[0].float() / engine.softmax_temperature
+
+    def _evidence(self, query: Tensor, logits: Tensor, holdout: bool) -> dict[str, Tensor]:
+        index = self.memory_
+        if index is None:
+            return {"deep": logits - logits.mean(1, keepdim=True)}
+        terms = index.terms(query, logits, calibration=holdout)
+        if self.order_ is not None:
+            x, y = self.support_, self.labels_
+            if holdout:
+                x, y = x[index.visible], y[index.visible]
+            terms.update(self.order_.terms(x, y, query, self.engine_.n_classes_))
+        return terms
+
+    def _correct(self, query: Tensor, logits: Tensor) -> Tensor:
+        p = len(self.probes_)
+        if not p:
+            return logits
+        fit = self._evidence(self.support_[self.probes_], logits[:p], True)
+        model = Calibration.fit(fit, self.labels_[self.probes_], READOUTS[self.readout], self.penalty)
+        return model.apply(self._evidence(query, logits[p:], False))
+
+    @torch.no_grad()
+    def predict_proba(self, X) -> np.ndarray:
+        """Predict independent test rows and return probabilities in training label order."""
+        check_is_fitted(self, "ids_")
+        query = self._query(X)
+        scores = self._correct(query, self._deep(query))
+        order = next(iter(self.engine_.ensemble_generator_.class_shuffles_.values()))[0]
+        return scores.softmax(1).cpu().numpy()[:, order]
+
+    def predict(self, X) -> np.ndarray:
+        """Return the training label with maximum predicted probability."""
+        check_is_fitted(self, "ids_")
+        return self.classes_[self.predict_proba(X).argmax(axis=1)]

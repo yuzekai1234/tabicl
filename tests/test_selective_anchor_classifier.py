@@ -1,0 +1,72 @@
+"""Check the deployable estimator, not a shared study forward."""
+
+from argparse import Namespace
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+from sklearn.base import clone
+
+from tabicl._model.tabicl import TabICL
+from tabicl.selective import AnchorClassifier, PartitionClassifier
+
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory):
+    """Build a native-class target-aware test checkpoint."""
+    torch.manual_seed(12)
+    config = dict(max_classes=3, embed_dim=16, col_num_blocks=2, col_nhead=2, col_num_inds=8, row_num_blocks=2,
+                  row_nhead=2, row_num_cls=2, icl_num_blocks=2, icl_nhead=2)
+    model = TabICL(**config).eval()
+    file = tmp_path_factory.mktemp("anchor") / "official.ckpt"
+    torch.save(dict(config=config, state_dict=model.state_dict()), file)
+    return file
+
+
+@pytest.mark.parametrize("readout", ["hold", "temp", "conditional", "axis", "local"])
+def test_single_active_context_matches_trace(tiny, readout, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from study_selective_anchor import DeepLedger
+
+    x = np.random.default_rng(4).normal(size=(61, 6))
+    y = np.tile(["z", "a", "b"], 17)
+    query = x[51:]
+    model = AnchorClassifier(tiny, active_rows=19, device="cpu", readout=readout, sample_seed=7, probe_rows=10)
+    estimator = clone(model).fit(x[:51], y)
+    assert estimator.cache_bytes_ > 0 and estimator.unique_support_ == estimator.support_slots_ == 19
+    assert list(estimator.classes_) == ["a", "b", "z"] and estimator.n_contexts_ == 1
+    trace = DeepLedger(estimator.engine_.model_.icl_predictor)
+    prediction, cost = trace.measure(lambda: estimator.predict_proba(query))
+    extra = 0 if readout == "hold" else 10
+    assert cost["calls"] == [1, 1] and cost["support"] == [19, 19]
+    assert cost["query"] == [10 + extra] * 2
+    np.testing.assert_allclose(estimator.predict_proba(query[[1, 8]]), prediction[[1, 8]], atol=2e-5)
+    np.testing.assert_allclose(prediction.sum(1), 1., atol=1e-6)
+
+
+def test_conditional_order_large_enough_and_full_fallback(tiny):
+    x = np.random.default_rng(77).normal(size=(422, 6)).round(1)
+    y = np.arange(410) % 3
+    clf = AnchorClassifier(tiny, active_rows=100, sample_seed=17, device="cpu").fit(x[:410], y)
+    assert not torch.isin(clf.ids_, clf.probes_).any() and clf.order_ is not None
+    assert len(clf.probes_) == 103
+    prob = clf.predict_proba(x[410:])
+    np.testing.assert_allclose(prob[[0, 4]], clf.predict_proba(x[[410, 414]]), atol=2e-5)
+    clf.set_params(active_rows=410).fit(x[:410], y)
+    assert not len(clf.probes_) and clf.memory_ is None and clf.order_ is None
+    ref = PartitionClassifier(tiny, active_rows=410, device="cpu", encoder="fp32").fit(x[:410], y)
+    np.testing.assert_allclose(clf.predict_proba(x[410:]), ref.predict_proba(x[410:]), atol=2e-5)
+
+
+def test_anchor_method_and_cost(monkeypatch, tiny):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import benchmark_selective_scale as scale
+
+    args = Namespace(target=8192, ckpt=tiny, seed=42)
+    method, cfg = scale._resolve(args, "a1_impact_conditional_4096_first/1/f25", 20001, "amp")
+    model = scale._new(method, cfg, 111)
+    assert model.active_rows == 5001 and model.probe_rows == 4096 and model.sample_seed == 111
+    assert model.use_amp and model.encoder == "first" and model.readout == "conditional"
+    with pytest.raises(ValueError):
+        scale._resolve(args, "a1_impact_conditional_4096_first/2/f25", 20001, "amp")

@@ -33,8 +33,8 @@ import torch
 
 import eval_clf as bench
 from _selective_splits import LONGDEV
-from benchmark_selective_real import OFFICIAL, RESULTS, SINGLE, SUBSETS, TILED, _measure, _new, _points
-from tabicl.selective import PartitionClassifier, SelectiveClassifier
+from benchmark_selective_real import ANCHORS, OFFICIAL, RESULTS, SINGLE, SUBSETS, TILED, _measure, _new, _points
+from tabicl.selective import AnchorClassifier, PartitionClassifier
 
 
 # ---- Matched inputs from project split metadata
@@ -49,7 +49,7 @@ MODES = {
 COLUMNS = [
     "suite", "dataset", "family", "strict_source", "split", "row_key", "seed", "sample_seed", "precision",
     "point", "method", "rep", "n", "d", "q", "classes", "views", "k", "actual_views", "contexts",
-    "support_slots", "unique_support", "fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib",
+    "support_slots", "unique_support", "probes", "fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib",
     "cache_mib", "repeat_diff", "auc", "logloss", "acc", "brier", "ece", "tail_count", "tail_logloss", "error",
 ]
 
@@ -138,7 +138,7 @@ def _resolve(args: argparse.Namespace, point: str, n: int, mode: str) -> tuple[s
         groups = 4
     if budget.startswith("f"):
         percent = int(budget[1:])
-        if not 0 < percent <= 200 or (groups == 1 and method not in SUBSETS):
+        if not 0 < percent <= 200 or (groups == 1 and method not in SUBSETS and method not in ANCHORS):
             raise ValueError("Fractional budgets require a selective method")
         k = math.ceil(n * percent / (100 * groups))
     else:
@@ -178,10 +178,11 @@ def _quality(cfg: argparse.Namespace, method: str, seed: int, xtr, ytr, xte) -> 
         warnings.simplefilter("ignore")
         clf = _new(method, cfg, seed).fit(xtr, ytr)
         prob = clf.predict_proba(xte)
-    engine = clf.engine_ if isinstance(clf, (PartitionClassifier, SelectiveClassifier)) else clf
+    engine = getattr(clf, "engine_", clf)
     views = sum(map(len, engine.ensemble_generator_.class_shuffles_.values()))
     stats = dict(actual_views=views, contexts=views, support_slots=views * (cfg.k or len(ytr)))
-    if isinstance(clf, PartitionClassifier):
+    stats.update(probes=len(getattr(clf, "probes_", ())))
+    if isinstance(clf, (AnchorClassifier, PartitionClassifier)):
         stats.update(contexts=clf.n_contexts_, support_slots=clf.support_slots_, unique_support=clf.unique_support_)
     elif not cfg.k:
         stats.update(unique_support=len(ytr))

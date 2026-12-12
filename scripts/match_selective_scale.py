@@ -33,9 +33,10 @@ def _match(frame: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("Use actual timings")
     pairs = []
     for keys, table in frame.groupby(KEYS, sort=True):
-        primary = table[(table.contexts > 1) & (table.actual_views == 1) & table.method.str.startswith("t")]
+        partition = (table.contexts > 1) & table.method.str.startswith("t")
+        primary = table[(table.actual_views == 1) & (partition | table.method.str.startswith("a1_"))]
         if primary.empty or table.point.duplicated().any():
-            raise ValueError("Missing partition or repeated policy")
+            raise ValueError("Missing selective model or repeated policy")
         for _, row in primary.iterrows():
             encoder = row.method.rsplit("_", 1)[-1]
             for kind in ("sample", "impact"):

@@ -81,3 +81,18 @@ def test_unmatched_grids_are_not_summarized(scale_summary, defect):
         raw.loc[0, column] = value
     with pytest.raises(ValueError):
         scale_summary._validate(raw, args)
+
+def test_counts_calibration_work(scale_summary):
+    raw, args = _grid()
+    method = "a1_sample_conditional_4096_first"
+    args["points"][1] = method + "/1/f75"
+    mask = raw.contexts > 1
+    raw["probes"] = 0
+    raw.loc[mask, ["point", "method", "contexts", "k", "probes"]] = [args["points"][1], method, 1, 24576, 2730]
+    out = scale_summary._validate(raw, args)
+    point = out[out.method == method].iloc[0]
+    assert point.single_states == pytest.approx((24576 + 2730 + 4096) / (32768 + 4096))
+    assert point.single_pairs == pytest.approx(.75 * point.single_states)
+    raw.loc[mask, "probes"] = 0
+    with pytest.raises(ValueError, match="probe"):
+        scale_summary._validate(raw, args)

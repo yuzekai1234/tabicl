@@ -37,7 +37,8 @@ from tabicl._model._support_value import _contest, row_value
 from tabicl._model._selective_cache import storage_bytes
 from tabicl._model._tiled_context import PRECISIONS
 from tabicl._model._partition_plan import GEOMETRIES, SELECTIONS
-from tabicl.selective import PartitionClassifier, SelectiveClassifier
+from tabicl.selective import AnchorClassifier, PartitionClassifier, SelectiveClassifier
+from tabicl.selective._anchor_classifier import READOUTS
 
 
 # ---- Estimators
@@ -55,6 +56,11 @@ SUBSETS = {
     for kind, thinning in (("sample", "random"), ("impact", "value")) for encoder in PRECISIONS
 }
 TILED.update(SUBSETS)
+ANCHORS = {
+    f"a1_{rule}_{mode}_{limit}_{encoder}": (rule, mode, limit, encoder)
+    for rule in ("sample", "impact", "spread", "blend") for mode in READOUTS
+    for limit in (256, 512, 1024, 1536, 2048, 4096, 8192) for encoder in PRECISIONS
+}
 REGIONS = ("regions", "regions_cache")
 SINGLE = {
     f"p{g}_{rule}_{policy}{cache}": (g, rule, policy)
@@ -96,7 +102,7 @@ def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace
     grid = {}
     for spec in args.points:
         method, v, k = spec.split("/")
-        selective = method.startswith(("compact", "reader")) or method in REGIONS or method in SINGLE
+        selective = method.startswith(("compact", "reader")) or method in REGIONS or method in SINGLE or method in ANCHORS
         if method in TILED:
             selective = TILED[method][0] != 1 or method in SUBSETS
         config = copy.copy(args)
@@ -106,11 +112,11 @@ def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace
                 raise ValueError("A four-region point requires a multiple of four views")
             # The A48 plain router reads features only, with no local label pool.
             config.sampling, config.pool, config.pool_metric = "regions", False, "angular"
-        if method in SINGLE or method in TILED:
+        if method in SINGLE or method in TILED or method in ANCHORS:
             if config.n_estimators != 1:
-                raise ValueError("A partition model consumes exactly one preprocessing view")
+                raise ValueError("This model consumes exactly one preprocessing view")
             config.sampling, config.pool, config.pool_metric = method.removesuffix("_cache"), False, "angular"
-        known = method in METHODS + REGIONS or method in SINGLE or method in TILED
+        known = method in METHODS + REGIONS or method in SINGLE or method in TILED or method in ANCHORS
         if (not known or config.n_estimators <= 0 or config.k < 0
                 or selective != bool(config.k) or spec in grid or spec != f"{method}/{int(v)}/{int(k)}"):
             raise ValueError("Expected unique method/views/K, K=0 only for full models")
@@ -122,6 +128,13 @@ def _new(method: str, args: argparse.Namespace, seed: int):
     common = dict(
         n_estimators=args.n_estimators, random_state=args.seed, device="cuda:0", use_amp=args.amp
     )
+    if method in ANCHORS:
+        selection, mode, limit, encoder = ANCHORS[method]
+        common.pop("n_estimators")
+        return AnchorClassifier(
+            model_path=OFFICIAL, active_rows=args.k, selection=selection, readout=mode, probe_rows=limit,
+            encoder=encoder, sample_seed=seed, **common,
+        )
     if method in TILED:
         groups, policy, encoder, geometry, thinning = TILED[method]
         common.pop("n_estimators")
@@ -158,7 +171,7 @@ def _new(method: str, args: argparse.Namespace, seed: int):
 
 
 def _storage(clf) -> int:
-    if isinstance(clf, (SelectiveClassifier, PartitionClassifier)):
+    if isinstance(clf, (AnchorClassifier, SelectiveClassifier, PartitionClassifier)):
         return clf.cache_bytes_
     if clf.model_kv_cache_ is None:
         return 0
@@ -191,10 +204,10 @@ def _measure(
         peak = torch.cuda.max_memory_allocated() - start_mem
         second = estimator.predict_proba(xte)
         t3 = _now()
-    engine = estimator.engine_ if isinstance(estimator, (SelectiveClassifier, PartitionClassifier)) else estimator
+    engine = getattr(estimator, "engine_", estimator)
     n_views = sum(map(len, engine.ensemble_generator_.class_shuffles_.values()))
     slots = len(ytr) * n_views
-    if isinstance(estimator, PartitionClassifier):
+    if isinstance(estimator, (AnchorClassifier, PartitionClassifier)):
         slots = estimator.support_slots_
     elif isinstance(estimator, SelectiveClassifier):
         slots = min(args.k, len(ytr)) * n_views
@@ -205,6 +218,7 @@ def _measure(
         repeat_ms=(t3 - t2) * 1000, peak_mib=peak / 2**20, cache_mib=_storage(estimator) / 2**20,
         repeat_diff=np.max(np.abs(second - probs)), actual_views=n_views, support_slots=slots,
         contexts=getattr(estimator, "n_contexts_", n_views),
+        probes=len(getattr(estimator, "probes_", ())),
         unique_support=getattr(estimator, "unique_support_", len(ytr) if not args.k else None),
     )
     return stats, probs, estimator.classes_
@@ -264,7 +278,7 @@ def main() -> None:
     columns = ["dataset", "split", "n", "d", "q", "k", "method", "rep", "amp", "views", "sampling", "pool",
                "fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib", "cache_mib", "repeat_diff",
                "uncached_diff", "auc", "logloss", "acc", "error", "fp32_columns", "pool_metric",
-               "actual_views", "point", "contexts", "support_slots", "unique_support"]
+               "actual_views", "point", "contexts", "support_slots", "unique_support", "probes"]
     with target.open("x") as fp:
         writer = csv.DictWriter(fp, fieldnames=columns)
         writer.writeheader()
@@ -290,6 +304,7 @@ def main() -> None:
                         continue
                     method, cfg = points[point]
                     selective = method.startswith(("reader", "compact")) or method in REGIONS or method in SINGLE
+                    selective = selective or method in ANCHORS
                     if method in TILED:
                         selective = TILED[method][0] != 1 or method in SUBSETS
                     record = dict(dataset=name, split=split, n=len(ytr), d=xtr.shape[1], q=len(yte), k=cfg.k,
