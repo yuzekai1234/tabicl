@@ -377,3 +377,19 @@ def build_parser():
     PriorConfig.add_args_to_parser(parser)
 
     return parser
+
+
+def build_selective_parser() -> argparse.ArgumentParser:
+    """Extend the training recipe for scripts/train_selective.py only."""
+    parser = build_parser()
+    data = parser.add_argument_group("Frozen row memory")
+    data.add_argument("--row_cache", required=True, help="Directory containing immutable train/val row shards")
+    data.add_argument("--first_shard", type=int, default=0, help="Zero-based first train cache shard")
+    data.add_argument("--val_steps", type=int, default=8, help="Number of fixed distributed validation batches")
+    model = parser.add_argument_group("Selective reasoning")
+    model.add_argument("--selective_mode", required=True, help="Student forward method used by eval_selective.py")
+    model.add_argument("--active_rows", type=int, default=128, help="Maximum number of deep support states")
+    loss = parser.add_argument_group("Full-memory teacher distillation")
+    loss.add_argument("--teacher_weight", type=float, default=0.9, help="KL weight, with the remainder on task CE")
+    loss.add_argument("--teacher_temp", type=float, default=1.0, help="Common teacher and student KL temperature")
+    return parser

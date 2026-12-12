@@ -1,0 +1,248 @@
+"""Fit a selective ICL head to a frozen full-context teacher on A800-80G-8.
+
+From the isolated deployment, with Conda environment tabicl and precomputed
+scripts/cache_selective.sh shards, run:
+    bash scripts/train_selective.sh pilot transfer_same_0 128 128 1e-5
+
+Only the student gets gradients. Each DDP rank consumes a different source file
+and exactly one contiguous eight-table microbatch per step. Validation never
+reads from the training split. Output checkpoints are inference snapshots.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import time
+from typing import Iterator
+
+import swanlab
+import torch
+from torch import Tensor, nn
+import torch.distributed as dist
+from torch.nn import functional as F
+from torch.nn.parallel import DistributedDataParallel as DDP
+
+from tabicl._model._panels import panel_logits
+from tabicl._model._prefix import prefix_logits
+from tabicl._model._selective import stratified_indices
+from tabicl._model._transport import transport_logits
+from tabicl._model.learning import ICLearning
+from tabicl._model.tabicl import TabICL
+from tabicl.train._train_config import build_selective_parser
+
+
+# ---- Verified row shards
+def _micros(
+    args: argparse.Namespace, split: str, sha: str, rank: int, world: int
+) -> Iterator[dict]:
+    """Load one file at a time. Workers never wrap around or reuse train records."""
+    first = args.first_shard if split == "train" else 0
+    steps = args.max_steps if split == "train" else args.val_steps
+    folder = Path(args.row_cache) / split
+    for idx in range(first + rank, first + world * math.ceil(steps / 8), world):
+        data = torch.load(folder / f"batch_{idx:06d}.pt", map_location="cpu", weights_only=True)
+        if data["sha256"] != sha or data["file"] != idx or len(data["micros"]) != 8:
+            raise ValueError("Invalid row shard or incompatible teacher")
+        for micro in data["micros"]:
+            if len(micro["rows"]) != args.micro_batch_size:
+                raise ValueError("Invalid microbatch in row cache")
+            yield micro
+
+
+def _batch(micro: dict, k: int, seed: int) -> tuple[Tensor, ...]:
+    """Select the active rows before the forward pass using support labels only."""
+    n = micro["n"]
+    labels = micro["y"][:, :n]
+    ids = torch.stack([stratified_indices(y, min(k, n), seed + i) for i, y in enumerate(labels)])
+    return (
+        micro["rows"].cuda().float(),
+        labels.cuda(),
+        ids.cuda(),
+        micro["y"][:, n:].cuda(),
+        micro["teacher"].cuda(),
+    )
+
+
+# ---- Student forwards
+class Student(nn.Module):
+    """Trainable ICL head on frozen support and query row vectors."""
+
+    def __init__(self, predictor: ICLearning, mode: str):
+        super().__init__()
+        self.predictor = predictor
+        self.mode = mode
+
+    def forward(self, rows: Tensor, labels: Tensor, ids: Tensor, seed: int) -> Tensor:
+        """Return query logits without access to query targets or teacher predictions."""
+        n = labels.size(1)
+        keys, query = rows[:, :n], rows[:, n:]
+        support = keys + self.predictor.y_encoder(labels.float())
+        if self.mode in ("panel", "shuffle"):
+            return panel_logits(self.predictor, support, query, ids.size(1), seed, self.mode)
+        if self.mode.startswith("transfer_"):
+            _, mode, start = self.mode.split("_")
+            return transport_logits(self.predictor, support, query, keys, labels, ids, mode, int(start))
+        if self.mode == "shared" or self.mode.startswith("prefix"):
+            depth = 0 if self.mode == "shared" else int(self.mode.removeprefix("prefix"))
+            return prefix_logits(self.predictor, support, query, ids, depth)
+        raise ValueError(f"Unknown student {self.mode}")
+
+
+def _objective(
+    student: nn.Module, batch: tuple[Tensor, ...], args: argparse.Namespace, seed: int
+) -> tuple[Tensor, Tensor]:
+    """Use task labels only in CE and accuracy; logits are distilled at a common temperature."""
+    rows, labels, ids, target, teacher = batch
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        logits = student(rows, labels, ids, seed)
+    t = args.teacher_temp
+    kl = F.kl_div((logits / t).log_softmax(-1), (teacher / t).softmax(-1), reduction="none")
+    kl = kl.sum(-1).mean() * t**2
+    ce = F.cross_entropy(logits.flatten(0, 1), target.flatten())
+    loss = args.teacher_weight * kl + (1 - args.teacher_weight) * ce
+    with torch.no_grad():
+        accuracy = logits.argmax(-1).eq(target).float().mean()
+        reference = F.cross_entropy(teacher.flatten(0, 1), target.flatten())
+        stats = torch.stack((loss.detach(), kl.detach(), ce.detach(), accuracy, reference))
+    return loss, stats
+
+
+# ---- Metrics, snapshot safety and learning rate
+def _report(
+    stats: Tensor, stage: str, step: int, rank: int, log: bool, **extra: float
+) -> None:
+    """Average over ranks. Each microbatch represents eight tasks."""
+    dist.all_reduce(stats)
+    if rank == 0:
+        keys = ["loss", "kl", "ce", "accuracy", "teacher_ce"]
+        metrics = {f"{stage}/{k}": v for k, v in zip(keys, (stats / dist.get_world_size()).tolist())}
+        metrics.update(extra)
+        print(json.dumps({"step": step, **metrics}), flush=True)
+        if log:
+            swanlab.log(metrics, step=step)
+
+
+def _snapshot(
+    model: TabICL, config: dict, args: argparse.Namespace, step: int, sha: str
+) -> None:
+    """Write a fresh, sklearn-loadable checkpoint without touching a previous run."""
+    state = dict(config=config, state_dict=model.state_dict(),
+                 selective=dict(mode=args.selective_mode, k=args.active_rows, step=step, teacher_sha256=sha))
+    path = Path(args.checkpoint_dir) / f"step-{step}.ckpt"
+    with path.open("xb") as fp:
+        torch.save(state, fp)
+    print(f"SAVED {path}", flush=True)
+
+
+def _lr(args: argparse.Namespace, step: int) -> float:
+    warmup = max(1, round(args.max_steps * args.warmup_proportion))
+    if step <= warmup:
+        return args.lr * step / warmup
+    phase = (step - warmup) / (args.max_steps - warmup)
+    return args.lr * (0.55 + 0.45 * math.cos(math.pi * phase))
+
+
+@torch.no_grad()
+def _validate(student: Student, batches: list, args: argparse.Namespace, rank: int, step: int) -> None:
+    """Use the very same synthetic validation tasks and sample seeds at each milestone."""
+    student.eval()
+    stats = torch.zeros(5, device="cuda")
+    for i, batch in enumerate(batches):
+        stats += _objective(student, batch, args, seed=args.torch_seed + i)[1]
+    _report(stats / len(batches), "valid", step, rank, args.wandb_log)
+    student.train()
+
+
+# ---- Training loop
+def _train(args: argparse.Namespace, rank: int, world: int) -> None:
+    torch.manual_seed(args.torch_seed + rank)
+    path = Path(args.checkpoint_path)
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    model = TabICL(**ckpt["config"])
+    model.load_state_dict(ckpt["state_dict"])
+    model.requires_grad_(False).eval()
+    head = Student(model.icl_predictor.requires_grad_(True), args.selective_mode).cuda().train()
+    student = DDP(head, device_ids=[torch.cuda.current_device()], gradient_as_bucket_view=True)
+    optimizer = torch.optim.AdamW(
+        student.parameters(), lr=args.lr, betas=(args.beta1, args.beta2), weight_decay=args.weight_decay, fused=True
+    )
+    if rank == 0:
+        config = dict(**vars(args), teacher_sha256=sha, world_size=world)
+        with (Path(args.checkpoint_dir) / "experiment.json").open("x") as fp:
+            json.dump(config, fp, indent=2, default=str)
+        if args.wandb_log:
+            session = swanlab.init(
+                log_dir=args.wandb_dir, project=args.wandb_project, name=args.wandb_name,
+                config=config, mode=args.wandb_mode,
+            )
+            with (Path(args.checkpoint_dir) / "wand_id.txt").open("x") as fp:
+                fp.write(session.id)
+    stream = _micros(args, "train", sha, rank, world)
+    val_stream = _micros(args, "val", sha, rank, world)
+    validation = [_batch(next(val_stream), args.active_rows, 100_000 + 64 * i + rank * 8)
+                  for i in range(args.val_steps)]
+    _validate(head, validation, args, rank, 0)
+    dist.barrier()
+    start = time.perf_counter()
+    stats = torch.zeros(5, device="cuda")
+    window = 0
+    for step in range(1, args.max_steps + 1):
+        seed = args.torch_seed + step * args.batch_size + rank * args.micro_batch_size
+        batch = _batch(next(stream), args.active_rows, seed)
+        lr = _lr(args, step)
+        for group in optimizer.param_groups:
+            group["lr"] = lr
+        optimizer.zero_grad(set_to_none=True)
+        loss, metrics = _objective(student, batch, args, seed)
+        loss.backward()
+        norm = torch.nn.utils.clip_grad_norm_(student.parameters(), args.gradient_clipping, error_if_nonfinite=True)
+        optimizer.step()
+        stats += metrics
+        window += 1
+        if step == 1 or step % 10 == 0 or step == args.max_steps:
+            _report(stats / window, "train", step, rank, args.wandb_log, lr=lr, grad_norm=float(norm),
+                    elapsed=time.perf_counter() - start, peak_gb=torch.cuda.max_memory_allocated() / 1e9)
+            stats.zero_()
+            window = 0
+        if step % args.save_perm_every == 0 or step == args.max_steps:
+            _validate(head, validation, args, rank, step)
+            if rank == 0:
+                _snapshot(model, ckpt["config"], args, step, sha)
+            dist.barrier()
+    if rank == 0:
+        if args.wandb_log:
+            swanlab.finish()
+        print(f"DONE {args.max_steps} steps in {time.perf_counter() - start:.1f} seconds", flush=True)
+
+
+def main() -> None:
+    """Validate the GP16 recipe and use a new directory even for a tiny pilot."""
+    args = build_selective_parser().parse_args()
+    rank, world = int(os.environ["RANK"]), int(os.environ["WORLD_SIZE"])
+    if not (args.batch_size == world * args.micro_batch_size and args.micro_batch_size == 8
+            and args.batch_size_per_gp == 16 and args.batch_size_per_gp % args.micro_batch_size == 0):
+        raise ValueError("GP16 cache requires exactly eight tables per rank")
+    if not (args.amp and args.dtype == "bfloat16" and args.only_load_model and args.checkpoint_path
+            and args.checkpoint_dir and 0 <= args.teacher_weight <= 1 and args.teacher_temp > 0
+            and min(args.val_steps, args.max_steps, args.save_perm_every, args.active_rows) > 0
+            and args.first_shard >= 0 and args.lr > 0 and 0 <= args.warmup_proportion <= 1):
+        raise ValueError("Incompatible selective training recipe")
+    torch.cuda.set_device(int(os.environ["LOCAL_RANK"]))
+    dist.init_process_group(backend="nccl", device_id=torch.device("cuda", torch.cuda.current_device()))
+    try:
+        if not rank:
+            Path(args.checkpoint_dir).mkdir(parents=True, exist_ok=False)
+        dist.barrier()
+        _train(args, rank, world)
+    finally:
+        dist.destroy_process_group()
+
+
+if __name__ == "__main__":
+    main()
