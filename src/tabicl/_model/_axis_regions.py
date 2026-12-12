@@ -82,6 +82,7 @@ class AxisRegions(Regions):
     column: int
     ordered: Tensor
     euclidean_fraction: float = 0.
+    rank: Tensor | None = None
 
     @torch.no_grad()
     def weights(
@@ -156,5 +157,5 @@ def ordered_partition(
         layout = Regions(index, owner, groups, groups, seed)
     else:
         fraction = .5 if rule == "axis_hybrid" else 0.
-        layout = AxisRegions(index, owner, groups, groups, seed, column, ordered, fraction)
+        layout = AxisRegions(index, owner, groups, groups, seed, column, ordered, fraction, shuffle[rank])
     return Partition(layout, exchange_rows(layout, k, 0.))

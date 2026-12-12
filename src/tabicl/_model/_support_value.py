@@ -14,6 +14,8 @@ from torch import Tensor
 from torch.nn import functional as F
 
 from ._neighborhood_cut import _neighbors
+from ._axis_regions import AxisRegions
+from ._order_value import order_value
 from ._partition import Partition
 
 
@@ -109,9 +111,13 @@ def thin_partition(plan: Partition, criterion: str) -> Partition:
     """Replace a stratified draw with a draw of equal size and identical class counts."""
     layout = plan.layout
     n, k = len(layout.owner), plan.ids.size(1)
-    if k * layout.groups > n or criterion not in THINNING:
+    if k * layout.groups > n or criterion not in (*THINNING, "matched"):
         raise ValueError("Thinning only accepts disjoint contexts with G*K <= N")
-    value = row_value(layout.index.bank, layout.index.labels, layout.index.classes, criterion, layout.seed)
+    if criterion == "matched" and isinstance(layout, AxisRegions):
+        value = order_value(layout)
+    else:
+        method = "value" if criterion == "matched" else criterion
+        value = row_value(layout.index.bank, layout.index.labels, layout.index.classes, method, layout.seed)
     all_ids = torch.arange(n, device=value.device)
     parts = []
     for i, selected in enumerate(plan.ids):

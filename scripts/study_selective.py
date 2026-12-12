@@ -45,7 +45,7 @@ from tabicl._model._axis_regions import AXIS_RULES, axis_partition
 
 # ---- Policies
 COMBINED = tuple(f"{cut}_value" for cut in RULES)
-GUIDED = {f"{gate}_{how}": (gate, how) for gate in GATES for how in ("value", "regional")}
+GUIDED = {f"{gate}_{how}": (gate, how) for gate in GATES for how in ("value", "regional", "matched")}
 STRATEGIES = ("cover", *RULES, *THINNING, *AXIS_RULES, *COMBINED, *GUIDED)
 RARE_RULES = ("rare_local", "rare_double", "rare_all")
 POLICIES = ("soft", "top2", "hard", "uniform", "mass90")

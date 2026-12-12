@@ -12,9 +12,9 @@ from ._support_value import thin_partition
 
 
 # ---- Support-only construction
-GATES = ("gate_strict", "gate_extra", "gate_margin")
+GATES = ("gate_strict", "gate_extra", "gate_margin", "gate_resolved", "gate_continuous")
 GEOMETRIES = ("pca", *RULES, *AXIS_RULES, *GATES)
-SELECTIONS = ("random", "value", "regional")
+SELECTIONS = ("random", "value", "regional", "matched")
 
 
 def build_partition(
@@ -50,6 +50,6 @@ def build_partition(
     else:
         plan = Partition.fit(x, labels, classes, groups, k, seed, allocation)
     value = thinning == "value" or (thinning == "regional" and not isinstance(plan.layout, AxisRegions))
-    if value and groups * k < len(x):
-        plan = thin_partition(plan, "value")
+    if (value or thinning == "matched") and groups * k < len(x):
+        plan = thin_partition(plan, "matched" if thinning == "matched" else "value")
     return plan

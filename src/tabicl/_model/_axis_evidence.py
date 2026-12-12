@@ -49,6 +49,10 @@ class AxisEvidence:
             return resolved and extra
         if gate == "gate_margin":
             return resolved and extra and self.margin > 0
+        if gate == "gate_resolved":
+            return resolved and extra and self.tie_rate < 0.5
+        if gate == "gate_continuous":
+            return resolved and extra and self.tie_rate <= 0.05
         raise ValueError("Unknown evidence gate")
 
 

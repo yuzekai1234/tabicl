@@ -73,13 +73,17 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         "axis_adaptive" use a selected feature ordering.
         "gate_strict", "gate_extra" and "gate_margin" use the ordering
         only after checking its added value on disjoint support probes.
+        "gate_resolved" and "gate_continuous" check for incremental evidence
+        and require sufficiently few ties filling entire rank windows.
         If the check fails, or N < 128, they use "retain".
         Non-default geometries require allocation="cover".
-    thinning : {"random", "value", "regional"}, default="random"
+    thinning : {"random", "value", "regional", "matched"}, default="random"
         With fewer deep slots than support rows, "value" attempts to
         preserve the original distribution of labels in shallow
         neighborhoods. It keeps each region's class sample counts fixed.
         "regional" applies this policy only to multivariate partitions.
+        "matched" uses rank-local costs in ordered partitions and
+        ordinary multivariate costs otherwise.
 
     Notes
     -----

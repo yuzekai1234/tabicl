@@ -67,6 +67,7 @@ class Partition:
         entries = [self.ids, self.layout.owner, *vars(self.layout.index).values()]
         if hasattr(self.layout, "ordered"):
             entries.append(self.layout.ordered)
+            entries.append(getattr(self.layout, "rank", None))
         return sum(a.untyped_storage().nbytes() for a in entries if isinstance(a, Tensor))
 
     @torch.no_grad()
