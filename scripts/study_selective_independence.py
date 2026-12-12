@@ -3,7 +3,9 @@
     RUNNER=study_selective_independence GPUS=1,2,3 bash scripts/study_selective.sh a197_independence --repeats 3
     python scripts/study_selective_independence.py --name a197_independence --summary st197_independence
 
-For a float32 control pass --precision fp32 to the worker command.
+For a float32 control pass --precision fp32 to the worker command. For the
+fold-calibrated estimator add --reader fold. Hold neural features fixed
+when measuring indirect self-effects through the fitted score projection.
 All weights and preprocessing states are fitted before timing a request.
 Hold the support and the measured query rows fixed. Separately change
 the rest of the query batch, its length and the order of its rows. No
@@ -27,8 +29,10 @@ import torch
 import benchmark_selective_scale as scale
 import eval_clf as bench
 from _selective_splits import LONGDEV
+from tabicl._model._anchor_fold import FoldPrior
 from tabicl._model._anchor_memory import _complement
-from tabicl._model._anchor_posterior import OmittedPrior
+from tabicl._model._anchor_posterior import OmittedPrior, RowMessage
+from tabicl._model._tiled_context import tiled_rows
 from tabicl.selective import AnchorClassifier
 
 
@@ -49,11 +53,22 @@ def _self(model: AnchorClassifier) -> list[dict]:
     x, y, k = model.support_, model.labels_, len(ids)
     active = x[ids]
     rows = _complement(ids[None], len(y))[0]
+    folded = isinstance(prior, FoldPrior)
     if (not torch.equal(prior.index.book.x, torch.cat((x[rows], active))) or len(model.probes_)
-            or not torch.equal(y[ids], prior.exclusion[0])):
+            or (not folded and not torch.equal(y[ids], prior.exclusion[0]))):
         raise ValueError("Incomplete or inconsistent archive")
     c = model.engine_.n_classes_
     base = prior.read(active, k)
+    engine = model.engine_
+    h = tiled_rows(
+        engine.model_, active[None], y[ids][None], engine.inference_config_, model.precision_,
+        extra_groups=model._extra(active),
+    )
+    # Only the new pathway is varied. Even the original encoder normally
+    # consumes active labels, so keep its output fixed in these comparisons.
+    ref = RowMessage(base, k, model.row_gain)(h)[0]
+    rng = torch.Generator(device=x.device).manual_seed(seed + 143)
+    halves = torch.randperm(k, device=x.device, generator=rng).tensor_split(2)
     counts = torch.bincount(y[ids].long(), minlength=c)
     rare = int(counts[y[ids].long()].argmin())
     tied = prior.index.tied
@@ -63,16 +78,31 @@ def _self(model: AnchorClassifier) -> list[dict]:
     for j in sorted(set(random_index + [rare, frequent])):
         labels = y[ids].clone()
         labels[j] = (labels[j] + 1) % c
-        other = OmittedPrior.fit(
-            x[rows], y[rows], c, seed, model.row_memory, steps=model.metric_steps,
-            anchors=(active, labels), leave_one_out=True,
-        )
+        if folded:
+            other = FoldPrior.fit(
+                x[rows], y[rows], c, seed, model.row_memory, steps=model.metric_steps, anchors=(active, labels),
+            )
+            weight_gap = (prior.reader.weight - other.reader.weight).abs().max()
+        else:
+            other = OmittedPrior.fit(
+                x[rows], y[rows], c, seed, model.row_memory, steps=model.metric_steps,
+                anchors=(active, labels), leave_one_out=True,
+            )
+            weight_gap = (prior.reader.weights - other.reader.weights).abs().max()
         updated = other.read(active, k)
         change = (base - updated).abs().amax(dim=1)
+        delta = RowMessage(updated, k, model.row_gain)(h)[0]
+        own_write = (ref[j] - delta[j]).norm()
+        relative = own_write / ref.square().sum(1).mean().sqrt().clamp_min(1.e-8)
+        half = next(t for t in halves if (t == j).any())
+        locked = h[:, half]
+        before = RowMessage(base[half], len(half), model.row_gain)(locked)[0]
+        after = RowMessage(updated[half], len(half), model.row_gain)(locked)[0]
         records.append(dict(
-            position=j, copies=int(tied.mass[tied.inverse[j - k]]), own=float(change[j]),
+            own_write=float(own_write), relative=float(relative), half_score=float(change[half].max()),
+            half_write=float((before - after).norm(dim=1).max()), position=j, copies=int(tied.mass[tied.inverse[j - k]]), own=float(change[j]),
             overall=float(change.max()), others=int((change > 1e-5).sum() - (change[j] > 1e-5).long()),
-            coefficients=float((prior.reader.weights - other.reader.weights).abs().max()),
+            coefficients=float(weight_gap),
         ))
     return records
 
@@ -144,9 +174,12 @@ def _task(args: argparse.Namespace, name: str) -> tuple[list, list, list]:
 
 
 def _grid(args: argparse.Namespace) -> dict[str, str]:
+    grid = GRID
+    if args.reader == "fold":
+        grid = {key: value.replace("codeslooboth", "codesfold") for key, value in GRID.items()}
     if args.precision == "fp32":
-        return {key: value.replace("_first/", "_fp32/") for key, value in GRID.items()}
-    return GRID
+        grid = {key: value.replace("_first/", "_fp32/") for key, value in grid.items()}
+    return grid
 
 
 def _study(args: argparse.Namespace) -> None:
@@ -209,6 +242,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--name", required=True)
     p.add_argument("--summary")
+    p.add_argument("--reader", choices=("loo", "fold"), default="loo")
     p.add_argument("--repeats", type=int, default=3)
     p.add_argument("--precision", choices=("amp", "fp32"), default="amp")
     p.add_argument("--shards", type=int, default=1)
