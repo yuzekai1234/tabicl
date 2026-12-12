@@ -20,12 +20,13 @@ from torch import Tensor
 import study_selective_anchor as anchor
 import study_selective_fair as fair
 from _selective_anchor_refit import RULES, variants
+from study_selective_label_source import _verify
 from study_selective_loo import POINTS, _choose, _view
 from tabicl._model._anchor_policy import AnchorPlan
 from tabicl.selective import AnchorClassifier
 
 
-MODES = tuple(rule + suffix for rule in RULES for suffix in ("dual", "half", "shallow", "full"))
+MODES = tuple(tag for key in RULES for tag in (key + "dual", key + "half", "shallow" + key, "full" + key))
 
 
 # ---- Measure all calls and reuse only the shared experimental factors
@@ -56,8 +57,8 @@ def _methods(
             torch.testing.assert_close(scores, prior, atol=0, rtol=0)
         yield rule + "dual", .75 * deep + .25 * scores, cost
         yield rule + "half", .5 * deep + .5 * scores, cost
-        yield rule + "shallow", scores, fair._cost(depth=len(dense_cost["calls"]))
-        yield rule + "full", .75 * teacher + .25 * scores, dense_cost
+        yield "shallow" + rule, scores, fair._cost(depth=len(dense_cost["calls"]))
+        yield "full" + rule, .75 * teacher + .25 * scores, dense_cost
 
 
 def _outputs(args: argparse.Namespace, batch: tuple, trials: list[int]) -> Iterator[tuple]:
@@ -71,9 +72,9 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=4096)
     args = parser.parse_args()
     if args.summary:
-        anchor.summarize(args.name, args.summary)
+        anchor.summarize(args.name, args.summary, _verify)
         return
-    extra = ("_selective_anchor_refit.py", "study_selective_loo.py")
+    extra = ("_selective_anchor_refit.py", "study_selective_loo.py", "study_selective_label_source.py")
     files = (Path(__file__), Path(fair.__file__), *(Path(__file__).with_name(n) for n in extra))
     anchor.evaluate(args, MODES, _outputs, files)
 
