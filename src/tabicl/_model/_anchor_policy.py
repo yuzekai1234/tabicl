@@ -16,6 +16,7 @@ import torch
 from torch import Tensor
 from torch.nn import functional as F
 
+from ._anchor_floor import class_floor
 from ._anchor_memory import _complement
 from ._anchor_order import ConditionalOrder, reserve
 from ._anchor_selection import SELECTORS, select_anchors, support_bank
@@ -53,10 +54,12 @@ class AnchorPlan:
     @torch.no_grad()
     def build(
         cls, x: Tensor, y: Tensor, classes: int, k: int, seed: int, limit: int, rule: str,
+        min_class_rows: int = 0,
     ) -> AnchorPlan:
         """Use a prespecified local-evidence threshold and a sign preservation guard."""
         if rule not in RULES:
             raise ValueError("Unknown guided anchor policy")
+        labels = y
         probes = reserve(len(y), k, seed, limit, y.device)
         v = _complement(probes[None], len(y))[0]
         x, y = x[v], y[v].long()
@@ -79,4 +82,7 @@ class AnchorPlan:
             if projection <= 0:
                 effective = "sample"
                 ids = select_anchors(bank.bank, y, classes, k, seed, effective)
-        return cls(v[ids], probes, order, effective, projection)
+        selected = v[ids]
+        if min_class_rows:
+            selected = class_floor(labels, selected, probes, classes, seed, min_class_rows)
+        return cls(selected, probes, order, effective, projection)

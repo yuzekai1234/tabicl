@@ -216,3 +216,53 @@ def test_omitted_repeat_inputs_identical_for_compiled_and_cold(tiny, classes, re
     assert model.repeats_ is None
     ref = clone(model).set_params(feature_groups="axis").fit(unique, y)
     np.testing.assert_allclose(ref.predict_proba(x[411:]), model.predict_proba(x[411:]), atol=3e-5)
+
+@pytest.mark.parametrize("representation", ["linear", "ranks", "normal", "hybrid", "indicator", "mixed"])
+def test_full_metric_has_same_class_floor_and_cache_results(tiny, representation):
+    from tabicl._model._anchor_floor import class_floor
+    from tabicl._model._anchor_policy import AnchorPlan
+
+    x = np.random.default_rng(34).normal(size=(500, 6))
+    x[:, 0] = np.round(x[:, 0], 0)
+    y = np.concatenate([np.zeros(291), np.ones(173), np.full(23, 2)])
+    base = AnchorClassifier(tiny, active_rows=109, selection="guided", feature_groups="repeats",
+                            probe_rows=81, device="cpu", min_class_rows=2048, representation=representation)
+    ref = clone(base).fit(x[:487], y)
+    plan = AnchorPlan.build(ref.support_, ref.labels_, 3, 109, 0, 81, "guided")
+    torch.testing.assert_close(ref.ids_, class_floor(ref.labels_, plan.ids, plan.probes, 3, 0, 2048))
+    assert not torch.isin(ref.ids_, plan.probes).any()
+    assert len(ref.ids_) == 109
+    counts = torch.bincount(ref.labels_[ref.ids_].long())
+    eligible = torch.bincount(ref.labels_.long()) - torch.bincount(ref.labels_[plan.probes].long(), minlength=3)
+    assert (counts >= eligible.clamp_max(36)).all()
+    q = x[487:]
+    prob = ref.predict_proba(q)
+    for cache in (True, "index"):
+        est = clone(base).set_params(cache=cache).fit(x[:487], y)
+        torch.testing.assert_close(est.ids_, ref.ids_)
+        np.testing.assert_allclose(prob, est.predict_proba(q), atol=4e-5)
+        np.testing.assert_allclose(prob[:1], est.predict_proba(q[:1]), atol=4e-5)
+        if representation == "hybrid" and cache == "index":
+            assert est.lookup_.weights.shape == (487, 12)
+            assert est.lookup_.mapping.ordered.size(1) == 487 - 81
+            assert est.cache_bytes_ >= est.kv_.storage_bytes + (487 - 81 + 487 * 2) * 6 * 4
+
+
+def test_floor_benchmark_point_and_cycle_validation(monkeypatch, tiny):
+    from tabicl.selective import AnchorEnsembleClassifier
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import benchmark_selective_scale as scale
+
+    args = Namespace(target=8192, ckpt=tiny, seed=42)
+    method, cfg = scale._resolve(args, "a1_guided_hybrididx_4096_first/1/f25", 20001, "amp")
+    model = scale._new(method, cfg, 111)
+    assert model.active_rows == 5001 and model.representation == "hybrid"
+    assert model.min_class_rows == 2048 and model.cache == "index" and model.feature_groups == "repeats"
+    x = np.random.default_rng(3).normal(size=(210, 5))
+    y = np.arange(len(x)) % 2
+    base = AnchorClassifier(tiny, selection="sample", active_rows=40, min_class_rows=2)
+    with pytest.raises(ValueError):
+        AnchorEnsembleClassifier(base, 2, "cycle").fit(x, y)
+    for bad in (dict(min_class_rows=-1), dict(representation="bad")):
+        with pytest.raises(ValueError):
+            clone(base).set_params(**bad).fit(x, y)

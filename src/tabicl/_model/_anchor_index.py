@@ -13,6 +13,7 @@ from torch import Tensor
 import torch.nn.functional as F
 
 from ._anchor_calibration import RetrievalCalibration, _center
+from ._anchor_metric import SupportMap
 from ._anchor_order import ConditionalOrder
 from ._rank_memory import _bounds
 from ._routed_search import score_cells
@@ -99,13 +100,14 @@ class EvidenceIndex:
     offsets: Tensor
     classes: int
     windows: WindowIndex | None
+    mapping: SupportMap | None = None
 
     @classmethod
     @torch.no_grad()
     def build(cls, index: RetrievalCalibration, order: ConditionalOrder | None) -> EvidenceIndex:
         """Bake the diagonal distance into the full bank, leaving calibration untouched."""
         metric, x, y = index.memory, index.x, index.y
-        bank = ((x.float() - metric.mean) / metric.scale).clamp(-6, 6)
+        bank = index.normalize(x)
         weights = bank * metric.precision
         bias = -(weights * bank).sum(1)
         membership = torch.zeros_like(y, dtype=torch.float32)
@@ -117,16 +119,19 @@ class EvidenceIndex:
         elif index.column is not None:
             windows = WindowIndex.build(x, y, metric.classes, (index.column,))
         return cls(weights, bias, metric.mean, metric.scale, y.long(), membership,
-                   offsets[:min(64, len(y))], metric.classes, windows)
+                   offsets[:min(64, len(y))], metric.classes, windows, index.mapping)
 
     @torch.no_grad()
     def terms(self, query: Tensor, score: Tensor) -> dict[str, Tensor]:
         """Use one paired histogram followed by cumulative sums at scales 1, 4, 16 and 64."""
-        if (not len(query) or query.ndim != 2 or query.size(1) != self.weights.size(1)
+        if (not len(query) or query.ndim != 2
                 or score.shape != (len(query), self.classes)):
             raise ValueError("Incompatible query features or class scores")
         with torch.autocast(query.device.type, enabled=False):
-            z = ((query.float() - self.mean) / self.scale).clamp(-6, 6)
+            features = query if self.mapping is None else self.mapping.apply(query)
+            if features.size(1) != self.weights.size(1):
+                raise ValueError("Wrong number of retrieval coordinates")
+            z = ((features.float() - self.mean) / self.scale).clamp(-6, 6)
             tile = max(1, score_cells(self.weights) // len(self.weights))
             found = []
             for part in z.split(tile):
@@ -160,4 +165,6 @@ class EvidenceIndex:
         values = [v for v in vars(self).values() if isinstance(v, Tensor)]
         if self.windows is not None:
             values.extend(self.windows.tensors())
+        if self.mapping is not None:
+            values.extend(self.mapping.tensors())
         return values

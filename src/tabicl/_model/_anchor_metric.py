@@ -32,6 +32,10 @@ class SupportMap:
     markers: Tensor | None = None
     numeric: Tensor | None = None
 
+    def tensors(self) -> list[Tensor]:
+        """All retained rank dictionaries and membership coordinates."""
+        return [v for v in vars(self).values() if isinstance(v, Tensor)]
+
     @classmethod
     @torch.no_grad()
     def fit(cls, x: Tensor, mode: str, limit: int = 16) -> SupportMap:

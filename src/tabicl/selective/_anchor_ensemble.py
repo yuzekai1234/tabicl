@@ -29,7 +29,7 @@ class AnchorEnsembleClassifier(ClassifierMixin, BaseEstimator):
     sampling : {"independent", "shared", "cycle"}, default="independent"
         Use separate partitions of each view into anchors, probes and omitted
         memory, reuse the first partition, or cycle stratified samples within
-        a fixed visible set. The latter requires selection="sample".
+        a fixed visible set. The latter requires selection="sample" and no class minimum.
 
     Notes
     -----
@@ -48,7 +48,8 @@ class AnchorEnsembleClassifier(ClassifierMixin, BaseEstimator):
         """Fit one set of preprocessing transforms, followed by view-specific memories."""
         if (not isinstance(self.estimator, AnchorClassifier) or not isinstance(self.n_estimators, int)
                 or self.n_estimators < 1 or self.sampling not in ("independent", "shared", "cycle")
-                or (self.sampling == "cycle" and self.estimator.selection != "sample")):
+                or (self.sampling == "cycle" and
+                    (self.estimator.selection != "sample" or self.estimator.min_class_rows))):
             raise ValueError("Expected a valid view count and compatible sampling policy")
         engine, precision = self.estimator._engine(X, y, self.n_estimators)
         views = _ordered(engine.ensemble_generator_.transform(X=None, mode="train"))

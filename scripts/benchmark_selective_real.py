@@ -63,16 +63,28 @@ ANCHOR_GROUPS = {
     "inputidx": "axis", "jointidx": "joint",
     "repeats": "repeats", "repeatsidx": "repeats", "repeatsraw": "repeats",
 }
+# Same ID controls with per-class minimum, one filtered bank and one distance search.
+ANCHOR_FLOOR = {
+    "floor": ("linear", "repeats", "conditional"),
+    "hybrid": ("hybrid", "repeats", "conditional"),
+    "normal": ("normal", "repeats", "conditional"),
+    "hybridbase": ("hybrid", "none", "conditional"),
+    "floorbase": ("linear", "none", "conditional"),
+    "floorraw": ("linear", "repeats", "hold"),
+    "subsetraw": ("linear", "none", "hold"),
+}
+ANCHOR_FLOOR.update({m + "idx": v for m, v in ANCHOR_FLOOR.items() if not m.endswith("raw")})
 ANCHORS = {
     f"a1_{rule}_{mode}_{limit}_{encoder}": (rule, mode, limit, encoder)
-    for rule in RULES for mode in (*READOUTS, "condkv", "condidx", *ANCHOR_GROUPS)
+    for rule in RULES for mode in (*READOUTS, "condkv", "condidx", *ANCHOR_GROUPS, *ANCHOR_FLOOR)
     for limit in (256, 512, 1024, 1536, 2048, 4096, 8192) for encoder in PRECISIONS
 }
 ENSEMBLES = {"am": "independent", "ash": "shared", "acy": "cycle"}
 MULTI = {
     f"{prefix}_{rule}_{mode}_{limit}_{encoder}": (rule, mode, limit, encoder)
     for prefix in ENSEMBLES for rule in ("sample", "guided", "impact")
-    for mode in ("input", "conditional", "hold", "repeats", "repeatsidx", "repeatsraw")
+    for mode in ("input", "conditional", "hold", "repeats", "repeatsidx", "repeatsraw", *ANCHOR_FLOOR)
+    if prefix != "acy" or mode not in ANCHOR_FLOOR
     for limit in (1024, 4096) for encoder in PRECISIONS if prefix != "acy" or rule == "sample"
 }
 MULTI_FULL = {f"av_{encoder}": encoder for encoder in PRECISIONS}
@@ -154,10 +166,13 @@ def _new(method: str, args: argparse.Namespace, seed: int):
         selection, mode, limit, encoder = ANCHORS[method]
         count = common.pop("n_estimators")
         readout = mode if mode in READOUTS else ("hold" if mode.endswith("raw") else "conditional")
+        representation, groups, readout = ANCHOR_FLOOR.get(
+            mode, ("linear", ANCHOR_GROUPS.get(mode, "none"), readout),
+        )
         template = AnchorClassifier(
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
             readout=readout, cache="index" if mode.endswith("idx") else mode.endswith("kv"),
-            feature_groups=ANCHOR_GROUPS.get(mode, "none"),
+            feature_groups=groups, min_class_rows=2048 if mode in ANCHOR_FLOOR else 0, representation=representation,
             encoder=encoder, sample_seed=seed, **common,
         )
         if method in MULTI:

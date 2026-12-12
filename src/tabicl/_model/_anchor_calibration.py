@@ -15,6 +15,7 @@ from torch import Tensor
 from torch.nn import functional as F
 
 from ._anchor_memory import _complement
+from ._anchor_metric import SupportMap
 from ._axis_regions import column_scale_gain
 from ._metric import MetricMemory
 from ._rank_memory import _bounds, _local_counts
@@ -170,6 +171,7 @@ class RetrievalCalibration:
     ids: Tensor
     x: Tensor
     y: Tensor
+    mapping: SupportMap | None = None
 
     @classmethod
     @torch.no_grad()
@@ -183,18 +185,29 @@ class RetrievalCalibration:
         seed: int,
         adapt: int,
         use_axis: bool,
+        representation: str = "linear",
     ) -> RetrievalCalibration:
         """Fit statistics on supports outside the calibration fold."""
         if (x.ndim != 2 or y.shape != (len(x),) or probes.ndim != 1 or ids.ndim != 1 or not len(probes)
                 or torch.cat((ids, probes)).unique().numel() != len(ids) + len(probes)):
             raise ValueError("Expected separate calibration and active support rows")
         visible = _complement(probes[None], len(x))[0]
-        memory = MetricMemory.fit(x[visible], y[visible], classes, seed, steps=adapt)
+        bank = x[visible]
+        mapping = None
+        if representation != "linear":
+            mapping = SupportMap.fit(bank, representation)
+            bank = mapping.apply(bank)
+        memory = MetricMemory.fit(bank, y[visible], classes, seed, steps=adapt)
         column = None
         if use_axis and len(visible) >= 128:
             _, gain = column_scale_gain(x[visible], y[visible], classes, seed)
             column = int(gain.argmax())
-        return cls(memory, visible, column, ids, x, y)
+        return cls(memory, visible, column, ids, x, y, mapping)
+
+    def normalize(self, x: Tensor) -> Tensor:
+        """Map a batch into the support-fitted metric, leaving axis lookups unmodified."""
+        raw = x if self.mapping is None else self.mapping.apply(x)
+        return ((raw.float() - self.memory.mean) / self.memory.scale).clamp(-6, 6)
 
     @torch.no_grad()
     def terms(self, query: Tensor, score: Tensor, calibration: bool = False) -> dict[str, Tensor]:
@@ -203,8 +216,8 @@ class RetrievalCalibration:
         query = query.float()
         if len(score) != len(query) or score.size(1) != keys.classes:
             raise ValueError("Expected one score per query and training class")
-        z = ((query - keys.mean) / keys.scale).clamp(-6, 6)
-        bank = keys.bank if calibration else ((self.x.float() - keys.mean) / keys.scale).clamp(-6, 6)
+        z = self.normalize(query)
+        bank = keys.bank if calibration else self.normalize(self.x)
         near = nearest_keys(bank, z, 64, score_cells(bank), precision=keys.precision)
         if calibration:
             near = self.visible[near]

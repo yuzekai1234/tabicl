@@ -16,6 +16,7 @@ from tabicl._model._anchor_calibration import Calibration, RetrievalCalibration
 from tabicl._model._anchor_equality import EqualRows, equality_group
 from tabicl._model._anchor_groups import GroupScale, RankGroups
 from tabicl._model._anchor_index import EvidenceIndex, WindowIndex
+from tabicl._model._anchor_metric import MAPS
 from tabicl._model._anchor_order import ConditionalOrder
 from tabicl._model._anchor_policy import RULES, AnchorPlan
 from tabicl._model._tiled_context import PRECISIONS, tiled_logits
@@ -80,6 +81,15 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         second ordering. "repeats" uses the axis plus exact class counts
         and log frequency if at least 1% of omitted rows have a duplicate
         there. No extra neural support tokens are added.
+    min_class_rows : int, default=0
+        Exchange selected rows to protect classes in the visible support.
+        Cap each minimum by the available class size and floor(K / classes).
+        Does not increase the number of keys or use calibration labels.
+    representation : str, default="linear"
+        Coordinates for the shallow neighbor index only. "hybrid" combines
+        raw and empirical rank coordinates in a single search. "ranks" and
+        "normal" use ranks or normal scores alone. "indicator" and "mixed"
+        use additional membership coordinates for low-cardinality features.
 
     Notes
     -----
@@ -106,6 +116,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         sample_seed: int = 0,
         cache: bool | str = False,
         feature_groups: str = "none",
+        min_class_rows: int = 0,
+        representation: str = "linear",
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -121,6 +133,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.sample_seed = sample_seed
         self.cache = cache
         self.feature_groups = feature_groups
+        self.min_class_rows = min_class_rows
+        self.representation = representation
 
     def _tensor(self, array: np.ndarray) -> Tensor:
         return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
@@ -135,6 +149,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
 
     def _engine(self, X, y, views: int) -> tuple[TabICLClassifier, str]:
         if (not isinstance(self.active_rows, int) or self.active_rows < 1 or self.selection not in RULES
+                or not isinstance(self.min_class_rows, int) or self.min_class_rows < 0 or self.representation not in MAPS
                 or self.feature_groups not in ("none", "axis", "joint", "repeats")
                 or self.cache not in (True, False, "index")
                 or self.readout not in READOUTS or not isinstance(self.probe_rows, int) or self.probe_rows < 1
@@ -184,7 +199,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         else:
             plan = plan or AnchorPlan.build(
                 self.support_, self.labels_, engine.n_classes_, self.support_slots_, self.sample_seed,
-                self.probe_rows, self.selection,
+                self.probe_rows, self.selection, self.min_class_rows,
             )
             self.ids_, self.probes_, self.selected_by_ = plan.ids, plan.probes, plan.effective
             self.reserved_ = plan.probes
@@ -252,6 +267,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         memory = RetrievalCalibration.fit(
             self.support_, self.labels_, cls, self.ids_, self.probes_, self.sample_seed,
             self.metric_steps, order is None and self.readout in ("axis", "conditional"),
+            self.representation,
         )
         if order is not None and self.readout in ("axis", "conditional"):
             memory.column = order.first
@@ -270,6 +286,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         tensors = [self.support_, self.labels_, self.ids_, self.probes_, self.reserved_]
         if self.memory_ is not None:
             tensors += [self.memory_.visible, *[v for v in vars(self.memory_.memory).values() if isinstance(v, Tensor)]]
+            if self.memory_.mapping is not None:
+                tensors.extend(self.memory_.mapping.tensors())
         if self.calibration_ is not None:
             tensors.append(self.calibration_.weights)
         if self.groups_ is not None:
