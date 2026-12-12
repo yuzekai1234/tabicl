@@ -163,3 +163,34 @@ python scripts/study_selective_boundary.py --name a238 --devices 2 3
 python scripts/study_selective_boundary.py --name a238 --devices 2 3 --execute
 python scripts/study_selective_boundary.py --name a238 --summary boundary_238
 ```
+
+## 对完整 N 行也开放输入增强
+
+补充 a239、a240，在正式独立分数尚未读取时登记。保留冻结的 25% 方法、原始全量、
+全量加完全相同的末端分数三种公共对照，另为全量网络开放浅层输入与写回。
+使用所有长、中表和前三个种子，开发组单列。下列规则只用于构造更强的全量参照。
+
+1. 按种子与表长把 N 随机分为四个互斥组，和主方案 K 的选行无关。每组行用组外训练
+   距离、排序和树。在组内分两半，按主方案交叉校准并采用同折投影。依据主方案重复键
+   检测的开关对齐附加列数，各组用自己组外的计数。各个支持行只保留自己所在组的读数，
+   恢复原始行序。查询的标准化附加列、表示增量和浅层 logits 各自取四次的均值。
+2. 编码全部 N 行并做一次全量深层交互。四组只在 ICL 前构造读数，从未分区执行深层推理。
+   每种全量参照都收取 12N 支持更新、12Q 查询更新和 12N(N+Q) 个交互对。
+   四次浅层几何拟合合计读取 3N，四组活跃输入与查询读取 N+4Q。复用主方案末端 S 时另需
+   精确相同的 K、U 和浅层模型。干预之间共享中间结果，此组不能用于宣称端到端加速。
+3. 主对照 fullwrite 固定原有末端 S，仅把交叉拟合增强提供给全部 N 行。
+   fullall 把末端改为四组均值，fullmean 仅末端换四组均值。fullplain 不加额外列，
+   fullcolumns 不写入表示，fullraw 使用原生解码输出。列出各个对照，避免选最好者。
+   同一批输入在主试验和本组两次运行后，a240 对公共三项逐表逐种子检查精度差、
+   有序 K 的哈希与工作量。全量组的读数需多份浅层模型，和主方案的计算预算不同。
+
+```sh
+RUNNER=study_selective_dense_reader GPUS=2 bash scripts/study_selective.sh a239_dev --suites longdev --reader \
+    paired --profiles 1/4 --sample_seeds 17 71 209
+python scripts/study_selective_dense_reader.py --name a239_dev --summary st239_dev
+python scripts/audit_selective_dense_reader.py --native a220_trace --teacher a239_dev --out audit_240_dev
+RUNNER=study_selective_dense_reader GPUS=2 bash scripts/study_selective.sh a239_full --suites tabarena talent \
+    --reader paired --profiles 1/4 --sample_seeds 17 71 209
+python scripts/study_selective_dense_reader.py --name a239_full --summary st239_full
+python scripts/audit_selective_dense_reader.py --native a230_trace --teacher a239_full --out audit_240
+```
