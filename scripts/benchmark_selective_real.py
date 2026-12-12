@@ -41,7 +41,7 @@ REGIONS = ("regions", "regions_cache")
 SINGLE = {
     f"p{g}_{rule}_{policy}{cache}": (g, rule, policy)
     for g in (2, 4, 8, 16) for rule in ("plain", "cover", "exchange")
-    for policy in ("soft", "hard", "top2", "mass90") for cache in ("", "_cache")
+    for policy in ("soft", "hard", "top2", "mass90") for cache in ("", "_cache", "_pack")
 }
 
 
@@ -81,6 +81,7 @@ def _new(method: str, args: argparse.Namespace, seed: int):
         return PartitionClassifier(
             model_path=OFFICIAL, active_rows=args.k, n_regions=groups, allocation=allocation, routing=routing,
             sample_seed=seed, cache=method.endswith("_cache"), fp32_columns=args.fp32_columns, **common,
+            context_batch_size=groups if method.endswith("_pack") else 1,
         )
     if method in ("reader", "reader_cache", "compact", "compact_cache") + REGIONS:
         compact = method.startswith("compact") or method in REGIONS

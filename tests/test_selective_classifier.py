@@ -207,6 +207,9 @@ def test_one_view_estimator_cached_and_independent(tiny_checkpoint, table, polic
     assert cached.cache_bytes_ > clf.cache_bytes_ > 0
     assert cached.support_ is None and cached.labels_ is None
     probabilities = clf.predict_proba(test)
+    packed = clone(clf).set_params(context_batch_size=4).fit(x, y)
+    np.testing.assert_allclose(packed.predict_proba(test), probabilities, atol=2e-5)
+    np.testing.assert_allclose(packed.predict_proba(test.iloc[[2]]), probabilities[[2]], atol=2e-5)
     weights = clf.context_weights(test)
     assert weights.shape == (len(test), 4)
     assert np.isfinite(weights).all()

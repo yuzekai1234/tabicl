@@ -11,6 +11,7 @@ from sklearn.utils.validation import check_is_fitted
 
 from tabicl import TabICLClassifier
 from tabicl._model._partition import Partition, route_mass
+from tabicl._model._partition_batch import packed_prediction
 from tabicl._model._selective_cache import storage_bytes
 from tabicl._sklearn.sklearn_utils import validate_data
 
@@ -52,6 +53,10 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         Seed for the support partition and stratified subsampling.
     normalization : {"none", "power"}, default="none"
         The default matches one unpermuted view of the original estimator.
+    context_batch_size : int, default=1
+        Maximum number of contexts to process together on a cold prediction.
+        Above one, short query suffixes may be padded within each group.
+        Cache construction and reuse continue to process one context at a time.
 
     Notes
     -----
@@ -75,6 +80,7 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         random_state: int = 42,
         sample_seed: int = 0,
         normalization: str = "none",
+        context_batch_size: int = 1,
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -88,6 +94,7 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         self.random_state = random_state
         self.sample_seed = sample_seed
         self.normalization = normalization
+        self.context_batch_size = context_batch_size
 
     def _tensor(self, array: np.ndarray) -> torch.Tensor:
         return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
@@ -101,6 +108,8 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
             raise ValueError("Expected a positive support budget and a feasible power-of-two region count")
         if self.allocation not in ("plain", "cover", "exchange"):
             raise ValueError("Unknown context allocation")
+        if not isinstance(self.context_batch_size, int) or self.context_batch_size < 1:
+            raise ValueError("context_batch_size must be a positive integer")
         if self.routing not in ("soft", "top2", "hard", "mass90", "uniform"):
             raise ValueError("Unknown routing rule")
         if self.normalization not in ("none", "power") or not 2 <= len(np.unique(y)) <= 10:
@@ -177,10 +186,16 @@ class PartitionClassifier(ClassifierMixin, BaseEstimator):
         engine = self.engine_
         if self.dense_:
             return engine.predict_proba(X)
-        logits, _ = self.partition_.predict(
-            engine.model_, self._queries(X), engine.inference_config_, engine.n_classes_, self.routing,
-            self.support_, self.labels_, self.caches_,
-        )
+        if self.context_batch_size > 1 and not self.caches_:
+            logits, _, _ = packed_prediction(
+                engine.model_, self.partition_, self.support_, self.labels_, self._queries(X),
+                engine.inference_config_, engine.n_classes_, self.routing, self.context_batch_size,
+            )
+        else:
+            logits, _ = self.partition_.predict(
+                engine.model_, self._queries(X), engine.inference_config_, engine.n_classes_, self.routing,
+                self.support_, self.labels_, self.caches_,
+            )
         order = next(iter(engine.ensemble_generator_.class_shuffles_.values()))[0]
         logits = logits.cpu().numpy()[:, order]
         probs = engine.softmax(logits, axis=-1, temperature=engine.softmax_temperature)
