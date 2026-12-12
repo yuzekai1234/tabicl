@@ -396,3 +396,41 @@ python scripts/summarize_selective_scale.py --runs a95_cold_native --out s95_nat
     --references dense/1/0 t1_dense_first/1/0 kv/1/0
 python scripts/match_selective_scale.py --runs a95_cold_queries a95_cold_native --out matched_95
 ```
+
+## 真实支持行、检索和输入组的消融
+
+a96–a101 的同表比较继续使用上述逐层记录与汇总方式。短表开发套件保留两个划分。
+支持集内的度量和逻辑回归仅在目标表的训练划分拟合。冻结基础模型，不用验证或测试标签
+做这两种拟合。表内可拟合 16 步的邻居度量和 6 步的读出系数，不等同于零适配。
+a102 新增同精度的全量 KV 对照及 64 行查询。缓存读出在 fit 内一次性校准。
+保留原有 A95 的无缓存冷启动路径。
+
+```sh
+RUNNER=study_selective_fair GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a96_fair --profiles 1/4 \
+    1/2 1/8 --sample_seeds 17 71 209 --selectors impact --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_groups GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a97_groups --profiles \
+    1/4 1/2 --sample_seeds 17 71 209 --selectors impact sample --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_trust GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a98_trust --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors impact sample --encoder first --balance_jobs --limit 4096
+GPUS=0,1,2,3,4,5,6,7 bash scripts/profile_selective.sh a99_cost --caps 2048 0 --reps 3 --points \
+    t1_dense_first/1/0 t1_impact_first/1/f25 t1_sample_first/1/f50 a1_impact_conditional_4096_first/1/f25 \
+    a1_impact_conditional_4096_first/1/f50 a1_sample_conditional_4096_first/1/f25 \
+    a1_impact_conditional_1024_first/1/f25
+RUNNER=study_selective_trust GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a100_small --profiles \
+    1/4 1/2 --sample_seeds 17 71 --selectors impact sample --encoder first --small_validation --limit 4096
+RUNNER=study_selective_groups GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a100_groups --profiles \
+    1/4 1/2 --sample_seeds 17 71 --selectors impact sample --encoder first --small_validation --limit 4096 \
+    --modes base axis joint
+RUNNER=study_selective_groups GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a101_gate --profiles \
+    1/4 1/2 1/8 --sample_seeds 17 71 209 312 873 --selectors sample guard guided weak strong --encoder \
+    first --balance_jobs --limit 4096 --modes base axis
+RUNNER=study_selective_groups GPUS=0,1,2,3,4,5,6,7 bash scripts/study_selective.sh a101_small --profiles \
+    1/4 1/2 --sample_seeds 17 71 --selectors guided weak strong --encoder first --small_validation --limit \
+    4096 --modes base axis
+python -u scripts/queue_selective_scale.py --name a102_cache --cases queries/0/0/amp native/0/2048/amp \
+    point/0/64/amp --timed --repeats 3 --sample_seeds 17 --points dense/1/0 kv/1/0 t1_dense_first/1/0 \
+    t1_kv_first/1/0 t1_impact_first/1/f25 a1_impact_conditional_4096_first/1/f25 \
+    a1_impact_condkv_4096_first/1/f25 a1_sample_condkv_4096_first/1/f25 t1_impact_first/1/f50 \
+    a1_impact_conditional_4096_first/1/f50 a1_impact_condkv_4096_first/1/f50 \
+    a1_sample_condkv_4096_first/1/f50
+```
