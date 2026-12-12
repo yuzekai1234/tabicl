@@ -31,12 +31,14 @@ import torch
 import eval_clf as bench
 from _selective_splits import LONGDEV, iter_tables
 from benchmark_selective_scale import OFFICIAL, RESULTS, _new, _resolve
+from study_selective_anchor import DeepLedger
 from tabicl import TabICLClassifier
+from tabicl._model import _anchor_calibration, _anchor_order, _anchor_selection
 from tabicl._model import _partition_plan, _support_value, _tiled_context
 from tabicl._model.interaction import RowInteraction
 from tabicl._sklearn import classifier
-from tabicl.selective import PartitionClassifier
-from tabicl.selective import _partition_classifier
+from tabicl.selective import AnchorClassifier, PartitionClassifier
+from tabicl.selective import _anchor_classifier, _partition_classifier
 
 
 # ---- Resource attribution
@@ -79,6 +81,18 @@ class _Timer:
             ("order", _partition_plan, "ordered_partition"),
             ("thin", _partition_plan, "thin_partition"),
             ("influence", _support_value, "row_value"),
+            ("influence", _anchor_selection, "row_value"),
+            ("selection", _anchor_classifier, "reserved_selection"),
+            ("index", AnchorClassifier, "_build_index"),
+            ("metric", _anchor_calibration.MetricMemory, "fit"),
+            ("primary", _anchor_calibration, "column_scale_gain"),
+            ("secondary", _anchor_order.ConditionalOrder, "fit"),
+            ("queries", AnchorClassifier, "_query"),
+            ("correct", AnchorClassifier, "_correct"),
+            ("terms", AnchorClassifier, "_evidence"),
+            ("neighbors", _anchor_calibration, "nearest_keys"),
+            ("rank", _anchor_order.ConditionalOrder, "terms"),
+            ("readout", _anchor_calibration, "_solve"),
             ("queries", PartitionClassifier, "_queries"),
             ("packed", _partition_classifier, "packed_prediction"),
             ("rows", _tiled_context, "tiled_rows"),
@@ -122,7 +136,12 @@ def _measure(cfg: argparse.Namespace, data: tuple, name: str, count: int) -> dic
         start = _clock()
         estimator.fit(train, labels)
         mid = _clock()
-        proba = estimator.predict_proba(query)
+        stats = None
+        if isinstance(estimator, AnchorClassifier):
+            ledger = DeepLedger(estimator.engine_.model_.icl_predictor)
+            proba, stats = ledger.measure(lambda: estimator.predict_proba(query))
+        else:
+            proba = estimator.predict_proba(query)
         end = _clock()
         peak = torch.cuda.max_memory_allocated() / 2**20
     if not np.isfinite(proba).all() or not np.allclose(proba.sum(1), 1., atol=1e-5):
@@ -132,9 +151,17 @@ def _measure(cfg: argparse.Namespace, data: tuple, name: str, count: int) -> dic
     groups, k, n = estimator.n_contexts_, args.k or len(train), len(train)
     if slots < work or not q <= work <= q * groups:
         raise ValueError("Inconsistent query accounting")
+    probes = len(getattr(estimator, "probes_", ()))
+    slots += probes
+    if stats is not None:
+        depth = len(stats["calls"])
+        for key, value in (("calls", 1), ("support", k), ("summary", 0), ("query", slots),
+                           ("pairs", k * k), ("query_pairs", k * slots)):
+            if stats[key] != [value] * depth:
+                raise ValueError("Deep support or query budget mismatch")
     return dict(
         dataset=dataset, n=n, d=train.shape[1], q=q, cap=count, point=name, k=k, groups=groups,
-        visits=work / q, padded_visits=slots / q, row_ratio=(groups * k + slots) / (n + q),
+        probes=probes, visits=work / q, padded_visits=(slots - probes) / q, row_ratio=(groups * k + slots) / (n + q),
         support_ratio=groups * k / n, pairs=(groups * k + slots) * k / ((n + q) * n),
         fit=(mid - start) * 1000, predict=(end - mid) * 1000, cold=(end - start) * 1000, peak_mib=peak,
         **profile.results(),
@@ -161,8 +188,10 @@ def _summarize(args: argparse.Namespace) -> None:
             or not np.isfinite(data.select_dtypes("number")).all().all()):
         raise ValueError("Invalid timing grid")
     med = data.groupby(keys, as_index=False).median(numeric_only=True)
-    for part in ("preprocess", "plan", "rows", "columns", "row_transformer", "icl", "routing_dispatch"):
-        med[part + "_ratio"] = med[part] / med.cold
+    for part in ("preprocess", "plan", "rows", "columns", "row_transformer", "icl", "routing_dispatch",
+                 "selection", "index", "correct", "neighbors", "rank", "readout"):
+        if part in med:
+            med[part + "_ratio"] = med[part] / med.cold
     summary = med.groupby(["point", "cap"], as_index=False).mean(numeric_only=True)
     dst = RESULTS / args.summary
     dst.mkdir(exist_ok=False)
@@ -199,7 +228,8 @@ def main() -> None:
     root.mkdir(exist_ok=True)
     dst = root / f"timing_{args.shard:02d}.csv"
     files = [Path(__file__), Path(bench.__file__), OFFICIAL, Path(classifier.__file__)]
-    files += [ROOT / f"scripts/{name}.py" for name in ("benchmark_selective_scale", "benchmark_selective_real")]
+    files += [ROOT / f"scripts/{name}.py" for name in ("benchmark_selective_scale", "benchmark_selective_real",
+                                                       "study_selective_anchor")]
     for folder in ("_model", "selective"):
         files += sorted((ROOT / "src/tabicl" / folder).glob("*.py"))
     hashes = {str(f): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
