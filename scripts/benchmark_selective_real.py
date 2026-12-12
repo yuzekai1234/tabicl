@@ -37,6 +37,7 @@ from tabicl.selective import SelectiveClassifier
 
 # ---- Estimators
 METHODS = ("dense", "reader", "compact", "kv", "repr", "reader_cache", "compact_cache")
+REGIONS = ("regions", "regions_cache")
 
 
 def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace]]:
@@ -46,10 +47,15 @@ def _points(args: argparse.Namespace) -> dict[str, tuple[str, argparse.Namespace
     grid = {}
     for spec in args.points:
         method, v, k = spec.split("/")
-        selective = method.startswith(("compact", "reader"))
+        selective = method.startswith(("compact", "reader")) or method in REGIONS
         config = copy.copy(args)
         config.n_estimators, config.k = int(v), int(k)
-        if (method not in METHODS or config.n_estimators <= 0 or config.k < 0
+        if method in REGIONS:
+            if config.n_estimators % 4:
+                raise ValueError("A four-region point requires a multiple of four views")
+            # The A48 plain router reads features only, with no local label pool.
+            config.sampling, config.pool, config.pool_metric = "regions", False, "angular"
+        if (method not in METHODS + REGIONS or config.n_estimators <= 0 or config.k < 0
                 or selective != bool(config.k) or spec in grid or spec != f"{method}/{int(v)}/{int(k)}"):
             raise ValueError("Expected unique method/views/K, K=0 only for full models")
         grid[spec] = method, config
@@ -60,8 +66,8 @@ def _new(method: str, args: argparse.Namespace, seed: int):
     common = dict(
         n_estimators=args.n_estimators, random_state=args.seed, device="cuda:0", use_amp=args.amp
     )
-    if method in ("reader", "reader_cache", "compact", "compact_cache"):
-        compact = method.startswith("compact")
+    if method in ("reader", "reader_cache", "compact", "compact_cache") + REGIONS:
+        compact = method.startswith("compact") or method in REGIONS
         return SelectiveClassifier(
             model_path=OFFICIAL if compact else args.ckpt, active_rows=args.k, sampling=args.sampling, sample_seed=seed,
             cache=method.endswith("_cache"), pool=args.pool, memory="features" if compact else "rows", **common,
@@ -151,7 +157,7 @@ def main() -> None:
     group = p.add_mutually_exclusive_group()
     group.add_argument("--methods", nargs="+", default=["dense", "reader", "kv", "repr", "reader_cache"],
                        choices=METHODS)
-    group.add_argument("--points", nargs="+", help="Interleave budgets, e.g. dense/2/0 compact/4/8192")
+    group.add_argument("--points", nargs="+", help="Interleave budgets, e.g. dense/2/0 compact/4/8192 regions/4/8192")
     args = p.parse_args()
     try:
         points = _points(args)
@@ -199,16 +205,16 @@ def main() -> None:
                     if point in failed:
                         continue
                     method, cfg = points[point]
+                    selective = method.startswith(("reader", "compact")) or method in REGIONS
                     record = dict(dataset=name, split=split, n=len(ytr), d=xtr.shape[1], q=len(yte), k=cfg.k,
                                   method=method, point=point, rep=rep, amp=args.amp, views=cfg.n_estimators,
-                                  sampling=args.sampling,
-                                  pool=args.pool and method.startswith(("reader", "compact")),
-                                  pool_metric=args.pool_metric if method.startswith(("reader", "compact")) else "",
-                                  fp32_columns=(args.fp32_columns if method.startswith(("reader", "compact"))
-                                                else args.dense_fp32_columns))
+                                  sampling=cfg.sampling if selective else "",
+                                  pool=cfg.pool and selective,
+                                  pool_metric=cfg.pool_metric if cfg.pool and selective else "",
+                                  fp32_columns=cfg.fp32_columns if selective else cfg.dense_fp32_columns)
                     try:
                         stats, probs, train_classes = _measure(cfg, method, seed, xtr, ytr, xte)
-                        if method in ("dense", "reader", "compact"):
+                        if method in ("dense", "reader", "compact", "regions"):
                             ref[method, cfg.n_estimators, cfg.k] = probs
                         if rep >= 0:
                             key = method.removesuffix("_cache") if method.endswith("_cache") else method

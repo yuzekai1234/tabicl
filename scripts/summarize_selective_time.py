@@ -118,8 +118,8 @@ def _match(df: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for (mode, dataset), table in df.groupby(["precision", "dataset"], sort=True):
         for metric, base, choices in (
-            ("cold_ms", "dense", ("compact", "reader")),
-            ("repeat_ms", "kv", ("compact_cache", "reader_cache")),
+            ("cold_ms", "dense", ("compact", "reader", "regions")),
+            ("repeat_ms", "kv", ("compact_cache", "reader_cache", "regions_cache")),
         ):
             dense = table[table.method == base]
             selected = table[table.method.isin(choices)]

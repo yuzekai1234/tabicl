@@ -144,8 +144,11 @@ def main() -> None:
         if len(set(args.points)) != len(args.points):
             p.error("Repeated point")
         for point in args.points:
-            if not re.fullmatch(r"(dense|kv|repr)/[1-9][0-9]*/0|(compact|reader)(_cache)?/[1-9][0-9]*/[1-9][0-9]*", point):
+            pattern = r"(dense|kv|repr)/[1-9][0-9]*/0|(compact|reader|regions)(_cache)?/[1-9][0-9]*/[1-9][0-9]*"
+            if not re.fullmatch(pattern, point):
                 p.error(f"Invalid point: {point}")
+            if point.startswith("regions") and int(point.split("/")[1]) % 4:
+                p.error("A four-region point requires a multiple of four views")
             if int(point.split("/")[-1]) >= args.max_train:
                 p.error("Select a strict budget below the training cap")
         jobs = [Job(f"{args.name}_{m}_grid", m, 1, i, tuple(args.points))

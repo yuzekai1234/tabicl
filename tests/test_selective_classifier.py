@@ -150,3 +150,41 @@ def test_metric_cache_cold_parity(tiny_checkpoint, table, mode, metric):
             assert torch.allclose(weights, torch.ones_like(weights)) == (metric == "l2")
     with pytest.raises(ValueError, match="metric"):
         clone(cold).set_params(pool=False).fit(x, y)
+
+@pytest.mark.parametrize("groups,pool", [(2, False), (4, False), (4, True)])
+def test_region_routing_has_one_context_per_view_and_one_full_index(tiny_checkpoint, table, groups, pool):
+    x, y, test = table
+    model = SelectiveClassifier(
+        tiny_checkpoint, active_rows=13, sampling="regions", memory="features", n_estimators=4,
+        n_regions=groups, device="cpu", sample_seed=345, pool=pool,
+    )
+    cold = model.fit(x, y)
+    warm = clone(model).set_params(cache=True).fit(x, y)
+    assert cold.n_views_ == warm.n_views_ == 4
+    assert cold.regions_ is None and cold.cache_bytes_ == 0
+    assert len(warm.regions_.owner) == len(x)
+    contexts = [c for group in warm.caches_.values() for c in group]
+    assert len(contexts) == 4 and all(c.active.train_shape[1] == 13 for c in contexts)
+    assert warm.cache_bytes_ > sum(c.storage_bytes for c in contexts)
+    expected = cold.predict_proba(test)
+    np.testing.assert_allclose(warm.predict_proba(test), expected, atol=2e-5)
+    np.testing.assert_allclose(warm.predict_proba(test.iloc[[2, 5, 2]]), expected[[2, 5, 2]], atol=2e-5)
+    np.testing.assert_allclose(cold.predict_proba(test.iloc[[5]]), expected[[5]], atol=2e-5)
+    # Fitting again with a full budget must release the earlier regional index.
+    warm.set_params(active_rows=len(y)).fit(x, y)
+    assert warm.regions_ is None and not warm.caches_ and warm.dense_
+    dense = TabICLClassifier(
+        model_path=tiny_checkpoint, n_estimators=4, allow_auto_download=False, device="cpu",
+        kv_cache=True, use_amp=False, use_fa3=False,
+    ).fit(x, y)
+    np.testing.assert_allclose(warm.predict_proba(test), dense.predict_proba(test), atol=1e-6)
+
+
+@pytest.mark.parametrize("memory,groups", [("rows", 4), ("features", 0), ("features", 3), ("features", 8)])
+def test_incompatible_region_models_fail_early(tiny_checkpoint, table, memory, groups):
+    x, y, _ = table
+    with pytest.raises(ValueError, match="(Region|regions)"):
+        SelectiveClassifier(
+            tiny_checkpoint, active_rows=19, sampling="regions", memory=memory, n_estimators=4,
+            n_regions=groups, device="cpu",
+        ).fit(x, y)
