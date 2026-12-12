@@ -363,3 +363,75 @@ def test_device_benchmark_and_latency_controls(tiny, mode, monkeypatch):
     frame = pd.DataFrame({"method": [s.split("/")[0] for s in mixed], "point": mixed})
     assert set(_control_set(frame, "first", "sample", mode).point) == set(methods[1:3])
     assert set(_control_set(frame, "first", "impact", mode).point) == {methods[1], methods[3]}
+
+@pytest.mark.parametrize("mode", ["unique", "expand"])
+@pytest.mark.parametrize("budget,replay", [("none", False), ("low", True), ("deep", False)])
+def test_unique_and_mass_query_prediction_matches_cache(tiny, mode, budget, replay):
+    rng = np.random.default_rng(441)
+    x = rng.uniform(-2, 2, (133, 6))[rng.integers(133, size=580)]
+    y = rng.integers(0, 3, 560)
+    base = AnchorClassifier(
+        tiny, 126, "guided", readout=mode, probe_rows=77, device="cpu", sample_seed=36,
+        feature_groups="repeats", min_class_rows=30, preprocessing="codes", representation="hybrid",
+        leaf_memory=budget, leaf_replay=replay, leaf_graph=replay,
+    )
+    first = clone(base).fit(x[:560], y)
+    assert len(first.probe_lookup_.book.x) == 560 - 77
+    assert len(first.lookup_.weights) == len(first.support_.unique(dim=0))
+    assert first.cache_bytes_ > first.support_.numel() * 4
+    scores = first.predict_proba(x[560:])
+    for cache in (True, "index"):
+        other = clone(base).set_params(cache=cache).fit(x[:560], y)
+        assert other.probe_lookup_ is None and other.lookup_ is not None
+        assert other.cache_bytes_ > other.kv_.storage_bytes
+        names = other.calibration_.names
+        assert ("tree0" in names) == (budget != "none")
+        assert ("gap0" in names) == replay
+        np.testing.assert_allclose(other.predict_proba(x[560:]), scores, atol=5e-5)
+        np.testing.assert_allclose(other.predict_proba(x[563:564]), scores[3:4], atol=5e-5)
+    first.set_params(active_rows=560).fit(x[:560], y)
+    assert first.leaves_ is None and first.probe_lookup_ is None and first.lookup_ is None
+
+
+def test_probe_labels_cannot_enter_spatial_memory_before_calibration(tiny):
+    rng = np.random.default_rng(398)
+    x = rng.normal(size=(370, 7)).round(1)
+    y = rng.integers(0, 2, size=len(x))
+    base = AnchorClassifier(
+        tiny, 69, "guided", readout="unique", probe_rows=80, device="cpu", sample_seed=17,
+        leaf_memory="low", leaf_replay=True, feature_groups="repeats", representation="hybrid",
+    )
+    true = clone(base).fit(x, y)
+    mixed = y.copy()
+    mixed[true.probes_.numpy()] = 1 - mixed[true.probes_.numpy()]
+    alt = clone(base).fit(x, mixed)
+    torch.testing.assert_close(true.ids_, alt.ids_)
+    probe_x = true.support_[true.probes_]
+    logits = torch.randn(80, 2)
+    a = true._evidence(probe_x, logits, True)
+    b = alt._evidence(probe_x, logits, True)
+    torch.testing.assert_close(a, b)
+    assert not torch.equal(true._evidence(probe_x, logits, False)["exact1"],
+                           alt._evidence(probe_x, logits, False)["exact1"])
+    assert not torch.equal(true._calibrate(logits).weights, alt._calibrate(logits).weights)
+
+
+def test_leaf_recipes_and_invalid_settings(monkeypatch, tiny):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    import benchmark_selective_scale as scale
+
+    args = Namespace(target=8192, ckpt=tiny, seed=42)
+    for name, budget, gap in (("codesalign", "deep", True), ("codestree", "deep", False),
+                              ("codeswide", "wide", True), ("codesdistinct", "none", False)):
+        method, cfg = scale._resolve(args, f"a1_guided_{name}idx_4096_first/1/f25", 25431, "amp")
+        model = scale._new(method, cfg, 44)
+        assert model.preprocessing == "codes" and model.readout == "unique" and model.cache == "index"
+        assert model.leaf_memory == budget and model.leaf_replay == gap
+        assert model.leaf_graph == (budget != "none")
+        assert model.min_class_rows == 2048 and model.representation == "hybrid"
+    x = np.ones((11, 2))
+    y = np.arange(11) % 2
+    for settings in (dict(leaf_memory="missing"), dict(leaf_graph=True), dict(leaf_replay=True),
+                     dict(leaf_memory="deep"), dict(leaf_replay=1)):
+        with pytest.raises(ValueError):
+            AnchorClassifier(tiny, **settings).fit(x, y)

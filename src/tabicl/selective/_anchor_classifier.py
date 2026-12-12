@@ -13,6 +13,7 @@ from torch import Tensor
 from tabicl import TabICLClassifier
 from tabicl._model._anchor_cache import AnchorKV
 from tabicl._model._anchor_calibration import Calibration, RetrievalCalibration
+from tabicl._model._anchor_distinct import LEAF_BUDGETS, DistinctIndex, LeafMemory
 from tabicl._model._anchor_equality import EqualRows, equality_group
 from tabicl._model._anchor_groups import GroupScale, RankGroups
 from tabicl._model._anchor_index import EvidenceIndex, WindowIndex
@@ -31,6 +32,8 @@ READOUTS = {
     "local": ("pool", "delta"),
     "axis": ("pool", "delta", "axis"),
     "conditional": ("pool", "delta", "pair"),
+    "unique": ("pool", "delta", "pair", "exact", "tree", "gap"),
+    "expand": ("pool", "delta", "pair", "exact", "tree", "gap"),
 }
 
 
@@ -53,6 +56,9 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         the temperature, "local" adds multiscale full and missing neighbor
         evidence. "axis" and "conditional" also retrieve labels in sorted rank
         windows with one or two support-selected coordinates.
+        "unique" searches distinct keys with full class distributions and
+        direct exact-match votes. "expand" counts a key with its original
+        multiplicity, averaging labels when a rank cuts through a tie.
     probe_rows : int, default=4096
         Reserve up to this many rows before selecting anchors. Probe rows are
         extra queries. They are excluded from the calibration index, but are
@@ -97,6 +103,16 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         and clipping on the target device. "codes" also vectorizes category
         lookups on supported pandas tables. The two accelerated variants are
         restricted to a single unshuffled view without power transforms.
+    leaf_memory : {"none", "low", "deep", "wide", "long"}, default="none"
+        Fit additional class logits on the non-probe support bank using
+        16, 48, 32 or 96 trees respectively. Requires "unique" or "expand".
+        Probes do not enter the fit. All downstream tree work is per table.
+    leaf_replay : bool, default=False
+        Re-estimate leaf updates on only the K active examples using
+        the same tree structure. Include the difference in the readout.
+    leaf_graph : bool, default=False
+        Record one local CUDA graph per tree fit to reduce launch overhead.
+        The estimator retains only fitted leaf parameters.
 
     Notes
     -----
@@ -126,6 +142,9 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         min_class_rows: int = 0,
         representation: str = "linear",
         preprocessing: str = "official",
+        leaf_memory: str = "none",
+        leaf_replay: bool = False,
+        leaf_graph: bool = False,
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -144,6 +163,9 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.min_class_rows = min_class_rows
         self.representation = representation
         self.preprocessing = preprocessing
+        self.leaf_memory = leaf_memory
+        self.leaf_replay = leaf_replay
+        self.leaf_graph = leaf_graph
 
     def _tensor(self, array: np.ndarray | Tensor) -> Tensor:
         return torch.as_tensor(array, device=self.engine_.device_, dtype=torch.float32)
@@ -162,6 +184,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 or self.feature_groups not in ("none", "axis", "joint", "repeats")
                 or self.preprocessing not in ("official", "device", "codes")
                 or (views != 1 and self.preprocessing != "official")
+                or self.leaf_memory not in ("none", *LEAF_BUDGETS)
+                or (self.leaf_memory != "none" and self.readout not in ("unique", "expand"))
+                or not isinstance(self.leaf_replay, bool) or not isinstance(self.leaf_graph, bool)
+                or (self.leaf_memory == "none" and (self.leaf_replay or self.leaf_graph))
                 or self.cache not in (True, False, "index")
                 or self.readout not in READOUTS or not isinstance(self.probe_rows, int) or self.probe_rows < 1
                 or not isinstance(self.metric_steps, int) or self.metric_steps < 0
@@ -205,6 +231,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.kv_, self.calibration_ = None, None
         self.groups_, self.scale_ = None, None
         self.lookup_, self.input_tables_ = None, None
+        self.probe_lookup_, self.leaves_ = None, None
         self.repeats_ = None
         self.selected_by_ = "full"
         if n <= self.active_rows:
@@ -252,6 +279,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         )
         if len(self.probes_):
             self.calibration_ = self._calibrate(raw / engine.softmax_temperature)
+            self.probe_lookup_ = None
         if self.cache == "index" and self.memory_ is not None:
             self.lookup_ = EvidenceIndex.build(self.memory_, self.order_)
             self.memory_ = None
@@ -279,19 +307,30 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
 
     def _build_index(self, order: ConditionalOrder | None = None) -> None:
         cls = self.engine_.n_classes_
+        distinct = self.readout in ("unique", "expand")
+        conditional = self.readout == "conditional" or distinct
+        use_order = self.readout == "axis" or conditional
         memory = RetrievalCalibration.fit(
             self.support_, self.labels_, cls, self.ids_, self.probes_, self.sample_seed,
-            self.metric_steps, order is None and self.readout in ("axis", "conditional"),
+            self.metric_steps, order is None and use_order,
             self.representation,
         )
-        if order is not None and self.readout in ("axis", "conditional"):
+        if order is not None and use_order:
             memory.column = order.first
-        if self.readout == "conditional" and memory.column is not None:
+        if conditional and memory.column is not None:
             self.order_ = order or ConditionalOrder.fit(
                 self.support_[memory.visible], self.labels_[memory.visible], cls, self.sample_seed, memory.column,
             )
             # There is no single-axis feature in the conditional model.
             memory.column = None
+        if distinct:
+            if self.leaf_memory != "none":
+                self.leaves_ = LeafMemory.fit(
+                    memory, self.sample_seed, self.leaf_memory, self.leaf_replay, self.leaf_graph,
+                )
+            self.probe_lookup_ = DistinctIndex.build(memory, self.order_, self.readout, self.sample_seed, True)
+            self.lookup_ = DistinctIndex.build(memory, self.order_, self.readout, self.sample_seed, False)
+            return
         self.memory_ = memory
 
     @property
@@ -317,6 +356,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             tensors.extend((self.scale_.mean, self.scale_.scale))
         if self.lookup_ is not None:
             tensors.extend(self.lookup_.tensors())
+        if self.probe_lookup_ is not None:
+            tensors.extend(self.probe_lookup_.tensors())
+        if self.leaves_ is not None:
+            tensors.extend(self.leaves_.tensors())
         if self.input_tables_ is not None:
             for table in self.input_tables_:
                 if table is not None:
@@ -346,9 +389,13 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
 
     def _evidence(self, query: Tensor, logits: Tensor, holdout: bool) -> dict[str, Tensor]:
         if self.lookup_ is not None:
-            if holdout:
+            lookup = self.probe_lookup_ if holdout else self.lookup_
+            if lookup is None:
                 raise ValueError("The prepared prediction bank includes calibration labels")
-            return self.lookup_.terms(query, logits)
+            terms = lookup.terms(query, logits)
+            if self.leaves_ is not None:
+                terms.update(self.leaves_.terms(query))
+            return terms
         index = self.memory_
         if index is None:
             return {"deep": logits - logits.mean(1, keepdim=True)}

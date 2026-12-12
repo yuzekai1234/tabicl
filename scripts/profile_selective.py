@@ -34,7 +34,7 @@ from benchmark_selective_scale import OFFICIAL, RESULTS, _new, _resolve
 from study_selective_anchor import DeepLedger
 from tabicl import TabICLClassifier
 from tabicl._model import _anchor_calibration, _anchor_equality, _anchor_groups, _anchor_order
-from tabicl._model import _anchor_policy, _anchor_selection
+from tabicl._model import _anchor_distinct, _anchor_policy, _anchor_selection
 from tabicl._model import _partition_plan, _support_value, _tiled_context
 from tabicl._model.interaction import RowInteraction
 from tabicl._sklearn import classifier
@@ -91,6 +91,10 @@ class _Timer:
             ("repeat_fit", _anchor_equality.EqualRows, "build"),
             ("input_votes", AnchorClassifier, "_extra"),
             ("index", AnchorClassifier, "_build_index"),
+            ("tree_fit", _anchor_distinct.LeafMemory, "fit"),
+            ("tree_query", _anchor_distinct.LeafMemory, "terms"),
+            ("tie_index", _anchor_distinct.DistinctIndex, "build"),
+            ("neighbors", _anchor_distinct.DistinctIndex, "neighbors"),
             ("metric", _anchor_calibration.MetricMemory, "fit"),
             ("primary", _anchor_calibration, "column_scale_gain"),
             ("primary", _anchor_policy, "column_scale_gain"),

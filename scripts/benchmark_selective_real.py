@@ -89,6 +89,20 @@ ANCHOR_FLOOR = {
     "codesraw": ("linear", "repeats", "hold"),
     "codessubsetraw": ("linear", "none", "hold"),
 }
+# Matched order, class minimum and distances throughout. Aligned modes add
+# a K-only trajectory through the same partitions as the visible bank.
+LEAF_MODES = {
+    "distinct": ("unique", "none", False, False),
+    "mass": ("expand", "none", False, False),
+    "low": ("unique", "low", True, True),
+    "tree": ("unique", "deep", False, True),
+    "align": ("unique", "deep", True, True),
+    "wide": ("unique", "wide", True, True),
+    "long": ("unique", "long", True, True),
+    "eager": ("unique", "deep", True, False),
+}
+LEAF_MODES.update({"codes" + name: spec for name, spec in LEAF_MODES.items()})
+ANCHOR_FLOOR.update({name: ("hybrid", "repeats", spec[0]) for name, spec in LEAF_MODES.items()})
 ANCHOR_FLOOR.update({m + "idx": v for m, v in ANCHOR_FLOOR.items() if not m.endswith("raw")})
 ANCHORS = {
     f"a1_{rule}_{mode}_{limit}_{encoder}": (rule, mode, limit, encoder)
@@ -205,11 +219,13 @@ def _new(method: str, args: argparse.Namespace, seed: int):
         representation, groups, readout = ANCHOR_FLOOR.get(
             mode, ("linear", ANCHOR_GROUPS.get(mode, "none"), readout),
         )
+        _, budget, replay, graph = LEAF_MODES.get(mode.removesuffix("idx"), (None, "none", False, False))
         template = AnchorClassifier(
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
             readout=readout, cache="index" if mode.endswith("idx") else mode.endswith("kv"),
             feature_groups=groups, min_class_rows=2048 if mode in ANCHOR_FLOOR else 0, representation=representation,
             preprocessing=next((m for m in ("codes", "device") if mode.startswith(m)), "official"),
+            leaf_memory=budget, leaf_replay=replay, leaf_graph=graph,
             encoder=encoder, sample_seed=seed, **common,
         )
         if method in MULTI:

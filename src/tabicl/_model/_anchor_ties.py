@@ -43,6 +43,15 @@ class TiedRows:
         if active.shape != (len(x),) or active.dtype != torch.bool:
             raise ValueError("Expected one active flag per bank row")
         bank = EqualRows.build(x, y, classes, seed)
+        return cls.from_index(bank, y, classes, active)
+
+    @classmethod
+    @torch.no_grad()
+    def from_index(cls, bank: EqualRows, y: Tensor, classes: int, active: Tensor) -> TiedRows:
+        """Share the verified equality dictionary with exact-match lookups."""
+        if (len(bank.x) != len(y) or y.shape != active.shape or active.dtype != torch.bool
+                or bank.prefix.size(1) != classes):
+            raise ValueError("Incompatible equality index or active flags")
         start = F.pad(bank.codes[1:] != bank.codes[:-1], (1, 0), value=True)
         group = start.long().cumsum(0) - 1
         # Keep unique banks in their original order, even under tied distances.
