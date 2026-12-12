@@ -42,6 +42,8 @@ METHODS = [
     "reader_all", "reader_delta",
     "prefix1", "prefix2", "prefix4", "prefix6", "prefix8", "prefix10", "prefix11",
 ] + [f"transfer_{m}_{i}" for m in ("static", "class", "near", "same") for i in (0, 4, 6, 8)]
+METHODS += [f"{prefix}_{rule}" for prefix in ("active", "reader", "reader_learned")
+            for rule in ("cells", "coverage", "conflict")]
 
 
 # ---- Clock and run identity
@@ -97,6 +99,7 @@ def _predict(
             x = torch.as_tensor(x_view, device=clf.device_, dtype=torch.float32)
             y = torch.as_tensor(y_view, device=clf.device_, dtype=torch.float32)
             n_views += 1
+            view_seed = bench._seed(seed, n_views) if args.vary_view_seed else seed
             start = _clock()
             memory = sel.RowMemory.encode(
                 clf.model_, x, y, clf.inference_config_, clf.n_classes_,
@@ -111,11 +114,11 @@ def _predict(
                     start = _clock()
                     chosen = memory
                     if method == "subset" and k < len(y):
-                        chosen = _subset(clf, x, y, memory, k, seed)
+                        chosen = _subset(clf, x, y, memory, k, view_seed)
                     with torch.autocast("cuda", enabled=args.amp):
                         pred = sel.predict_rows(
                             clf.model_.icl_predictor, chosen, "full" if method == "subset" else method,
-                            max(k, 1), seed, args.batch_tokens, args.reader,
+                            max(k, 1), view_seed, args.batch_tokens, args.reader,
                         )
                     elapsed[task] += _clock() - start
                     out = pred.cpu().numpy()[:, shuffle]
@@ -214,6 +217,7 @@ def main() -> None:
     p.add_argument("--ks", nargs="+", type=int, default=[128, 512])
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--sample_seed", type=int, default=0)
+    p.add_argument("--vary_view_seed", action="store_true", help="Sample different supports per ensemble view.")
     p.add_argument("--n_estimators", type=int, default=1)
     p.add_argument("--n_splits", type=int, default=2)
     p.add_argument("--tabarena_repeats", type=int, default=1)

@@ -18,6 +18,7 @@ from tabicl._model._prefix import prefix_logits
 from tabicl._model._transport import transport_logits
 from tabicl._model._reader import ResidualReader
 from tabicl._model._selective_cache import SelectiveCache
+from tabicl._model._active import choose_active
 from tabicl._model.inference_config import InferenceConfig
 from tabicl._model.tabicl import TabICL
 
@@ -255,3 +256,19 @@ def test_end_to_end_selective_cache():
     assert cache.storage_bytes > 0 and not model.has_cache
     warm = torch.cat([cache.logits(model, reader, q, config) for q in x[23:].split(3)])
     torch.testing.assert_close(warm, cold, atol=2e-5, rtol=2e-5)
+
+
+@pytest.mark.parametrize("mode", ["cells", "coverage", "conflict"])
+@pytest.mark.parametrize("k", [1, 3, 7, 12, 21])
+def test_active_rows(case, k, mode):
+    """Selection is seeded and exact even for ties, singleton classes and odd budgets."""
+    _, m = case
+    for keys in (m.keys, torch.ones_like(m.keys)):
+        ids = choose_active(keys, m.labels, k, 13, mode)
+        assert len(ids) == len(torch.unique(ids)) == k
+        assert torch.equal(ids, choose_active(keys, m.labels, k, 13, mode))
+        if k >= m.n_classes:
+            assert len(m.labels[ids].unique()) == m.n_classes
+        if mode == "cells":
+            ref = stratified_indices(m.labels, k, 13)
+            assert torch.equal(torch.bincount(m.labels[ids]), torch.bincount(m.labels[ref]))

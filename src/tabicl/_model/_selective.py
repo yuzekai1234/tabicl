@@ -195,12 +195,24 @@ def predict_rows(
     if method == "shared":
         idx = stratified_indices(memory.labels, k, seed)
         return read_context(predictor, memory.support[idx][None], memory.query[None], memory.n_classes)[0]
-    if method in ("reader_all", "reader_delta"):
+    if method.startswith(("active_", "reader_")):
+        if method in ("reader_all", "reader_delta"):
+            ids = stratified_indices(memory.labels, k, seed)
+        else:
+            from ._active import choose_active
+
+            geometry = memory.keys
+            if method.startswith("reader_learned_"):
+                if reader is None:
+                    raise ValueError("Learned geometry requires a fitted reader")
+                geometry = reader.key(F.layer_norm(geometry, (geometry.size(-1),)))
+            ids = choose_active(geometry, memory.labels, k, seed, method.split("_")[-1])
+        if method.startswith("active_"):
+            return read_context(predictor, memory.support[ids][None], memory.query[None], memory.n_classes)[0]
         if reader is None:
             raise ValueError("Missing learned residual reader")
-        ids = stratified_indices(memory.labels, k, seed)
         out = reader(
-            predictor, memory.support[None], memory.keys[None], memory.query[None], ids[None], method == "reader_delta"
+            predictor, memory.support[None], memory.keys[None], memory.query[None], ids[None], method != "reader_all"
         )
         return out[0, :, :memory.n_classes]
     if method.startswith("prefix"):
