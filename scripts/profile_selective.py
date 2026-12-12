@@ -1,0 +1,224 @@
+"""Attribute cold cost on native-length development tables (diagnostic only).
+
+Example on A800:
+    GPUS=0,1,2,3,4,5,6,7 bash scripts/profile_selective.sh a77_cost
+    python scripts/profile_selective.py --name a77_cost --summary c77_cost
+
+Time fixed-precision tiled paths with the same preprocessing. CUDA events
+bracket calls on the current stream. They can include host launch gaps.
+Instrumentation and the separate phase synchronization make these diagnostic
+measurements unsuitable for reporting final end-to-end speedups.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+from contextlib import ExitStack
+import gc
+import hashlib
+import json
+from pathlib import Path
+import random
+import re
+import time
+from unittest.mock import patch
+
+import numpy as np
+import pandas as pd
+import torch
+
+import eval_clf as bench
+from _selective_splits import LONGDEV, iter_tables
+from benchmark_selective_scale import OFFICIAL, RESULTS, _new, _resolve
+from tabicl import TabICLClassifier
+from tabicl._model import _partition_plan, _support_value, _tiled_context
+from tabicl._model.interaction import RowInteraction
+from tabicl._sklearn import classifier
+from tabicl.selective import PartitionClassifier
+from tabicl.selective import _partition_classifier
+
+
+# ---- Resource attribution
+ROOT = Path(__file__).resolve().parents[1]
+LOGS = Path("/data/yzk/tabicl/logs/selective")
+POINTS = [
+    "t1_dense_inherit/1/0", "t1_dense_first/1/0", "t1_sample_first/1/f75",
+    "t2_gate_continuous_value_soft_first/1/f90", "t2_gate_continuous_value_mass90_first/1/f90",
+    "t4_gate_continuous_value_top2_first/1/f90", "t4_gate_continuous_value_mass90_first/1/f75",
+]
+
+
+class _Timer:
+    def __init__(self):
+        self.calls = defaultdict(list)
+        self.query_slots = 0
+        self.real_queries = 0
+
+    def _wrap(self, name: str, fn):
+        def measured(*args, **kwargs):
+            start, stop = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+            start.record()
+            values = fn(*args, **kwargs)
+            stop.record()
+            self.calls[name].append((start, stop))
+            if name == "packed":
+                self.query_slots = values[2]
+                self.real_queries = (values[1] > 0).sum()
+            return values
+        return measured
+
+    def track(self, manager: ExitStack) -> None:
+        """Observe stage boundaries without modifying weights or scores."""
+        for name, obj, attribute in (
+            ("load", TabICLClassifier, "_load_model"),
+            ("preprocess", TabICLClassifier, "fit"),
+            ("plan", _partition_classifier, "build_partition"),
+            ("gate", _partition_plan, "axis_evidence"),
+            ("cut", _partition_plan, "neighborhood_partition"),
+            ("order", _partition_plan, "ordered_partition"),
+            ("thin", _partition_plan, "thin_partition"),
+            ("influence", _support_value, "row_value"),
+            ("queries", PartitionClassifier, "_queries"),
+            ("packed", _partition_classifier, "packed_prediction"),
+            ("rows", _tiled_context, "tiled_rows"),
+            ("columns", _tiled_context, "_columns"),
+            ("row_transformer", RowInteraction, "_aggregate_embeddings"),
+            ("icl", _tiled_context, "read_context"),
+        ):
+            manager.enter_context(patch.object(obj, attribute, self._wrap(name, getattr(obj, attribute))))
+            self.calls[name] = []
+
+    def results(self) -> dict:
+        """Summed time for named phases. Some include smaller nested phases."""
+        torch.cuda.synchronize()
+        data = {name: sum(a.elapsed_time(b) for a, b in pairs) for name, pairs in self.calls.items()}
+        data["local_preprocess"] = data["preprocess"] - data["load"]
+        data["other_encoder"] = data["rows"] - data["columns"] - data["row_transformer"]
+        data["routing_dispatch"] = max(0., data["packed"] - data["rows"] - data["icl"])
+        return data
+
+
+def _clock() -> float:
+    torch.cuda.synchronize()
+    return time.perf_counter()
+
+
+@torch.no_grad()
+def _measure(cfg: argparse.Namespace, data: tuple, name: str, count: int) -> dict:
+    dataset, split, train, labels, query, _ = data
+    q = count or len(query)
+    if q > len(query):
+        raise ValueError("Query cap too large for this task")
+    query = query.iloc[:q]
+    method, args = _resolve(cfg, name, len(labels), "amp")
+    seed = bench._seed(dataset, split, cfg.sample_seed)
+    gc.collect()
+    profile = _Timer()
+    with ExitStack() as stack:
+        profile.track(stack)
+        estimator = _new(method, args, seed)
+        torch.cuda.reset_peak_memory_stats()
+        start = _clock()
+        estimator.fit(train, labels)
+        mid = _clock()
+        proba = estimator.predict_proba(query)
+        end = _clock()
+        peak = torch.cuda.max_memory_allocated() / 2**20
+    if not np.isfinite(proba).all() or not np.allclose(proba.sum(1), 1., atol=1e-5):
+        raise ValueError("Invalid output probabilities")
+    slots = profile.query_slots or q
+    work = int(profile.real_queries) or q
+    groups, k, n = estimator.n_contexts_, args.k or len(train), len(train)
+    if slots < work or not q <= work <= q * groups:
+        raise ValueError("Inconsistent query accounting")
+    return dict(
+        dataset=dataset, n=n, d=train.shape[1], q=q, cap=count, point=name, k=k, groups=groups,
+        visits=work / q, padded_visits=slots / q, row_ratio=(groups * k + slots) / (n + q),
+        support_ratio=groups * k / n, pairs=(groups * k + slots) * k / ((n + q) * n),
+        fit=(mid - start) * 1000, predict=(end - mid) * 1000, cold=(end - start) * 1000, peak_mib=peak,
+        **profile.results(),
+    )
+
+
+def _summarize(args: argparse.Namespace) -> None:
+    root = RESULTS / args.name
+    if (LOGS / args.name / "exit_code").read_text().strip() != "0":
+        raise ValueError("Missing worker completion")
+    files = sorted(root.glob("timing_*.csv"))
+    meta = [json.loads(p.with_suffix(".json").read_text()) for p in files]
+    spec = meta[0]
+    if len(meta) != spec["args"]["shards"] or any(m != dict(spec, args=dict(spec["args"], shard=i))
+                                                for i, m in enumerate(meta)):
+        raise ValueError("Inconsistent worker metadata")
+    data = pd.concat([pd.read_csv(p) for p in files], ignore_index=True)
+    keys = ["dataset", "point", "cap"]
+    expected = pd.MultiIndex.from_product(
+        [LONGDEV, spec["args"]["points"], spec["args"]["caps"], range(spec["args"]["reps"])],
+        names=[*keys, "rep"],
+    )
+    if (not expected.sort_values().equals(data.set_index([*keys, "rep"]).sort_index().index)
+            or not np.isfinite(data.select_dtypes("number")).all().all()):
+        raise ValueError("Invalid timing grid")
+    med = data.groupby(keys, as_index=False).median(numeric_only=True)
+    for part in ("preprocess", "plan", "rows", "columns", "row_transformer", "icl", "routing_dispatch"):
+        med[part + "_ratio"] = med[part] / med.cold
+    summary = med.groupby(["point", "cap"], as_index=False).mean(numeric_only=True)
+    dst = RESULTS / args.summary
+    dst.mkdir(exist_ok=False)
+    for tag, frame in (("tables", med), ("summary", summary), ("pairs", data)):
+        frame.to_csv(dst / f"{tag}.csv", index=False, mode="x")
+    print("Saved", len(data), "diagnostic observations to", dst)
+
+
+# ---- Command line
+def main() -> None:
+    """Profile independent tasks, or reduce a complete run."""
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--name", required=True)
+    p.add_argument("--summary")
+    p.add_argument("--shard", type=int, default=0)
+    p.add_argument("--shards", type=int, default=1)
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--sample_seed", type=int, default=17)
+    p.add_argument("--points", nargs="+", default=POINTS)
+    p.add_argument("--caps", nargs="+", type=int, default=[2048, 0])
+    p.add_argument("--reps", type=int, default=2)
+    args = p.parse_args()
+    if (not all(re.fullmatch("[a-zA-Z0-9_-]+", s) for s in [args.name, args.summary or args.name])
+            or not 0 <= args.shard < args.shards <= len(LONGDEV) or min(args.caps) < 0 or args.reps < 1
+            or any(len(set(v)) != len(v) for v in (args.points, args.caps))):
+        p.error("Invalid names or timing grid")
+    if args.summary:
+        _summarize(args)
+        return
+    args.target, args.ckpt = 8192, OFFICIAL
+    args.suite, args.min_train, args.max_features, args.datasets = "longdev", 16384, 0, ""
+    args.max_train = args.max_test = None
+    root = RESULTS / args.name
+    root.mkdir(exist_ok=True)
+    dst = root / f"timing_{args.shard:02d}.csv"
+    files = [Path(__file__), Path(bench.__file__), OFFICIAL, Path(classifier.__file__)]
+    files += [ROOT / f"scripts/{name}.py" for name in ("benchmark_selective_scale", "benchmark_selective_real")]
+    for folder in ("_model", "selective"):
+        files += sorted((ROOT / "src/tabicl" / folder).glob("*.py"))
+    hashes = {str(f): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
+    with dst.with_suffix(".json").open("x") as fp:
+        json.dump(dict(hashes=hashes, args=vars(args)), fp, default=str)
+    results = []
+    for data in iter_tables(args):
+        rng = random.Random(bench._seed(data[0], 0, "profile"))
+        grid = [(name, cap) for name in args.points for cap in args.caps]
+        for rep in range(-1, args.reps):
+            rng.shuffle(grid)
+            for name, cap in grid:
+                record = _measure(args, data, name, cap)
+                if rep >= 0:
+                    results.append(dict(**record, rep=rep))
+            print(data[0], rep, flush=True)
+    pd.DataFrame(results).to_csv(dst, mode="x", index=False)
+    print("DONE", len(results), flush=True)
+
+
+if __name__ == "__main__":
+    main()
