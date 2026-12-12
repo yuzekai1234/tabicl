@@ -39,6 +39,7 @@ from tabicl._model._calibrated import CalibratedRead
 from tabicl._model._budget import BudgetChoice, profile_budgets
 from tabicl._model._fusion import EvidenceFusion
 from tabicl._model._regions import Regions, region_logits
+from tabicl._model._cluster_prompts import ClusterPrompts, centroid_weights
 
 DATA = Path("/data/yzk/tableicl")
 OFFICIAL = DATA / "checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
@@ -78,6 +79,12 @@ REGIONAL = {
     for base in ("compact", "encoded", "reader") for g in (2, 4, 8)
     for mode in ("uniform", "route", "nca", "plain", "plain_uniform", "plain_hard", "plain_shift", "plain_nca")
 }
+REGIONAL.update({
+    "compact_region4_plain_center": ("compact", 4, "plain_center"),
+    "compact_micp_center": ("compact", 4, "micp_center"),
+    "compact_micp_full": ("compact", 4, "micp_full"),
+    "compact_micp_uniform": ("compact", 4, "micp_uniform"),
+})
 METHODS += list(REGIONAL)
 
 
@@ -188,14 +195,26 @@ def _predict(
                         base_method = "cycle"
                     if method in REGIONAL and k < len(y):
                         base, groups, mode = REGIONAL[method]
-                        learned = not mode.startswith("plain")
-                        layout_key = (groups, learned)
+                        micp = mode.startswith("micp")
+                        learned = not (micp or mode.startswith("plain"))
+                        layout_key = (groups, learned, micp)
                         if layout_key not in regions:
                             if n_views != 1:
                                 raise RuntimeError("The routing map requires the original preprocessing view")
-                            plan = Regions.fit(x[:len(y)], y.long(), clf.n_classes_, groups, total_views, seed, learned)
-                            regions[layout_key] = plan, plan.weights(x[len(y):])
-                        plan, weights = regions[layout_key]
+                            if micp:
+                                if groups != total_views:
+                                    raise ValueError("Use exactly one view for each MICP cluster")
+                                plan = ClusterPrompts.fit(x[:len(y)], y.long(), clf.n_classes_, groups, seed)
+                                layout, centers = plan.layout, plan.centers
+                            else:
+                                plan = Regions.fit(
+                                    x[:len(y)], y.long(), clf.n_classes_, groups, total_views, seed, learned
+                                )
+                                layout, centers = plan, None
+                            regions[layout_key] = (
+                                plan, layout.weights(x[len(y):]), centroid_weights(layout, x[len(y):], centers)
+                            )
+                        plan, weights, center = regions[layout_key]
                         if (layout_key, k) not in contexts:
                             contexts[layout_key, k] = plan.select(k)
                         ids = contexts[layout_key, k][n_views - 1]
@@ -211,8 +230,10 @@ def _predict(
                                 regional_votes = bank.lookup(x[len(y):])
                                 del bank
                             pred = regional_votes.combine(pred, "pool")
-                        if mode in ("uniform", "plain_uniform"):
+                        if mode in ("uniform", "plain_uniform", "micp_uniform"):
                             weights = torch.full_like(weights, 1 / total_views)
+                        elif mode in ("micp_center", "plain_center"):
+                            weights = center
                         elif mode == "plain_shift":
                             # Negative control: route to the next region, with
                             # the same per-query weight distribution and logits.
