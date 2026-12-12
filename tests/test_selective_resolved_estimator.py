@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from _selective_calibrated import CalibratedAnchor, _KeyPrior, _Resolved
 from _selective_key_memory import KeyMemory, _messages
+from _selective_moments import ClassMoments, GlobalEvidence
 from _selective_signal import _write
 from tabicl._model._anchor_fold import FoldBank, FoldGeometry
 from tabicl.selective import AnchorClassifier
@@ -26,11 +27,12 @@ def _sample() -> tuple:
     return engine, x, y, q
 
 
+@pytest.mark.parametrize("moments", [True, False])
 @pytest.mark.parametrize("keys", [True, False])
 @pytest.mark.parametrize("columns", [True, False])
-def test_calibrated_matches_full_interventions(keys: bool, columns: bool) -> None:
+def test_calibrated_matches_full_interventions(keys: bool, columns: bool, moments: bool) -> None:
     engine, x, y, q = _sample()
-    model = clone(CalibratedAnchor("fixture", 155, device="cpu", keys=keys, columns=columns))
+    model = clone(CalibratedAnchor("fixture", 155, device="cpu", keys=keys, columns=columns, moments=moments))
     model.metric_steps = 0
     model._fit_view(engine, "first", x, y)
     ids = model.ids_
@@ -39,7 +41,9 @@ def test_calibrated_matches_full_interventions(keys: bool, columns: bool) -> Non
     geo = FoldGeometry.fit(x[keep], y[keep], 3, 17, "wide", 0, False)
     bank = FoldBank.build(geo, x[ids], y[ids])
     memory = KeyMemory.fit(x[keep], y[keep], 3)
-    expected = _messages(bank, memory, q, dict(base=0, pairs=len(memory.keys)))["pairs" if keys else "base"]
+    if moments:
+        memory = GlobalEvidence(ClassMoments.fit(x[keep], y[keep], 3), memory.prior, memory if keys else None)
+    expected = _messages(bank, memory, q, dict(base=0, extra=memory.width))["extra" if keys or moments else "base"]
     target = torch.cat((x[ids], q))
     actual = model._message(target, len(ids))
     assert isinstance(actual, _Resolved)
@@ -49,7 +53,7 @@ def test_calibrated_matches_full_interventions(keys: bool, columns: bool) -> Non
     prior = model.posterior_
     torch.testing.assert_close(prior.read(q), actual.scores[-len(q):])
     torch.testing.assert_close(prior.read(q[:1]), prior.read(q)[:1], rtol=1e-4, atol=1e-4)
-    assert isinstance(prior, _KeyPrior) == keys
+    assert isinstance(prior, _KeyPrior) == (keys or moments)
     assert (model.groups_ is not None) == columns
     assert len(ids) == 155 and not len(model.probes_)
 

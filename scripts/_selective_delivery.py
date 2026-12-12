@@ -26,6 +26,7 @@ import torch
 
 import _selective_calibrated as extra
 import _selective_key_memory as key_memory
+import _selective_moments as moments
 import _selective_signal as signal
 import _selective_uci as uci
 import benchmark_selective_scale as scale
@@ -52,6 +53,12 @@ TERMS = {
     "barepairdual": (False, "dual", True),
     "pairresolve": (True, "resolution", True),
     "barepairresolve": (False, "resolution", True),
+    "momentresolve": (True, "resolution", False),
+    "baremomentresolve": (False, "resolution", False),
+    "unionresolve": (True, "resolution", True),
+    "bareunionresolve": (False, "resolution", True),
+    "unionlate": (True, "off", True),
+    "bareunionlate": (False, "off", True),
 }
 BASES = ("full", "stock")
 COMMON = ["suite", "dataset", "split", "row_key"]
@@ -86,7 +93,10 @@ def _estimator(args: argparse.Namespace, point: str, n: int, seed: int):
     if tag == "dual":
         return AnchorClassifier.from_budget(scale.OFFICIAL, k, sample_seed=seed, device="cuda:0")
     columns, rule, keys = TERMS[tag]
-    return extra.CalibratedAnchor(scale.OFFICIAL, k, sample_seed=seed, columns=columns, rule=rule, keys=keys)
+    stats = tag.removeprefix("bare").startswith(("union", "moment"))
+    return extra.CalibratedAnchor(
+        scale.OFFICIAL, k, sample_seed=seed, columns=columns, rule=rule, keys=keys, moments=stats,
+    )
 
 
 def _verify_trace(stats: dict, k: int, q: int) -> None:
@@ -188,7 +198,7 @@ def _schedule(args: argparse.Namespace, dataset: str, split: str) -> list[tuple]
 def _manifest(args: argparse.Namespace, task: dict) -> dict:
     meta = native._manifest(args, [task])
     for path in [Path(__file__), Path(args.file), Path(signal.__file__), Path(key_memory.__file__),
-                 Path(extra.__file__), Path(uci.__file__)]:
+                 Path(extra.__file__), Path(uci.__file__), Path(moments.__file__)]:
         meta["hashes"][str(path.resolve())] = hashlib.sha256(path.read_bytes()).hexdigest()
     return meta
 

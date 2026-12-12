@@ -14,6 +14,7 @@ import torch
 from torch import Tensor
 
 from _selective_key_memory import KeyMemory
+from _selective_moments import ClassMoments, GlobalEvidence
 from _selective_signal import _strength
 from tabicl._model._anchor_fold import FoldBank, FoldGeometry, FoldPrior, FoldReadout, _unmasked
 from tabicl._model._anchor_policy import AnchorPlan
@@ -38,19 +39,26 @@ class _Resolved(RowMessage):
 
 @dataclass
 class _KeyPrior(FoldPrior):
-    keys: KeyMemory
+    keys: KeyMemory | GlobalEvidence
 
     @classmethod
     @torch.no_grad()
     def compile(
         cls, x: Tensor, y: Tensor, classes: int, seed: int, active: Tensor, labels: Tensor, steps: int,
+        *, keys: bool = True, moments: bool = False,
     ) -> _KeyPrior:
         """Fit just the enlarged readout; the original one is never evaluated."""
         if len(x) < 256 or len(active) < 2:
             raise ValueError("Insufficient omitted rows or anchors")
         geo = FoldGeometry.fit(x, y, classes, seed, "wide", steps, False)
         bank = FoldBank.build(geo, active, labels)
-        lookup = KeyMemory.fit(x, y, classes)
+        lookup = KeyMemory.fit(x, y, classes) if keys else None
+        if moments:
+            mass = torch.bincount(y.long(), minlength=classes).float()
+            prior = (mass + 1.) / (len(x) + classes)
+            lookup = GlobalEvidence(ClassMoments.fit(x, y, classes), prior, lookup)
+        if lookup is None:
+            raise ValueError("Require at least one additional channel")
         extra = lookup.read(active)
         count = torch.bincount(y.long(), minlength=classes)
         k = len(active)
@@ -100,6 +108,8 @@ class CalibratedAnchor(AnchorClassifier):
         How strongly to add the folded posterior to the original row state.
     keys : bool, default=False
         Include dictionaries for selected exact single and double keys.
+    moments : bool, default=False
+        Include regularized linear and quadratic class statistics from omitted rows.
     device : str, default="cuda:0"
         PyTorch device.
     use_amp : bool, default=True
@@ -115,6 +125,7 @@ class CalibratedAnchor(AnchorClassifier):
         columns: bool = False,
         rule: str = "resolution",
         keys: bool = False,
+        moments: bool = False,
         device: str = "cuda:0",
         use_amp: bool = True,
     ):
@@ -128,6 +139,7 @@ class CalibratedAnchor(AnchorClassifier):
         self.columns = columns
         self.rule = rule
         self.keys = keys
+        self.moments = moments
 
     @classmethod
     def from_budget(cls, model_path: str | Path, active_rows: int, **kwargs) -> CalibratedAnchor:
@@ -136,11 +148,11 @@ class CalibratedAnchor(AnchorClassifier):
 
     def _fit_view(self, engine, precision: str, x, labels, plan: AnchorPlan | None = None) -> CalibratedAnchor:
         if (self.rule not in ("off", "dual", "resolution") or not isinstance(self.keys, bool)
-                or not isinstance(self.columns, bool) or self.cache):
+                or not isinstance(self.columns, bool) or not isinstance(self.moments, bool) or self.cache):
             raise ValueError("Use one of the registered uncached variants")
         self.row_gain = 0. if self.rule == "off" else .5
         self.feature_groups = "repeats" if self.columns else "none"
-        if not self.keys or len(labels) <= self.active_rows:
+        if not (self.keys or self.moments) or len(labels) <= self.active_rows:
             return super()._fit_view(engine, precision, x, labels, plan)
         # Shape checks and sample selection precede our alternate posterior.
         # Avoid fitting both the standard and the expanded score readers.
@@ -156,7 +168,7 @@ class CalibratedAnchor(AnchorClassifier):
         keep[ids] = False
         self.posterior_ = _KeyPrior.compile(
             self.support_[keep], self.labels_[keep], engine.n_classes_, self.sample_seed,
-            self.support_[ids], self.labels_[ids], self.metric_steps,
+            self.support_[ids], self.labels_[ids], self.metric_steps, keys=self.keys, moments=self.moments,
         )
         return self
 

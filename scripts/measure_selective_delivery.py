@@ -3,7 +3,8 @@
 A800 in tabicl, e.g.
     python scripts/measure_selective_delivery.py --collection development --name a263_dev --devices 3 \
         --points full stock fullblend dual25 late25 subset25 only25 baredual25 resolution25 bareresolution25 \
-        pairresolve25 barepairresolve25 barepairlate25 p25 p40 p55 p70 p85 --seeds 17 --repeats 3 --execute
+        pairresolve25 barepairresolve25 barepairlate25 \
+        momentresolve25 baremomentresolve25 unionresolve25 bareunionresolve25 bareunionlate25 p25 p40 p55 p70 p85 --seeds 17 --repeats 3 --execute
     python scripts/measure_selective_delivery.py --name a263_dev --summary delivery_263_dev
 
 One untimed ledger validation then independently rebuilt, interleaved cold

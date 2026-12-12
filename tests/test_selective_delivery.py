@@ -85,6 +85,11 @@ def test_build_registered_candidates_without_loading_weights() -> None:
     for point in [*cfg.points, "subset25", "barepairresolve25", "resolution50"]:
         est = study._estimator(cfg, point, 32000, 913)
         assert est is not None
+    for tag in ("unionresolve", "bareunionlate", "momentresolve", "baremomentresolve"):
+        est = study._estimator(cfg, tag + "25", 32000, 913)
+        assert est.moments and est.keys == ("union" in tag)
+        assert est.columns == (not tag.startswith("bare"))
+        assert (est.row_gain == 0.) == tag.endswith("late")
     with pytest.raises(ValueError):
         study._parse("only100")
     with pytest.raises(ValueError):
