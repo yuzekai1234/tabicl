@@ -158,3 +158,21 @@ def test_input_policy_and_phase_hooks(monkeypatch, tiny):
         timer = _Timer()
         timer.track(stack)
         assert "selection" in timer.calls and "input_votes" in timer.calls
+
+@pytest.mark.parametrize("group", ["none", "axis", "joint"])
+@pytest.mark.parametrize("classes", [2, 3])
+def test_prepared_bank_matches_unprepared_kv(tiny, group, classes):
+    x = np.random.default_rng(141).normal(size=(484, 7)).round(1)
+    y = np.arange(439) % classes
+    model = AnchorClassifier(
+        tiny, active_rows=108, selection="guided", feature_groups=group,
+        sample_seed=39, device="cpu", cache=True,
+    ).fit(x[:439], y)
+    cached = clone(model).set_params(cache="index").fit(x[:439], y)
+    assert cached.lookup_ is not None and cached.memory_ is None
+    assert cached.groups_ is None and (cached.input_tables_ is None) == (group == "none")
+    assert cached.cache_bytes_ >= cached.kv_.storage_bytes
+    np.testing.assert_allclose(cached.predict_proba(x[439:]), model.predict_proba(x[439:]), atol=3e-5)
+    np.testing.assert_allclose(cached.predict_proba(x[442:443]), model.predict_proba(x[442:443]), atol=3e-5)
+    with pytest.raises(ValueError, match="includes calibration"):
+        cached._evidence(cached.support_, None, True)

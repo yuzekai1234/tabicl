@@ -14,6 +14,7 @@ from tabicl import TabICLClassifier
 from tabicl._model._anchor_cache import AnchorKV
 from tabicl._model._anchor_calibration import Calibration, RetrievalCalibration
 from tabicl._model._anchor_groups import GroupScale, RankGroups
+from tabicl._model._anchor_index import EvidenceIndex, WindowIndex
 from tabicl._model._anchor_order import ConditionalOrder
 from tabicl._model._anchor_policy import RULES, AnchorPlan
 from tabicl._model._tiled_context import PRECISIONS, tiled_logits
@@ -67,9 +68,11 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         Preprocessing seed for the single frozen view.
     sample_seed : int, default=0
         Seed for the independent probe split and support-only operations.
-    cache : bool, default=False
+    cache : bool or "index", default=False
         Run K support and P calibration rows once in fit. Retain only the K
         deep keys and values, inducing summaries and readout coefficients.
+        Set "index" to also prepare ordered label counts and metric weights
+        for repeated lookups without sorting or renormalizing the bank.
     feature_groups : str, default="none"
         "axis" appends multiscale rank votes from rows outside K and P to
         the pretrained column groups. "joint" also resolves ties using a
@@ -98,7 +101,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         encoder: str | None = None,
         random_state: int = 42,
         sample_seed: int = 0,
-        cache: bool = False,
+        cache: bool | str = False,
         feature_groups: str = "none",
     ):
         self.model_path = model_path
@@ -124,6 +127,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         """Fit preprocessing, draw a probe fold, then select and index support rows."""
         if (not isinstance(self.active_rows, int) or self.active_rows < 1 or self.selection not in RULES
                 or self.feature_groups not in ("none", "axis", "joint")
+                or self.cache not in (True, False, "index")
                 or self.readout not in READOUTS or not isinstance(self.probe_rows, int) or self.probe_rows < 1
                 or not isinstance(self.metric_steps, int) or self.metric_steps < 0
                 or self.penalty <= 0 or not np.isfinite(self.penalty)):
@@ -153,6 +157,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.memory_, self.order_ = None, None
         self.kv_, self.calibration_ = None, None
         self.groups_, self.scale_ = None, None
+        self.lookup_, self.input_tables_ = None, None
         self.selected_by_ = "full"
         if n <= self.active_rows:
             self.ids_ = torch.arange(n, device=self.labels_.device)
@@ -178,6 +183,14 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
 
     def _prefill(self) -> None:
         engine = self.engine_
+        if self.cache == "index" and self.groups_ is not None:
+            source = self.groups_
+            cols = (source.order.first,)
+            primary = WindowIndex.build(source.x, source.y, source.classes, cols)
+            secondary = None
+            if self.feature_groups == "joint":
+                secondary = WindowIndex.build(source.x, source.y, source.classes, (*cols, source.order.second))
+            self.input_tables_, self.groups_ = (primary, secondary), None
         x = self.support_[torch.cat((self.ids_, self.probes_))]
         self.kv_, raw = AnchorKV.prefill(
             engine.model_, x, self.labels_[self.ids_], engine.inference_config_, engine.n_classes_, self.precision_,
@@ -185,15 +198,22 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         )
         if len(self.probes_):
             self.calibration_ = self._calibrate(raw / engine.softmax_temperature)
+        if self.cache == "index" and self.memory_ is not None:
+            self.lookup_ = EvidenceIndex.build(self.memory_, self.order_)
+            self.memory_ = None
 
     def _extra(self, target: Tensor, fit: bool = False) -> Tensor | None:
-        if self.groups_ is None:
+        if self.groups_ is None and self.input_tables_ is None:
             return None
         col = self.engine_.model_.col_embedder
         width = col.feature_group_size if col.feature_group else 1
         if self.scale_ is None and not fit:
             return self.groups_.retrieve(target, len(self.ids_), width, self.feature_groups)
-        data = self.groups_.features(target, width, self.feature_groups)
+        if self.input_tables_ is not None:
+            primary, secondary = self.input_tables_
+            data = primary.group(target, width, secondary)
+        else:
+            data = self.groups_.features(target, width, self.feature_groups)
         if fit:
             self.scale_ = GroupScale.fit(data, len(self.ids_))
         return self.scale_.transform(data)
@@ -227,6 +247,12 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             tensors.extend((self.groups_.x, self.groups_.y))
         if self.scale_ is not None:
             tensors.extend((self.scale_.mean, self.scale_.scale))
+        if self.lookup_ is not None:
+            tensors.extend(self.lookup_.tensors())
+        if self.input_tables_ is not None:
+            for table in self.input_tables_:
+                if table is not None:
+                    tensors.extend(table.tensors())
         used = sum({t.untyped_storage().data_ptr(): t.untyped_storage().nbytes() for t in tensors}.values())
         return used + (self.kv_.storage_bytes if self.kv_ is not None else 0)
 
@@ -251,6 +277,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         return logits[0].float() / engine.softmax_temperature
 
     def _evidence(self, query: Tensor, logits: Tensor, holdout: bool) -> dict[str, Tensor]:
+        if self.lookup_ is not None:
+            if holdout:
+                raise ValueError("The prepared prediction bank includes calibration labels")
+            return self.lookup_.terms(query, logits)
         index = self.memory_
         if index is None:
             return {"deep": logits - logits.mean(1, keepdim=True)}

@@ -60,10 +60,11 @@ SUBSETS = {
 TILED.update(SUBSETS)
 ANCHOR_GROUPS = {
     "input": "axis", "inputkv": "axis", "inputraw": "axis", "joint": "joint", "jointkv": "joint",
+    "inputidx": "axis", "jointidx": "joint",
 }
 ANCHORS = {
     f"a1_{rule}_{mode}_{limit}_{encoder}": (rule, mode, limit, encoder)
-    for rule in RULES for mode in (*READOUTS, "condkv", *ANCHOR_GROUPS)
+    for rule in RULES for mode in (*READOUTS, "condkv", "condidx", *ANCHOR_GROUPS)
     for limit in (256, 512, 1024, 1536, 2048, 4096, 8192) for encoder in PRECISIONS
 }
 REGIONS = ("regions", "regions_cache")
@@ -139,7 +140,8 @@ def _new(method: str, args: argparse.Namespace, seed: int):
         readout = mode if mode in READOUTS else ("hold" if mode == "inputraw" else "conditional")
         return AnchorClassifier(
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
-            readout=readout, cache=mode.endswith("kv"), feature_groups=ANCHOR_GROUPS.get(mode, "none"),
+            readout=readout, cache="index" if mode.endswith("idx") else mode.endswith("kv"),
+            feature_groups=ANCHOR_GROUPS.get(mode, "none"),
             encoder=encoder, sample_seed=seed, **common,
         )
     if method in TILED:
