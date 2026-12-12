@@ -43,10 +43,20 @@ class RowMemory:
     labels: Tensor
     n_classes: int
     query_keys: Tensor | None = None
+    raw: Tensor | None = None
+    probe_ids: Tensor | None = None
+    probe_keys: Tensor | None = None
 
     @classmethod
     def encode(
-        cls, model: TabICL, x: Tensor, y: Tensor, config, n_classes: int, query_keys: bool = False
+        cls,
+        model: TabICL,
+        x: Tensor,
+        y: Tensor,
+        config,
+        n_classes: int,
+        query_keys: bool = False,
+        probe_ids: Tensor | None = None,
     ) -> RowMemory:
         """Encode support then queries with training-only column attention."""
         if model.training or x.ndim != 2 or y.ndim != 1 or not 0 < len(y) < len(x):
@@ -56,7 +66,13 @@ class RowMemory:
         # A duplicate of each support row on the *query* side keeps the global
         # target-aware column summary, without directly embedding its own label.
         # Appending it after the real queries leaves all KV inputs unchanged.
-        inputs = torch.cat((x, x[: len(y)])) if query_keys else x
+        if probe_ids is not None and (probe_ids.numel() == 0 or probe_ids.min() < 0 or probe_ids.max() >= len(y)):
+            raise ValueError("Probes must index support rows only")
+        inputs = x
+        if query_keys:
+            inputs = torch.cat((x, x[:len(y)]))
+        elif probe_ids is not None:
+            inputs = torch.cat((x, x[probe_ids]))
         columns = model.col_embedder(
             inputs[None], y_train=y[None], embed_with_test=False, mgr_config=config.COL_CONFIG
         )
@@ -65,7 +81,9 @@ class RowMemory:
         # Match the ICL manager's autocast during label projection as well as attention.
         with torch.autocast(x.device.type, enabled=config.ICL_CONFIG.use_amp):
             support = model.icl_predictor.prepare_repr_cache(keys.clone()[None], y[None])[0]
-        return cls(keys, support, query, y.long(), n_classes, rows[len(x) :] if query_keys else None)
+        extra = rows[len(x):]
+        return cls(keys, support, query, y.long(), n_classes, extra if query_keys else None, x, probe_ids,
+                   extra if not query_keys and probe_ids is not None else None)
 
 
 def stratified_indices(labels: Tensor, k: int, seed: int) -> Tensor:
@@ -242,20 +260,22 @@ def predict_rows(
             predictor, memory.support[None], memory.query[None], k, seed, method, memory.keys[None]
         )
         return logits[0, :, :memory.n_classes]
-    if method.removeprefix("dual_") in ("pages", "pages_mixed", "blend", "blend_global", "blend_wide"):
+    geometry, _, variant = method.partition("_")
+    if geometry not in ("base", "dual", "cal", "raw", "center"):
+        geometry, variant = "base", method
+    if variant in ("pages", "pages_mixed", "blend", "blend_global", "blend_wide"):
         from ._pages import Pages, read_mixture, read_pages
+        from ._routing import routing_pair
 
-        keys = memory.query_keys if method.startswith("dual") else memory.keys
-        if keys is None:
-            raise ValueError("Missing query-side support keys")
+        keys, query = routing_pair(memory, geometry)
         mixed = method.endswith("mixed") or "blend" in method
         pages = Pages.build(keys, memory.labels, k, seed, k // 4 if mixed else 0)
         if "blend" in method:
             return read_mixture(
                 predictor, memory, pages, keys, batch_tokens, 4 if method.endswith("wide") else 2,
-                0.25 if method.endswith("global") else 0.0, seed,
+                0.25 if method.endswith("global") else 0.0, seed, route_query=query,
             )
-        route = pages.route(keys, memory.query)
+        route = pages.route(keys, query)
         return read_pages(predictor, memory, pages, route, batch_tokens)
     if method in ("attn", "attn_mixed"):
         anchors = stratified_indices(memory.labels, max(1, k // 4), seed) if method.endswith("mixed") else None

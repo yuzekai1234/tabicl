@@ -19,6 +19,7 @@ from tabicl._model._transport import transport_logits
 from tabicl._model._reader import ResidualReader
 from tabicl._model._selective_cache import SelectiveCache
 from tabicl._model._active import choose_active
+from tabicl._model._routing import routing_pair
 from tabicl._model.inference_config import InferenceConfig
 from tabicl._model.tabicl import TabICL
 
@@ -288,3 +289,20 @@ def test_hybrid_reader(case):
     torch.testing.assert_close(reader(*args, ids)[0, :, :3], predict_rows(p, m, "full", 1, 0))
     cache = reader.prefill(p, args[1], args[2], ids[:, :5])
     torch.testing.assert_close(reader(*args, ids[:, :5]), reader.read_cache(p, args[3], cache))
+
+
+@pytest.mark.parametrize("mode", ["raw", "cal", "center"])
+def test_routing_uses_only_support_statistics(case, mode):
+    """Adding a query, even one with extreme values, cannot alter support routing geometry."""
+    p, m = case
+    m.raw = torch.randn(28, 4)
+    m.probe_ids = torch.arange(10)
+    m.probe_keys = m.keys[:10] + 0.2
+    keys, query = routing_pair(m, mode)
+    logits = predict_rows(p, m, mode + "_blend", 7, 11)
+    m.query = torch.cat((m.query, torch.ones_like(m.query[:1]) * 100))
+    m.raw = torch.cat((m.raw, torch.ones_like(m.raw[:1]) * 100))
+    updated, more = routing_pair(m, mode)
+    torch.testing.assert_close(updated, keys)
+    torch.testing.assert_close(more[:-1], query)
+    torch.testing.assert_close(predict_rows(p, m, mode + "_blend", 7, 11)[:-1], logits)

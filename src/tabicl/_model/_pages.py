@@ -136,6 +136,7 @@ def read_mixture(
     width: int,
     global_weight: float,
     seed: int,
+    route_query: Tensor | None = None,
 ) -> Tensor:
     """Route a query to multiple contexts, evaluating each used support context once.
 
@@ -144,7 +145,7 @@ def read_mixture(
     mass. Optionally include a global, independently sampled context, counting
     its full cost. No query provides keys or values for another query.
     """
-    scores = pages.scores(keys, memory.query, votes=32)
+    scores = pages.scores(keys, memory.query if route_query is None else route_query, votes=32)
     mass, route = scores.topk(min(width, scores.size(1)), sorted=False)
     weights = (1 - global_weight) * mass / mass.sum(dim=-1, keepdim=True)
     if global_weight:

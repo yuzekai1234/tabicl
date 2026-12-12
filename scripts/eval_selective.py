@@ -45,6 +45,8 @@ METHODS = [
 ] + [f"transfer_{m}_{i}" for m in ("static", "class", "near", "same") for i in (0, 4, 6, 8)]
 METHODS += [f"{prefix}_{rule}" for prefix in ("active", "reader", "reader_learned")
             for rule in ("cells", "coverage", "conflict")]
+METHODS += [f"{prefix}_{rule}" for prefix in ("raw", "cal", "center")
+            for rule in ("pages", "pages_mixed", "blend", "blend_global")]
 
 
 # ---- Clock and run identity
@@ -102,9 +104,13 @@ def _predict(
             n_views += 1
             view_seed = bench._seed(seed, n_views) if args.vary_view_seed else seed
             start = _clock()
+            probes = None
+            if any(m.startswith("cal_") for m in args.methods):
+                probes = sel.stratified_indices(y.long(), min(args.probe_count, len(y)), view_seed)
             memory = sel.RowMemory.encode(
                 clf.model_, x, y, clf.inference_config_, clf.n_classes_,
                 query_keys=any(m.startswith("dual") for m in args.methods),
+                probe_ids=probes,
             )
             encoding += _clock() - start
             for task in tasks:
@@ -229,6 +235,7 @@ def main() -> None:
     p.add_argument("--max_features", type=int, default=0)
     p.add_argument("--datasets", default="")
     p.add_argument("--batch_tokens", type=int, default=32768)
+    p.add_argument("--probe_count", type=int, default=256, help="Support pairs for calibrated retrieval keys.")
     p.add_argument("--shard", type=int, default=0)
     p.add_argument("--shards", type=int, default=1)
     p.add_argument("--amp", action=argparse.BooleanOptionalAction, default=True)
