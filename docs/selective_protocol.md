@@ -134,3 +134,30 @@ python -u scripts/replicate_selective.py --name a54_exchange --views 4 --ks 4096
     compact_region4_exchange_uniform compact_region4_disjoint_owner compact_region4_disjoint_assigned \
     compact_region4_disjoint_uniform
 ```
+
+## 独立迁移测试的数据边界
+
+`python scripts/catalog_selective.py --out a53_catalog` 在读取模型测试分数前统计了划分元数据、
+表头和 TALENT 原始训练标签的类别数。只处理原生的 2–10 类任务。以下计数是原始支持规模，
+TabArena 取同一重复中最小的折。后续应记录实际行数上限和是否触发完整推理回退。
+
+|数据角色|表数|原生分类|8192 < N < 16384|N ≥ 16384|
+|---|---:|---:|---:|---:|
+|val，开发|55|55|0|0|
+|longdev，开发|8|8|0|8|
+|TabArena，独立评估|38|38|3|9|
+|TALENT，已排除开发表|153|142|12|23|
+
+- 主要长表检查使用最后两行中原生分类且至少 16384 条支持行的表。先分别汇报套件内的
+  等表均值和每张表的结果。TabArena 使用官方第一个重复的 3 折共 27 个划分，TALENT
+  使用官方训练和测试划分共 23 个。TALENT 不把官方验证行加入支持集。另列中等规模行数。
+- 预设一个跨套件来源敏感性分析。沿用 `catalog_selective.py` 中冻结的映射，以 TabArena
+  为先，剔除有开发来源关联、已有 TabArena 同源任务或名称带 BNG 前缀的 TALENT 表。
+  五张小时级 FOREX 表先在家族内取平均。长表对应 9 个 TabArena 来源及 8 个新增 TALENT
+  来源。这只能减少已知相关性，不能保证同源表完全无重叠。
+- 家族标记使用规范化名称、OpenML ID、已知别名和保守的相关任务分组。比如
+  [OpenML 44089 与 GiveMeSomeCredit 的来源映射](https://huggingface.co/datasets/inria-soda/tabular-benchmark)
+  仅用于标记潜在相关性。即使名称相同，两份预处理和官方切分仍可能不同。
+- 在确定主模型、精度模式、行数规则和基线前不打开独立模型分数。保留失败、缺失指标、
+  回退和硬件异常，分开看单视图、四视图及相同时间预算。开发集挑选的最佳配置没有独立性。
+  这里的独立指未被本次研究用于选型，无法据此判断所有原始预训练、上游模型选择使用的数据。
