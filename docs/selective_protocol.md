@@ -493,6 +493,86 @@ RUNNER=study_selective_duplicates GPUS=0,1,2,3,4,5,6,7 bash scripts/study_select
     4096
 ```
 
+## 复核记忆路径、表示写入和端到端耗时（a140–149）
+
+下列命令按组独立运行，前一组退出后才使用相同显卡。st148_path 使用合并前已校验的 st141_path 和 st141_extra。
+
+```sh
+python -u scripts/queue_selective_scale.py --name a140_deploy --cases queries/0/0/amp --timed --repeats 3 \
+    --sample_seeds 17 --points dense/1/0 kv/1/0 t1_codes_first/1/0 t1_codeskv_first/1/0 \
+    a1_guided_codes_4096_first/1/f25 a1_guided_codesdistinct_4096_first/1/f25 \
+    a1_guided_codesmass_4096_first/1/f25 a1_guided_codeslow_4096_first/1/f25 \
+    a1_guided_codestree_4096_first/1/f25 a1_guided_codesalign_4096_first/1/f25 \
+    a1_guided_codeswide_4096_first/1/f25 a1_guided_codeslong_4096_first/1/f25 \
+    a1_guided_codeseager_4096_first/1/f25 a1_guided_codesalignidx_4096_first/1/f25 \
+    a1_guided_codesalign_4096_first/1/bp1250 a1_guided_codesalignidx_4096_first/1/bp1250 \
+    a1_guided_codeswide_4096_first/1/bp1250 a1_guided_codesalign_4096_first/1/f50 \
+    a1_guided_codesalignidx_4096_first/1/f50 a1_guided_codeswide_4096_first/1/f50 \
+    t1_codessample_first/1/bp1250 t1_codessample_first/1/f25 t1_codessample_first/1/f35 \
+    t1_codessample_first/1/f45 t1_codessample_first/1/f50 t1_codessample_first/1/f55 \
+    t1_codessample_first/1/f65 t1_codessample_first/1/f75 t1_codessample_first/1/f85 \
+    t1_codessample_first/1/f95
+python -u scripts/queue_selective_scale.py --name a140_resident --devices 0 1 2 --cases queries/0/0/amp \
+    --timed --preloaded --repeats 3 --sample_seeds 17 --points dense/1/0 kv/1/0 t1_codes_first/1/0 \
+    t1_codeskv_first/1/0 a1_guided_codesalign_4096_first/1/bp1250 a1_guided_codesalignidx_4096_first/1/bp1250 \
+    a1_guided_codesalign_4096_first/1/f25 a1_guided_codesalignidx_4096_first/1/f25 \
+    a1_guided_codesalign_4096_first/1/f50 a1_guided_codesalignidx_4096_first/1/f50 \
+    a1_guided_codesdistinct_4096_first/1/f25 t1_codessample_first/1/bp1250 t1_codessample_first/1/f25 \
+    t1_codessample_first/1/f35 t1_codessample_first/1/f45 t1_codessample_first/1/f50 \
+    t1_codessample_first/1/f55 t1_codessample_first/1/f65 t1_codessample_first/1/f75 \
+    t1_codessample_first/1/f85 t1_codessample_first/1/f95 t1_codesimpact_first/1/bp1250 \
+    t1_codesimpact_first/1/f25 t1_codesimpact_first/1/f35 t1_codesimpact_first/1/f45 \
+    t1_codesimpact_first/1/f50 t1_codesimpact_first/1/f55 t1_codesimpact_first/1/f65 \
+    t1_codesimpact_first/1/f75 t1_codesimpact_first/1/f85 t1_codesimpact_first/1/f95
+GPUS=1,2 bash scripts/profile_selective.sh a140_cost --caps 2048 0 --reps 3 --points t1_codes_first/1/0 \
+    a1_guided_codes_4096_first/1/f25 a1_guided_codesdistinct_4096_first/1/f25 \
+    a1_guided_codesalign_4096_first/1/f25 a1_guided_codeswide_4096_first/1/f25 \
+    a1_guided_codesalign_4096_first/1/bp1250 a1_guided_codesalign_4096_first/1/f50
+python -u scripts/queue_selective_scale.py --name a140_cached --devices 0 1 2 --cases tiny/0/64/amp \
+    small/0/2048/amp --timed --preloaded --repeats 3 --sample_seeds 17 --points kv/1/0 t1_codeskv_first/1/0 \
+    a1_guided_codesidx_4096_first/1/f25 a1_guided_codesalignidx_4096_first/1/bp1250 \
+    a1_guided_codesalignidx_4096_first/1/f25 a1_guided_codesalignidx_4096_first/1/f50
+RUNNER=study_selective_path GPUS=3,4,5,6,7 bash scripts/study_selective.sh a141_path --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_path GPUS=3,4,5,6,7 bash scripts/study_selective.sh a141_extra --profiles 1/4 1/8 1/2 \
+    --sample_seeds 312 873 901 902 903 904 905 906 907 908 --selectors floor --encoder first --balance_jobs \
+    --limit 4096
+RUNNER=study_selective_path GPUS=1,2 bash scripts/study_selective.sh a141_wide --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --budget wide
+RUNNER=study_selective_path GPUS=0,1,2 bash scripts/study_selective.sh a141_select --profiles 1/4 1/8 1/2 \
+    --sample_seeds 17 71 209 --selectors impact sample guided --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_contrast GPUS=3,4,5,6,7 bash scripts/study_selective.sh a142_contrast --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_contrast GPUS=3,4,5,6,7 bash scripts/study_selective.sh a142_axis --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --source axis
+RUNNER=study_selective_rank_codes GPUS=3,4,5,6,7 bash scripts/study_selective.sh a143_codes --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_intervention GPUS=3,4,5,6,7 bash scripts/study_selective.sh a144_write --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_intervention GPUS=3,4,5,6,7 bash scripts/study_selective.sh a144_gain --profiles 1/4 \
+    1/8 1/2 --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --gain 1.5
+RUNNER=study_selective_intervention GPUS=3,4,5,6,7 bash scripts/study_selective.sh a144_labels --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --target labels
+RUNNER=study_selective_intervention GPUS=3,4,5,6,7 bash scripts/study_selective.sh a144_posterior --profiles \
+    1/4 1/2 --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --target \
+    posterior
+RUNNER=study_selective_histogram GPUS=1,2 bash scripts/study_selective.sh a145b_histogram
+RUNNER=study_selective_tangent GPUS=3,4,5,6,7 bash scripts/study_selective.sh a146_move --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_tangent GPUS=3,4,5,6,7 bash scripts/study_selective.sh a146_local --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096 --local
+RUNNER=study_selective_tree_budget GPUS=3,4,5,6,7 bash scripts/study_selective.sh a147_budget --profiles 1/4 \
+    1/8 1/2 --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096
+RUNNER=study_selective_tree_budget GPUS=3,4,5,6,7 bash scripts/study_selective.sh a147_extra --profiles 1/4 \
+    1/8 1/2 --sample_seeds 312 873 901 902 903 904 905 906 907 908 --selectors floor --encoder first \
+    --balance_jobs --limit 4096
+python scripts/summarize_selective_path.py --runs st141_path st141_extra --out st148_path --selector floor \
+    --method both --vs subset input output wronginput wrongoutput wrongboth shallowboth shallowplain shallowN \
+    fullboth fullplain notree noreplay counts countsout
+RUNNER=study_selective_address GPUS=0,1,2 bash scripts/study_selective.sh a149_address --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors floor --encoder first --balance_jobs --limit 4096
+```
+
 ## 设备端变换、重复地址及定点树对照
 
 ```sh
