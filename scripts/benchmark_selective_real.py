@@ -60,8 +60,8 @@ DEVICE_FULL = {
 TILED.update({key: (1, "soft", key.rsplit("_", 1)[1], "pca", "random") for key in DEVICE_FULL})
 # N neural supports, plus the same posterior as a one-quarter active run.
 FULL_READOUT = {
-    f"t1_codesboth{suffix}_{encoder}": bool(suffix)
-    for suffix in ("", "fused") for encoder in PRECISIONS
+    f"t1_codes{reader}{suffix}_{encoder}": bool(suffix)
+    for reader in ("both", "fold") for suffix in ("", "fused") for encoder in PRECISIONS
 }
 TILED.update({key: (1, "soft", key.rsplit("_", 1)[1], "pca", "random") for key in FULL_READOUT})
 SUBSETS = {
@@ -146,6 +146,10 @@ ROW_MODES = {
 }
 ROW_MODES.update({"codesloofused" + suffix: ROW_MODES["codesloo" + (suffix or "both")]
                   for suffix in ("", "base", "shift")})
+ROW_MODES.update({
+    prefix + "fold" + suffix: ("wide", 0. if suffix == "base" else .5, "direct", 2048, "repeats")
+    for prefix in ("codes", "") for suffix in ("", "base", "shift", "plain", "fused")
+})
 # Official-view aliases allow the same algorithm in each ensemble member.
 # "cut" and "count" reuse the same K IDs and labels without any learned lookup.
 ROW_MODES.update({mode: ROW_MODES["codes" + mode] for mode in ("looboth", "looshift", "loobase", "loofused")})
@@ -155,11 +159,13 @@ BOTH_PRIORS = {
     "codesloofused", "codesloofusedbase", "codeslooboth", "codesloobase", "codesloolocal", "codesloolow", "codescrossboth",
 }
 BLENDED = BOTH_PRIORS | {
+    "codesfold", "codesfoldbase", "codesfoldfused", "fold", "foldbase", "foldfused",
     "codeslooblend",
     "codescrossblend", "codescrossbase", "codescrossmix", "codesmix",
     "codescrosslocal", "codescrossbare",
 }
 ADJUSTED = BLENDED | {"codescount", "count", "looshift", "codesloofusedshift", "codescrossshift", "codeslooshift"}
+ADJUSTED.update({"codesfoldshift", "foldshift"})
 ANCHOR_FLOOR.update({name: ("hybrid", spec[4], spec[2]) for name, spec in ROW_MODES.items()})
 ANCHOR_FLOOR.update({m + "idx": v for m, v in ANCHOR_FLOOR.items() if not m.endswith("raw")})
 ANCHORS = {
@@ -243,7 +249,8 @@ class _FullBlendControl(AnchorClassifier):
     @torch.no_grad()
     def fit(self, X, y):
         if (self.cache or self.feature_groups != "none" or self.row_gain or self.readout != "direct"
-                or self.cross_read != "loo" or self.prior_shift != "both" or self.blend != .25):
+                or (self.cross_read, self.prior_shift) not in (("loo", "both"), ("fold", True))
+                or self.blend != .25):
             raise ValueError("Use the uncached full predictor with a matched shallow output only")
         n, requested = len(y), self.active_rows
         try:
@@ -322,13 +329,16 @@ def _new(method: str, args: argparse.Namespace, seed: int):
         row_memory, gain, _, floor, _ = ROW_MODES.get(spec, ("none", .5, readout, floor, groups))
         if spec == "codesdualmemory":
             budget, replay, graph = "wide", True, True
+        reader = spec.removeprefix("codes")
         template = AnchorClassifier(
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
             readout=readout, cache="index" if mode.endswith("idx") else mode.endswith("kv"),
             feature_groups=groups, min_class_rows=floor, representation=representation,
             row_memory=row_memory, row_gain=gain,
-            fused_histogram=spec.removeprefix("codes").startswith("loofused"),
-            cross_read="loo" if spec.removeprefix("codes").startswith("loo") else spec.startswith("codescross"),
+            fused_histogram=reader.startswith(("loofused", "foldfused")),
+            cross_read="fold" if reader.startswith("fold") else "loo" if reader.startswith("loo") else (
+                spec.startswith("codescross")
+            ),
             prior_shift="both" if spec in BOTH_PRIORS else spec in ADJUSTED, blend=.25 if spec in BLENDED else 0.,
             preprocessing=next((m for m in ("codes", "device") if mode.startswith(m)), "official"),
             leaf_memory=budget, leaf_replay=replay, leaf_graph=graph,
@@ -342,10 +352,12 @@ def _new(method: str, args: argparse.Namespace, seed: int):
         groups, policy, encoder, geometry, thinning = TILED[method]
         common.pop("n_estimators")
         if method in FULL_READOUT:
+            folded = method.startswith("t1_codesfold")
             return _FullBlendControl(
                 model_path=OFFICIAL, active_rows=2**62, selection="sample", probe_rows=4096,
                 readout="direct", min_class_rows=2048, preprocessing="codes", encoder=encoder,
-                sample_seed=seed, row_memory="wide", row_gain=0., cross_read="loo", prior_shift="both",
+                sample_seed=seed, row_memory="wide", row_gain=0.,
+                cross_read="fold" if folded else "loo", prior_shift=True if folded else "both",
                 blend=.25, fused_histogram=FULL_READOUT[method], **common,
             )
         if method in DEVICE_FULL or method in DEVICE_SUBSETS:

@@ -15,6 +15,7 @@ from tabicl._model._anchor_cache import AnchorKV
 from tabicl._model._anchor_calibration import Calibration, RetrievalCalibration
 from tabicl._model._anchor_distinct import LEAF_BUDGETS, DistinctIndex, LeafMemory
 from tabicl._model._anchor_equality import EqualRows, equality_group
+from tabicl._model._anchor_fold import FoldPrior
 from tabicl._model._anchor_groups import GroupScale, RankGroups
 from tabicl._model._anchor_index import EvidenceIndex, WindowIndex
 from tabicl._model._anchor_metric import MAPS
@@ -134,13 +135,17 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         Scale the posterior innovation applied to both active rows and
         queries before ICL. A zero gain retains the shallow estimate as
         an output-only control with a posterior readout or a score blend.
-    cross_read : {False, True, "loo"}, default=False
+    cross_read : {False, True, "loo", "fold"}, default=False
         After fitting the shallow posterior on omitted records, restore
         its internal holdout and one half of K to each address book. Active
         rows look up the opposite half. Other rows average the two reads.
         Both active halves share a single deep context. With "loo" compile
         just one full address book, subtracting each row from its own votes.
-        The tree and metric are trained only on the omitted bank in both cases.
+        With "fold", fit the tree and metric on all omitted rows and use
+        one address book. Calibrate active scores by hiding one half of K
+        labels at a time. Fit a final readout on all K for the queries.
+        Use direct readout and a boolean prior_shift for this mode because
+        the shallow predictor already includes the full class prior.
     prior_shift : {False, True, "both"}, default=False
         Adjust direct logits by the log class-frequency ratio of full
         versus selected supports. With "both" also adjust the shallow logits
@@ -239,7 +244,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 or not isinstance(self.fused_histogram, bool)
                 or (self.fused_histogram and self.row_memory not in ("low", "wide", "deep"))
                 or self.row_memory not in ("none", "local", "low", "wide", "deep")
-                or (not isinstance(self.cross_read, bool) and self.cross_read != "loo")
+                or (not isinstance(self.cross_read, bool) and self.cross_read not in ("loo", "fold"))
+                or (self.cross_read == "fold" and (self.readout != "direct" or self.prior_shift == "both"))
                 or (not isinstance(self.prior_shift, bool) and self.prior_shift != "both")
                 or (self.prior_shift == "both" and not self.blend)
                 or not isinstance(self.blend, (float, int)) or not 0 <= self.blend <= 1
@@ -342,11 +348,17 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                     correction = self._prevalence(self.labels_) - self._prevalence(bank_y)
                     self.shallow_shift_ = correction - correction.mean()
                 budget = "none" if self.row_memory == "local" else self.row_memory
-                self.posterior_ = OmittedPrior.fit(
-                    bank_x, bank_y, engine.n_classes_, self.sample_seed, budget, steps=self.metric_steps,
-                    anchors=(self.support_[self.ids_], self.labels_[self.ids_]) if self.cross_read else None,
-                    leave_one_out=self.cross_read == "loo", fused_histogram=self.fused_histogram,
-                )
+                anchors = (self.support_[self.ids_], self.labels_[self.ids_]) if self.cross_read else None
+                if self.cross_read == "fold":
+                    self.posterior_ = FoldPrior.fit(
+                        bank_x, bank_y, engine.n_classes_, self.sample_seed, budget, self.metric_steps, anchors,
+                        fused_histogram=self.fused_histogram,
+                    )
+                else:
+                    self.posterior_ = OmittedPrior.fit(
+                        bank_x, bank_y, engine.n_classes_, self.sample_seed, budget, steps=self.metric_steps,
+                        anchors=anchors, leave_one_out=self.cross_read == "loo", fused_histogram=self.fused_histogram,
+                    )
             if self.readout == "hold":
                 # Reserve the same rows for the matched control but never execute them.
                 self.probes_ = self.probes_[:0].clone()

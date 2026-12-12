@@ -512,7 +512,7 @@ def test_posterior_recipe_options(monkeypatch, tiny):
 
 
 @pytest.mark.parametrize("gain, blend", [(.5, .25), (0., .25), (.5, 0.)])
-@pytest.mark.parametrize("address", [True, "loo"])
+@pytest.mark.parametrize("address", [True, "loo", "fold"])
 def test_cross_read_one_context_cache_and_shift(monkeypatch, tiny, gain, blend, address):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     from study_selective_anchor import DeepLedger
@@ -528,8 +528,8 @@ def test_cross_read_one_context_cache_and_shift(monkeypatch, tiny, gain, blend, 
     joint = clone(recipe).fit(x[:600], y)
     cached = clone(recipe).set_params(cache="index").fit(x[:600], y)
     assert not len(cached.probes_) and cached.cache_bytes_ > cached.kv_.storage_bytes
-    assert (joint.posterior_.companion is not None) == (address is True)
-    assert (joint.posterior_.exclusion is not None) == (address == "loo")
+    assert (getattr(joint.posterior_, "companion", None) is not None) == (address is True)
+    assert (getattr(joint.posterior_, "exclusion", None) is not None) == (address == "loo")
     ledger = DeepLedger(joint.engine_.model_.icl_predictor)
     prob, counts = ledger.measure(lambda: joint.predict_proba(x[600:]))
     assert counts["support"] == [149] * 2 and counts["query"] == [40] * 2
@@ -580,11 +580,13 @@ def test_direct_row_models_account_for_all_deep_rows(monkeypatch, tiny):
         model = scale._new(method, cfg, 17)
         assert model.readout == readout and model.row_gain == gain and model.min_class_rows == floor
         assert (model.cross_read == "loo") == mode.removeprefix("codes").startswith("loo")
-        assert model.fused_histogram == mode.removeprefix("codes").startswith("loofused")
+        assert (model.cross_read == "fold") == mode.removeprefix("codes").startswith("fold")
+        assert model.fused_histogram == mode.removeprefix("codes").startswith(("loofused", "foldfused"))
         assert (model.prior_shift == "both") == (mode in real.BOTH_PRIORS)
 
 
-def test_full_matched_readout(monkeypatch, tiny):
+@pytest.mark.parametrize("name,mode", [("both", "looboth"), ("fold", "fold")])
+def test_full_matched_readout(monkeypatch, tiny, name, mode):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     import benchmark_selective_scale as scale
     from study_selective_anchor import DeepLedger
@@ -598,8 +600,8 @@ def test_full_matched_readout(monkeypatch, tiny):
         model = scale._new(*scale._resolve(args, point, n, "fp32"), 17)
         return model.set_params(model_path=tiny, device="cpu", preprocessing="official").fit(x[:n], y)
 
-    full = recipe("t1_codesboth_fp32/1/0")
-    student = recipe("a1_sample_codeslooboth_4096_fp32/1/f25")
+    full = recipe(f"t1_codes{name}_fp32/1/0")
+    student = recipe(f"a1_sample_codes{mode}_4096_fp32/1/f25")
     raw = recipe("t1_codes_fp32/1/0")
     assert torch.equal(full.partition_, student.ids_) and torch.equal(full.ids_, raw.ids_)
     assert full.support_slots_ == full.unique_support_ == n and len(full.probes_) == 0
@@ -610,7 +612,8 @@ def test_full_matched_readout(monkeypatch, tiny):
     with torch.no_grad():
         original = raw._deep(query)
         _, scores = student._forward(query)
-        logits = .75 * original + .25 * (scores + student.shallow_shift_)
+        adjust = student.shallow_shift_ if name == "both" else 0.
+        logits = .75 * original + .25 * (scores + adjust)
         order = next(iter(full.engine_.ensemble_generator_.class_shuffles_.values()))[0]
         np.testing.assert_allclose(pred, logits.softmax(1).numpy()[:, order], atol=1e-5)
     assert full.cache_bytes_ > raw.cache_bytes_ and full.shift_ is None

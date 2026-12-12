@@ -30,6 +30,8 @@ CONFIG = ["point", "method", "views", "actual_views", "k", "contexts", "support_
 QUALITY = ["auc", "logloss", "acc", "brier", "ece"]
 TIMES = ["fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib", "cache_mib", "repeat_diff"]
 DIRECT = {
+    "codesfold", "codesfoldbase", "codesfoldshift", "codesfoldplain", "codesfoldfused",
+    "fold", "foldbase", "foldshift", "foldplain", "foldfused",
     "hold", "direct", "codesproject", "codesprojectfloor", "codesprojectlocal", "codesprojectonly",
     "codesprojectbase",
     "codescross", "codescrossshift", "codescrossblend", "codescrossbase",
