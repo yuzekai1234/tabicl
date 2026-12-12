@@ -67,7 +67,9 @@ def _forward(
     blocks = clf.model_.icl_predictor.tf_icl.blocks
     if len(blocks) != 12 or not len(probes):
         raise ValueError("Expected a twelve-block v2 checkpoint with probe rows")
-    handles = [blocks[0].register_forward_pre_hook(lambda block, args: save("start", args[0]))]
+    handles = [blocks[0].register_forward_pre_hook(
+        lambda block, args, kwargs: save("start", args[0] if args else kwargs["q"]), with_kwargs=True,
+    )]
     for step, name in ((2, "early"), (6, "mid"), (12, "late")):
         handles.append(blocks[step - 1].register_forward_hook(
             lambda block, args, out, name=name: save(name, out),

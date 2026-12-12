@@ -1,8 +1,10 @@
 """Self exclusion and residual values in probe-error retrieval."""
 
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 import torch
-from torch.nn import functional as F
 
 from tabicl._model._anchor_probe import ProbeMemory
 
@@ -41,3 +43,30 @@ def test_log_ratios_and_query_independence():
         torch.testing.assert_close(value[:1], single[tag])
     with pytest.raises(ValueError):
         bank.terms("test", query, (8, 4))
+
+
+def test_observed_layers_on_actual_keyword_query(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from study_selective_anchor import DeepLedger
+    from study_selective_probe import _forward
+    from tabicl._model._anchor_groups import RankGroups
+    from tabicl._model.inference_config import InferenceConfig
+    from tabicl._model.tabicl import TabICL
+
+    model = TabICL(max_classes=3, embed_dim=16, col_num_blocks=2, col_nhead=2, col_num_inds=8,
+                   row_num_blocks=1, row_nhead=2, row_num_cls=2, icl_num_blocks=12, icl_nhead=2).eval()
+    config = InferenceConfig()
+    config.update_from_dict({name: dict(device=torch.device("cpu"), use_amp=False, use_fa3=False)
+                             for name in ("COL_CONFIG", "ROW_CONFIG", "ICL_CONFIG")})
+    clf = SimpleNamespace(model_=model, n_classes_=3, inference_config_=config, softmax_temperature=.9)
+    x = torch.randn(79, 5)
+    y = torch.arange(72) % 3
+    ids, probes = torch.arange(16), torch.arange(16, 26)
+    rows = torch.cat((x[:26], x[72:]))
+    view = SimpleNamespace(clf=clf, y=y, precision="fp32")
+    source = RankGroups.fit(x[:72], y, 3, ids, probes, 17)
+    ledger = DeepLedger(model.icl_predictor)
+    predictions, costs, features = _forward(view, ids, probes, rows, source, ledger)
+    assert costs["query"] == [17] * 12 and costs["support"] == [16] * 12
+    assert predictions.shape == (17, 3) and set(features) == {"start", "early", "mid", "late"}
+    assert all(v.shape[0] == 17 for v in features.values())
