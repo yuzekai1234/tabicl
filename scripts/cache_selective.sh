@@ -12,6 +12,7 @@ OUT=/data/yzk/tableicl/graph_enc/$NAME
 LOG_DIR=/data/yzk/tabicl/logs/selective/cache_${NAME}_$START
 VAL=0
 PRECISION=${PRECISION:-fp32}
+SOURCE_NAME=${SOURCE_NAME:-}
 [[ $NAME =~ ^rars_[a-zA-Z0-9_-]+$ && $START =~ ^(0|[1-9][0-9]*)$ && $COUNT =~ ^[1-9][0-9]*$ ]] || exit 2
 [[ "$GPUS" =~ ^[0-7](,[0-7])*$ ]] || exit 2
 IFS=, read -r -a ids <<< "$GPUS"
@@ -37,4 +38,5 @@ torchrun \
     --file_start "$START" \
     --count "$COUNT" \
     --precision "$PRECISION" \
+    --source_name "$SOURCE_NAME" \
     --val_count "$VAL" > "$LOG_DIR/cache.log" 2>&1

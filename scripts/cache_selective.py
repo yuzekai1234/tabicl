@@ -59,22 +59,31 @@ def _encode(model: TabICL, prior: LoadPriorDataset, precision: str) -> dict:
     # The frozen *encoder* is sensitive to BF16 on this prior. Never infer
     # compute precision from the storage dtype of the row embeddings.
     with torch.autocast("cuda", dtype=torch.bfloat16, enabled=precision == "bf16"):
-        col = model.col_embedder(x, y_train=y_train, d=None, embed_with_test=False)
-        rows = model.row_interactor(col, d=None)
-        rows = rows.bfloat16() if precision == "bf16" else rows.half()
-        # Store pre-label rows so students can learn the label projection.
-        teacher = model.icl_predictor._icl_predictions(rows.float(), y_train)[:, n:].float().contiguous()
+        # Bound peak column and row attention memory on the longer Stage 2
+        # priors, retaining the original feature padding for each microbatch.
+        chunk = max(1, min(MICRO, 8192 // t))
+        states, targets = [], []
+        for part, labels in zip(x.split(chunk), y_train.split(chunk)):
+            col = model.col_embedder(part, y_train=labels, d=None, embed_with_test=False)
+            h = model.row_interactor(col, d=None)
+            del col
+            h = h.bfloat16() if precision == "bf16" else h.half()
+            # Store pre-label rows so students can learn the label projection.
+            teacher = model.icl_predictor._icl_predictions(h.float(), labels)[:, n:].float().contiguous()
+            states.append(h)
+            targets.append(teacher)
+        rows, teacher = torch.cat(states), torch.cat(targets)
     if not torch.isfinite(rows).all() or not torch.isfinite(teacher).all():
         raise ValueError("Non-finite teacher targets")
     return {"rows": rows.cpu(), "y": y.clone(), "n": n, "teacher": teacher.cpu()}
 
 
 def _write_split(
-    model: TabICL, sha: str, output: Path, split: str, start: int, count: int, precision: str
+    model: TabICL, sha: str, output: Path, split: str, start: int, count: int, precision: str, source_name: str
 ) -> None:
     """Each worker owns disjoint file IDs. No writer replaces a previous file."""
     rank, world = int(os.environ["RANK"]), int(os.environ["WORLD_SIZE"])
-    source = SOURCE / SOURCE_NAMES[split]
+    source = SOURCE / source_name / split if source_name else SOURCE / SOURCE_NAMES[split]
     prior = LoadPriorDataset(
         data_dir=source, batch_size=MICRO, ddp_world_size=world, ddp_rank=rank,
         start_from=start, timeout=0, delete_after_load=False,
@@ -111,7 +120,10 @@ def main() -> None:
     parser.add_argument("--count", type=int, required=True)
     parser.add_argument("--val_count", type=int, default=0)
     parser.add_argument("--precision", choices=("fp32", "bf16"), default="fp32")
+    parser.add_argument("--source_name", default="", help="Alternative rars_ prior containing train/val subdirectories")
     args = parser.parse_args()
+    if args.source_name and (not args.source_name.startswith("rars_") or Path(args.source_name).name != args.source_name):
+        parser.error("Expected a single rars_ prior directory")
     if (min(args.start, args.val_count) < 0 or args.count < 1 or args.start + args.count > 10000
             or args.val_count > 50 or not args.name.startswith("rars_") or Path(args.name).name != args.name):
         parser.error("Expected a valid prior range and rars_ prefixed single directory name")
@@ -124,9 +136,12 @@ def main() -> None:
             reference = json.load(fp)
         if reference["sha256"] != sha or reference.get("precision", "bf16") != args.precision:
             raise ValueError("Cannot mix teacher checkpoints or compute precisions within a row cache")
+        source = SOURCE / args.source_name / "train" if args.source_name else SOURCE / SOURCE_NAMES["train"]
+        if Path(reference["source"]) != source:
+            raise ValueError("Cannot mix priors in a cache")
     if args.val_count:
-        _write_split(model, sha, out, "val", 0, args.val_count, args.precision)
-    _write_split(model, sha, out, "train", args.start, args.count, args.precision)
+        _write_split(model, sha, out, "val", 0, args.val_count, args.precision, args.source_name)
+    _write_split(model, sha, out, "train", args.start, args.count, args.precision, args.source_name)
 
 
 if __name__ == "__main__":
