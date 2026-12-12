@@ -140,7 +140,12 @@ ROW_MODES = {
 }
 ROW_MODES.update({"codesloofused" + suffix: ROW_MODES["codesloo" + (suffix or "both")]
                   for suffix in ("", "base", "shift")})
+# Official-view aliases allow the same algorithm in each ensemble member.
+# "cut" and "count" reuse the same K IDs and labels without any learned lookup.
+ROW_MODES.update({mode: ROW_MODES["codes" + mode] for mode in ("looboth", "looshift", "loobase", "loofused")})
+ROW_MODES.update({mode: ("none", 0., "direct", 2048, "none") for mode in ("codescut", "codescount", "cut", "count")})
 BOTH_PRIORS = {
+    "looboth", "loobase", "loofused",
     "codesloofused", "codesloofusedbase", "codeslooboth", "codesloobase", "codesloolocal", "codesloolow", "codescrossboth",
 }
 BLENDED = BOTH_PRIORS | {
@@ -148,7 +153,7 @@ BLENDED = BOTH_PRIORS | {
     "codescrossblend", "codescrossbase", "codescrossmix", "codesmix",
     "codescrosslocal", "codescrossbare",
 }
-ADJUSTED = BLENDED | {"codesloofusedshift", "codescrossshift", "codeslooshift"}
+ADJUSTED = BLENDED | {"codescount", "count", "looshift", "codesloofusedshift", "codescrossshift", "codeslooshift"}
 ANCHOR_FLOOR.update({name: ("hybrid", spec[4], spec[2]) for name, spec in ROW_MODES.items()})
 ANCHOR_FLOOR.update({m + "idx": v for m, v in ANCHOR_FLOOR.items() if not m.endswith("raw")})
 ANCHORS = {
@@ -277,8 +282,9 @@ def _new(method: str, args: argparse.Namespace, seed: int):
             model_path=OFFICIAL, active_rows=args.k, selection=selection, probe_rows=limit,
             readout=readout, cache="index" if mode.endswith("idx") else mode.endswith("kv"),
             feature_groups=groups, min_class_rows=floor, representation=representation,
-            row_memory=row_memory, row_gain=gain, fused_histogram=spec.startswith("codesloofused"),
-            cross_read="loo" if spec.startswith("codesloo") else spec.startswith("codescross"),
+            row_memory=row_memory, row_gain=gain,
+            fused_histogram=spec.removeprefix("codes").startswith("loofused"),
+            cross_read="loo" if spec.removeprefix("codes").startswith("loo") else spec.startswith("codescross"),
             prior_shift="both" if spec in BOTH_PRIORS else spec in ADJUSTED, blend=.25 if spec in BLENDED else 0.,
             preprocessing=next((m for m in ("codes", "device") if mode.startswith(m)), "official"),
             leaf_memory=budget, leaf_replay=replay, leaf_graph=graph,

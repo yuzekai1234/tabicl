@@ -36,6 +36,8 @@ DIRECT = {
     "codescrossfree", "codescrossmix", "codesmix", "codescrosslocal",
     "codescrossbare", "codescrossboth", "codesloo", "codeslooshift", "codeslooblend",
     "codeslooboth", "codesloobase", "codesloolocal", "codesloolow",
+    "codesloofused", "codesloofusedshift", "codesloofusedbase", "codescut", "codescount",
+    "looboth", "looshift", "loobase", "loofused", "cut", "count",
 }
 
 

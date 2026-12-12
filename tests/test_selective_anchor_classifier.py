@@ -579,5 +579,6 @@ def test_direct_row_models_account_for_all_deep_rows(monkeypatch, tiny):
         method, cfg = scale._resolve(args, f"a1_guided_{mode}_4096_first/1/f25", 31287, "amp")
         model = scale._new(method, cfg, 17)
         assert model.readout == readout and model.row_gain == gain and model.min_class_rows == floor
-        assert (model.cross_read == "loo") == mode.startswith("codesloo")
+        assert (model.cross_read == "loo") == mode.removeprefix("codes").startswith("loo")
+        assert model.fused_histogram == mode.removeprefix("codes").startswith("loofused")
         assert (model.prior_shift == "both") == (mode in real.BOTH_PRIORS)

@@ -86,3 +86,34 @@ def test_budget_resolution(prefix, policy, monkeypatch, data):
     assert model.n_estimators == 4 and model.sampling == policy and model.estimator.active_rows == 5001
     full = scale._new(*scale._resolve(args, "av_first/4/0", 20001, "amp"), 11)
     assert full.n_estimators == 4 and full.estimator.active_rows > 20001
+
+# ---- No probe slots in a view with a paired posterior
+@pytest.mark.parametrize("policy", ["shared", "independent"])
+def test_posterior_ensemble(data, policy, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from study_selective_anchor import DeepLedger
+
+    path, x, y = data
+    template = AnchorClassifier(
+        path, active_rows=60, selection="sample", probe_rows=30, feature_groups="repeats",
+        readout="direct", row_memory="low", prior_shift="both", cross_read="loo", blend=.25,
+        min_class_rows=2048, device="cpu",
+    )
+    clf = AnchorEnsembleClassifier(template, 2, policy).fit(x[:390], y)
+    assert clf.n_contexts_ == 2 and clf.support_slots_ == 120 and not len(clf.probes_)
+    assert 60 <= clf.unique_support_ <= (60 if policy == "shared" else 120)
+    trace = DeepLedger(clf.engine_.model_.icl_predictor)
+    pred, cost = trace.measure(lambda: clf.predict_proba(x[390:]))
+    assert cost["support"] == [120, 120] and cost["calls"] == [2, 2]
+    assert cost["query"] == [36, 36]
+    prep = clf.engine_.ensemble_generator_
+    inputs = prep.transform(clf.engine_.X_encoder_.transform(x[390:]), mode="test")
+    ref = []
+    for key, offset, member in clf.members_:
+        query = member._tensor(inputs[key][0][offset])
+        deep, shallow = member._forward(query)
+        mixed = .75 * (deep + member.shift_) + .25 * (shallow + member.shallow_shift_)
+        ref.append(mixed[:, prep.class_shuffles_[key][offset]])
+    np.testing.assert_allclose(pred, torch.stack(ref).mean(0).softmax(1).numpy(), atol=1e-6)
+    cached = clone(clf).set_params(estimator__cache="index").fit(x[:390], y)
+    np.testing.assert_allclose(pred, cached.predict_proba(x[390:]), atol=5e-5)

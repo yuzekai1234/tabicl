@@ -114,7 +114,7 @@ class AnchorEnsembleClassifier(ClassifierMixin, BaseEstimator):
         outputs = []
         for key, offset, model in self.members_:
             query = model._tensor(views[key][0][offset])
-            scores = model._correct(query, model._deep(query))
+            scores = model._correct(query, *model._forward(query))
             outputs.append(scores[:, prep.class_shuffles_[key][offset]])
         return torch.stack(outputs).mean(0).softmax(1).cpu().numpy()
 
