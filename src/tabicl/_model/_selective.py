@@ -41,23 +41,30 @@ class RowMemory:
     query: Tensor
     labels: Tensor
     n_classes: int
+    query_keys: Tensor | None = None
 
     @classmethod
-    def encode(cls, model: TabICL, x: Tensor, y: Tensor, config, n_classes: int) -> RowMemory:
+    def encode(
+        cls, model: TabICL, x: Tensor, y: Tensor, config, n_classes: int, query_keys: bool = False
+    ) -> RowMemory:
         """Encode support then queries with training-only column attention."""
         if model.training or x.ndim != 2 or y.ndim != 1 or not 0 < len(y) < len(x):
             raise ValueError("Expected an eval model and one nonempty support/query table.")
         if not 2 <= n_classes <= model.max_classes:
             raise ValueError("Selective classification requires a native 2..max_classes task.")
+        # A duplicate of each support row on the *query* side keeps the global
+        # target-aware column summary, without directly embedding its own label.
+        # Appending it after the real queries leaves all KV inputs unchanged.
+        inputs = torch.cat((x, x[: len(y)])) if query_keys else x
         columns = model.col_embedder(
-            x[None], y_train=y[None], embed_with_test=False, mgr_config=config.COL_CONFIG
+            inputs[None], y_train=y[None], embed_with_test=False, mgr_config=config.COL_CONFIG
         )
         rows = model.row_interactor(columns, mgr_config=config.ROW_CONFIG)[0].to(x.device)
-        keys, query = rows[: len(y)], rows[len(y) :]
+        keys, query = rows[: len(y)], rows[len(y) : len(x)]
         # Match the ICL manager's autocast during label projection as well as attention.
         with torch.autocast(x.device.type, enabled=config.ICL_CONFIG.use_amp):
             support = model.icl_predictor.prepare_repr_cache(keys.clone()[None], y[None])[0]
-        return cls(keys, support, query, y.long(), n_classes)
+        return cls(keys, support, query, y.long(), n_classes, rows[len(x) :] if query_keys else None)
 
 
 def stratified_indices(labels: Tensor, k: int, seed: int) -> Tensor:
@@ -80,10 +87,8 @@ def stratified_indices(labels: Tensor, k: int, seed: int) -> Tensor:
 def read_context(predictor: ICLearning, support: Tensor, query: Tensor, n_classes: int) -> Tensor:
     """Return raw query logits for a batch of equally sized contexts with labels already injected."""
     k = support.shape[1]
-    states = predictor.tf_icl(torch.cat((support, query), dim=1), train_size=k)[:, k:]
-    if predictor.norm_first:
-        states = predictor.ln(states)
-    return predictor.decoder(states)[..., :n_classes].float()
+    logits = predictor._icl_predictions_repr_cache(torch.cat((support, query), dim=1), k)
+    return logits[:, k:, :n_classes].float()
 
 
 def read_neighbors(
@@ -102,14 +107,19 @@ def read_neighbors(
     return torch.cat(parts)
 
 
-def cosine_neighbors(keys: Tensor, query: Tensor, k: int) -> Tensor:
+def cosine_neighbors(keys: Tensor, query: Tensor, k: int, anchors: Tensor | None = None) -> Tensor:
     """Retrieve per-query neighbors without materializing unbounded Q × N scores."""
     with torch.autocast(device_type=keys.device.type, enabled=False):
         targets = F.normalize(keys.float(), dim=-1).T
         chunk = max(1, 2**23 // len(keys))
-        return torch.cat(
-            [(F.normalize(q.float(), dim=-1) @ targets).topk(k, sorted=False).indices for q in query.split(chunk)]
-        )
+        parts = []
+        for q in query.split(chunk):
+            similarities = F.normalize(q.float(), dim=-1) @ targets
+            if anchors is not None:
+                # Include each anchor once. Remaining slots are nearest non-anchors.
+                similarities[:, anchors] = torch.inf
+            parts.append(similarities.topk(k, sorted=False).indices)
+        return torch.cat(parts)
 
 
 def predict_rows(
@@ -128,8 +138,17 @@ def predict_rows(
     if method == "shared":
         idx = stratified_indices(memory.labels, k, seed)
         return read_context(predictor, memory.support[idx][None], memory.query[None], memory.n_classes)[0]
-    if method in ("cosine", "baked"):
-        keys = memory.keys if method == "cosine" else memory.support
-        idx = cosine_neighbors(keys, memory.query, k)
+    if method in ("cosine", "baked", "dual", "mixed", "dual_mixed"):
+        keys = memory.keys
+        if method == "baked":
+            keys = memory.support
+        if method.startswith("dual"):
+            if memory.query_keys is None:
+                raise ValueError("Missing query-side support keys")
+            keys = memory.query_keys
+        anchors = None
+        if method.endswith("mixed"):
+            anchors = stratified_indices(memory.labels, max(1, k // 4), seed)
+        idx = cosine_neighbors(keys, memory.query, k, anchors)
         return read_neighbors(predictor, memory, idx, batch_tokens)
     raise ValueError(f"Unknown method {method!r}")

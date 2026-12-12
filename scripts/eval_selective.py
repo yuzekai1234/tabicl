@@ -33,7 +33,7 @@ from tabicl._model import _selective as sel
 DATA = Path("/data/yzk/tableicl")
 OFFICIAL = DATA / "checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
 RESULTS = Path("/data/yzk/tabicl/results/selective")
-METHODS = ["full", "subset", "shared", "cosine", "baked"]
+METHODS = ["full", "subset", "shared", "cosine", "baked", "mixed", "dual", "dual_mixed"]
 
 
 # ---- Clock and run identity
@@ -65,14 +65,14 @@ def _subset(
     )
 
 
-@torch.inference_mode()
+@torch.no_grad()
 def _predict(
     clf: TabICLClassifier,
     x_test: pd.DataFrame,
     args: argparse.Namespace,
     seed: int,
 ) -> tuple[dict, dict, dict]:
-    """Run every method on identical preprocessing, support rows and query rows."""
+    """Match sklearn's no_grad mode. inference_mode changes CUDA AMP rounding in the column encoder."""
     started = _clock()
     x_test = clf.X_encoder_.transform(x_test)
     generator = clf.ensemble_generator_
@@ -89,7 +89,10 @@ def _predict(
             y = torch.as_tensor(y_view, device=clf.device_, dtype=torch.float32)
             n_views += 1
             start = _clock()
-            memory = sel.RowMemory.encode(clf.model_, x, y, clf.inference_config_, clf.n_classes_)
+            memory = sel.RowMemory.encode(
+                clf.model_, x, y, clf.inference_config_, clf.n_classes_,
+                query_keys=any(m.startswith("dual") for m in args.methods),
+            )
             encoding += _clock() - start
             for task in tasks:
                 if task in errors:

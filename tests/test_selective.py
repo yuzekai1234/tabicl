@@ -53,3 +53,16 @@ def test_local_is_inductive_and_preserves_all_classes(case):
         assert actual.shape == (len(m.query), 3)
         torch.testing.assert_close(actual, expected)
     torch.testing.assert_close(m.support, before)
+
+
+def test_anchors_and_query_side_keys(case):
+    """Anchors count toward K even when a query would already retrieve them."""
+    p, m = case
+    m.query_keys = m.keys.flip(0)
+    anchors = stratified_indices(m.labels, 3, 7)
+    ids = cosine_neighbors(m.query_keys, m.query, 12, anchors)
+    for group in ids:
+        assert len(group.unique()) == 12
+        assert torch.isin(anchors, group).all()
+    expected = read_context(p, m.support[ids], m.query[:, None], m.n_classes)
+    torch.testing.assert_close(predict_rows(p, m, "dual_mixed", 12, 7), expected[:, 0])
