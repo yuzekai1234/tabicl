@@ -39,17 +39,25 @@ ARMS["t1_codesfold_first/1/0"] = ("fullblend", "1/4")
 MATCH = [*trace.MASK, "row_key", "arm", *scale.SHAPE]
 
 
-def _reconcile(measured: pd.DataFrame, pairs: pd.DataFrame) -> pd.DataFrame:
+def _arms(reader: str) -> dict[str, tuple[str, str]]:
+    if reader not in ("fold", "paired"):
+        raise ValueError("Use folded K calibration")
+    # The full control has no write. Its readout is identical under both rules.
+    return {key.replace("sample_codesfold", "sample_codes" + reader): arm for key, arm in ARMS.items()}
+
+
+def _reconcile(measured: pd.DataFrame, pairs: pd.DataFrame, reader: str = "fold") -> pd.DataFrame:
     """Validate identities at the split level and report gaps in their natural units."""
-    expected = set(ARMS) | {BASE}
+    arms = _arms(reader)
+    expected = set(arms) | {BASE}
     wall = measured[measured.point.isin(expected)].copy()
     if (wall.empty or set(wall.precision) != {"amp"} or wall.duplicated(scale.KEYS + ["point"]).any()
             or not wall.groupby(scale.KEYS).size().eq(len(expected)).all()):
         raise ValueError("Need every registered operating point on the same inputs")
     baseline = wall[wall.point == BASE].set_index(scale.KEYS)[scale.QUALITY].add_prefix("full_")
     wall = wall[wall.point != BASE].join(baseline, on=scale.KEYS, validate="many_to_one")
-    wall["arm"] = wall.point.map(lambda s: ARMS[s][0])
-    wall["profile"] = wall.point.map(lambda s: ARMS[s][1])
+    wall["arm"] = wall.point.map(lambda s: arms[s][0])
+    wall["profile"] = wall.point.map(lambda s: arms[s][1])
     causal = pairs[(pairs.reference == "dense") & pairs.point.isin(wall.arm)].rename(columns={"point": "arm"})
     keep = MATCH + ["active_sha", "selected", "updates", "query_updates", "summaries", "k"]
     keep += scale.QUALITY + ["ref_" + s for s in scale.QUALITY]
@@ -74,7 +82,7 @@ def _reconcile(measured: pd.DataFrame, pairs: pd.DataFrame) -> pd.DataFrame:
 def _evaluate(native: str, runs: list[str]) -> tuple[pd.DataFrame, dict]:
     raw, meta = trace._read(native)
     settings = meta["args"]
-    if (settings["reader"] != "fold" or settings["memory"] != "wide" or settings["encoder"] != "first"
+    if (settings["reader"] not in ("fold", "paired") or settings["memory"] != "wide" or settings["encoder"] != "first"
             or settings["selectors"] != ["sample"] or set(settings["profiles"]) != set(PROFILES.values())):
         raise ValueError("Requires the single-view three-budget fold study")
     causal = trace._paired(raw, settings)
@@ -98,7 +106,7 @@ def _evaluate(native: str, runs: list[str]) -> tuple[pd.DataFrame, dict]:
     actual = data[key].drop_duplicates().sort_values(key, ignore_index=True)
     if not expected.equals(actual):
         raise ValueError("Unmatched split coverage")
-    return _reconcile(data, causal), dict(trace=meta, timing=configs)
+    return _reconcile(data, causal, settings["reader"]), dict(trace=meta, timing=configs)
 
 
 def main() -> None:

@@ -56,3 +56,13 @@ def test_missing_or_repeated_policy_rejected():
     for damaged in (wall.iloc[1:], pd.concat((wall, wall.iloc[:1]))):
         with pytest.raises(ValueError, match="operating point"):
             audit._reconcile(damaged, trace)
+
+
+def test_identical_readout_for_paired_write():
+    wall, trace = _grid()
+    wall["point"] = wall.point.str.replace("sample_codesfold", "sample_codespaired", regex=False)
+    with pytest.raises(ValueError, match="operating point"):
+        audit._reconcile(wall, trace)
+    result = audit._reconcile(wall, trace, "paired")
+    assert result.query_updates.eq(60000).all()
+    assert result.loc[result.arm == "fullblend", "point"].item() == "t1_codesfold_first/1/0"

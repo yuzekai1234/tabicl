@@ -10,6 +10,7 @@ when shuffling omitted labels, preserving every count and the true K labels.
 The full+blend control uses the original N-row logits and the same prior.
 All controls are standalone inference paths for layer accounting only.
 Use --reader fold for the cross-fitted K readout instead of holding out R.
+Use --reader paired to isolate each K fold's write projection as well.
 Use --memory local to exclude the shallow trees for the whole study.
 """
 
@@ -28,7 +29,6 @@ import study_selective_fair as fair
 from study_selective_label_source import _verify
 from tabicl._model._anchor_memory import _complement
 from tabicl._model._anchor_policy import AnchorPlan
-from tabicl._model._anchor_posterior import RowMessage
 from tabicl._model._selective import read_context
 from tabicl._model._tiled_context import tiled_rows
 from tabicl.selective import AnchorClassifier
@@ -137,7 +137,7 @@ def _methods(
     yield "subset", baseline, cost
     yield "count", baseline + student.shift_, cost
     yield "only", student._correct(query, baseline, prior), cost
-    result, cost = predict(bare, RowMessage(message.scores, k, .5)(bare))
+    result, cost = predict(bare, message(bare))
     yield "barewrite", result, cost
     yield "baredual", student._correct(query, result, prior), cost
     del bare
@@ -171,7 +171,7 @@ def main() -> None:
     parser = anchor.parser(POINTS)
     parser.set_defaults(selectors=["sample"], encoder="first")
     parser.add_argument("--limit", type=int, default=4096)
-    parser.add_argument("--reader", choices=("loo", "fold"), default="loo")
+    parser.add_argument("--reader", choices=("loo", "fold", "paired"), default="loo")
     parser.add_argument("--memory", choices=("wide", "local"), default="wide")
     args = parser.parse_args()
     if args.summary:
