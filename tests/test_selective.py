@@ -1,0 +1,55 @@
+"""Regression checks for classification memory and support retrieval (run on the server)."""
+
+import pytest
+import torch
+
+from tabicl._model._selective import RowMemory, cosine_neighbors, predict_rows, read_context, stratified_indices
+from tabicl._model.learning import ICLearning
+
+
+@pytest.fixture
+def case():
+    """Return a small untrained head and one fixed table."""
+    torch.manual_seed(203)
+    predictor = ICLearning(
+        max_classes=5, out_dim=5, d_model=16, num_blocks=2, nhead=2,
+        dim_feedforward=32, zero_init=False, ssmax=True,
+    ).eval()
+    keys, query = torch.randn(21, 16), torch.randn(7, 16)
+    y = torch.tensor([0] * 14 + [1] * 6 + [2])
+    support = predictor.prepare_repr_cache(keys[None].clone(), y[None])[0]
+    return predictor, RowMemory(keys, support, query, y, 3)
+
+
+@pytest.mark.parametrize("k", [1, 2, 3, 7, 11, 19, 21])
+def test_stratified_budget(case, k):
+    """The sampling budget is exact, with coverage whenever possible."""
+    _, m = case
+    ids = stratified_indices(m.labels, k, 10)
+    assert len(ids) == len(ids.unique()) == k
+    if k >= m.n_classes:
+        assert len(m.labels[ids].unique()) == m.n_classes
+    assert torch.equal(ids, stratified_indices(m.labels, k, 10))
+
+
+def test_full_matches_label_injection_once(case):
+    """Class shuffling and selection must never cause a second label addition."""
+    p, m = case
+    dense = p._icl_predictions(torch.cat((m.keys, m.query))[None], m.labels[None])[0, len(m.keys):, :3]
+    for method in ("full", "shared", "cosine", "baked"):
+        torch.testing.assert_close(predict_rows(p, m, method, len(m.keys), 1), dense)
+
+
+def test_local_is_inductive_and_preserves_all_classes(case):
+    """Independent queries may lack a class in their neighbors, but output width stays fixed."""
+    p, m = case
+    ids = cosine_neighbors(m.keys, m.query, 2)
+    expected = torch.cat([
+        read_context(p, m.support[ix][None], q[None, None], 3)[0] for ix, q in zip(ids, m.query)
+    ])
+    before = m.support.clone()
+    for batch_tokens in (3, 10, 1024):
+        actual = predict_rows(p, m, "cosine", 2, 0, batch_tokens)
+        assert actual.shape == (len(m.query), 3)
+        torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(m.support, before)

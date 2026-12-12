@@ -1,0 +1,239 @@
+"""Paired, frozen-checkpoint evaluation of selective TabICL on A800-80G-8.
+
+Usage from the deployed project root (one process per GPU, use a fresh run name):
+    python scripts/eval_selective.py --name dev01 --suite val --ks 128 512 \
+        --methods full subset shared cosine baked --max_train 8192 --max_test 128
+    python scripts/eval_selective.py --name smoke01 --datasets adaprior --check --max_test 8
+
+"subset" keeps preprocessing fixed but recomputes the column encoder from S.
+"shared" uses exactly S with full-table column statistics. The logged compute times
+are exploratory, as the encoder is shared and methods run sequentially. Measure
+systems performance separately after warmup. No test labels reach the predictor.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import time
+import traceback
+import warnings
+
+import numpy as np
+import pandas as pd
+import torch
+from torch import Tensor
+
+import eval_clf as bench
+from tabicl import TabICLClassifier
+from tabicl._model import _selective as sel
+
+DATA = Path("/data/yzk/tableicl")
+OFFICIAL = DATA / "checkpoints/official/tabicl-classifier-v2-20260212.ckpt"
+RESULTS = Path("/data/yzk/tabicl/results/selective")
+METHODS = ["full", "subset", "shared", "cosine", "baked"]
+
+
+# ---- Clock and run identity
+def _clock() -> float:
+    torch.cuda.synchronize()
+    return time.perf_counter()
+
+
+def _record_config(args: argparse.Namespace, out: Path) -> None:
+    files = [Path(__file__), Path(sel.__file__), Path(bench.__file__), args.ckpt]
+    info = {
+        "args": vars(args),
+        "torch": torch.__version__,
+        "gpu": torch.cuda.get_device_name(),
+        "sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files},
+    }
+    target = out.with_suffix(".json")
+    with target.open("x", encoding="utf8") as fp:
+        json.dump(info, fp, indent=2, default=str)
+
+
+# ---- One table, matched views and supports
+def _subset(
+    clf: TabICLClassifier, x: Tensor, y: Tensor, memory: sel.RowMemory, k: int, seed: int
+) -> sel.RowMemory:
+    idx = sel.stratified_indices(memory.labels, k, seed)
+    return sel.RowMemory.encode(
+        clf.model_, torch.cat((x[idx], x[len(y) :])), y[idx], clf.inference_config_, clf.n_classes_
+    )
+
+
+@torch.inference_mode()
+def _predict(
+    clf: TabICLClassifier,
+    x_test: pd.DataFrame,
+    args: argparse.Namespace,
+    seed: int,
+) -> tuple[dict, dict, dict]:
+    """Run every method on identical preprocessing, support rows and query rows."""
+    started = _clock()
+    x_test = clf.X_encoder_.transform(x_test)
+    generator = clf.ensemble_generator_
+    transformed = generator.transform(x_test, mode="both")
+    prep = _clock() - started
+    tasks = [(m, k) for m in args.methods for k in ([0] if m == "full" else args.ks)]
+    outputs = {task: [] for task in tasks}
+    elapsed = dict.fromkeys(tasks, 0.0)
+    errors = {}
+    encoding, n_views = 0.0, 0
+    for key, (xs, ys) in transformed.items():
+        for x_view, y_view, shuffle in zip(xs, ys, generator.class_shuffles_[key]):
+            x = torch.as_tensor(x_view, device=clf.device_, dtype=torch.float32)
+            y = torch.as_tensor(y_view, device=clf.device_, dtype=torch.float32)
+            n_views += 1
+            start = _clock()
+            memory = sel.RowMemory.encode(clf.model_, x, y, clf.inference_config_, clf.n_classes_)
+            encoding += _clock() - start
+            for task in tasks:
+                if task in errors:
+                    continue
+                method, k = task
+                try:
+                    start = _clock()
+                    chosen = memory
+                    if method == "subset" and k < len(y):
+                        chosen = _subset(clf, x, y, memory, k, seed)
+                    with torch.autocast("cuda", enabled=args.amp):
+                        pred = sel.predict_rows(
+                            clf.model_.icl_predictor, chosen, "full" if method == "subset" else method,
+                            max(k, 1), seed, args.batch_tokens,
+                        )
+                    elapsed[task] += _clock() - start
+                    out = pred.cpu().numpy()[:, shuffle]
+                    if not np.isfinite(out).all():
+                        raise ValueError("nonfinite logits")
+                    outputs[task].append(out)
+                    del pred, chosen
+                except Exception as exc:
+                    traceback.print_exc()
+                    errors[task] = f"{type(exc).__name__}: {exc}"[:350]
+                    torch.cuda.empty_cache()
+            del memory
+
+    if not n_views:
+        raise RuntimeError("No estimator views.")
+    overhead = dict(prep_sec=prep, encode_sec=encoding, views=n_views)
+    probabilities = {}
+    for task in outputs:
+        if task not in errors:
+            logits = np.mean(outputs[task], axis=0)
+            p = clf.softmax(logits, axis=-1, temperature=clf.softmax_temperature)
+            probabilities[task] = p / p.sum(axis=-1, keepdims=True)
+    return probabilities, {task: dict(overhead, read_sec=t) for task, t in elapsed.items()}, errors
+
+
+def _evaluate(args: argparse.Namespace, out: Path) -> None:
+    keep = args.datasets.split(",") if args.datasets else None
+    index = 0
+    for name, split, xtr, ytr, xte, yte in bench.SUITES[args.suite](args):
+        if keep and name not in keep:
+            continue
+        if args.first_fold and str(split) not in ("0", "r0f0"):
+            continue
+        if len(ytr) < args.min_train or (args.max_features and xtr.shape[1] > args.max_features):
+            continue
+        if not 2 <= len(np.unique(ytr)) <= 10:
+            continue
+        index += 1
+        if (index - 1) % args.shards != args.shard:
+            continue
+        started = _clock()
+        classes = np.unique(np.concatenate((ytr, yte)))
+        seed = bench._seed(name, split, args.sample_seed)
+        base = dict(
+            suite=args.suite, dataset=name, split=split, n_train=len(ytr), n_test=len(yte),
+            n_feat=xtr.shape[1], n_class=len(classes), sample_seed=args.sample_seed,
+        )
+        print(f"{name} {split}: {len(ytr)}+{len(yte)} x {xtr.shape[1]}", flush=True)
+        records = []
+        try:
+            clf = TabICLClassifier(
+                model_path=args.ckpt,
+                allow_auto_download=False,
+                n_estimators=args.n_estimators,
+                device="cuda:0",
+                random_state=args.seed,
+                use_amp=args.amp,
+                use_fa3=False,
+            )
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                clf.fit(xtr, ytr)
+                fit_sec = _clock() - started
+                proba, times, errors = _predict(clf, xte, args, seed)
+                if args.check:
+                    diff = np.max(np.abs(clf.predict_proba(xte) - proba["full", 0]))
+                    print(f"  full vs sklearn max abs diff={diff:.8g}", flush=True)
+                    if not diff <= (0.005 if args.amp else 0.0001):
+                        raise AssertionError(f"Full-context parity failed: {diff}")
+            for (method, k), steps in times.items():
+                err = errors.get((method, k), "")
+                metrics = {} if err else bench.metrics(yte, clf.classes_, proba[method, k], classes)
+                records.append(dict(base, method=method, k=k, fit_sec=fit_sec, **steps, **metrics, error=err))
+            del clf
+        except Exception as exc:
+            if args.check:
+                raise
+            traceback.print_exc()
+            records = [dict(base, method="failed", error=f"{type(exc).__name__}: {exc}"[:350])]
+            torch.cuda.empty_cache()
+        columns = [*base, "method", "k", "fit_sec", "prep_sec", "views", "encode_sec", "read_sec",
+                   "acc", "auc", "logloss", "error"]
+        pd.DataFrame(records, columns=columns).to_csv(out, mode="a", index=False, header=not out.exists())
+        print(f"  {_clock() - started:.2f}s, errors={sum(bool(r['error']) for r in records)}", flush=True)
+    print(f"DONE shard={args.shard} eligible={index}", flush=True)
+
+
+# ---- Command line
+def main() -> None:
+    """Parse the experiment definition and create a new immutable result shard."""
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--name", required=True)
+    p.add_argument("--suite", choices=bench.SUITES, default="val")
+    p.add_argument("--ckpt", type=Path, default=OFFICIAL)
+    p.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
+    p.add_argument("--ks", nargs="+", type=int, default=[128, 512])
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--sample_seed", type=int, default=0)
+    p.add_argument("--n_estimators", type=int, default=1)
+    p.add_argument("--n_splits", type=int, default=2)
+    p.add_argument("--tabarena_repeats", type=int, default=1)
+    p.add_argument("--first_fold", action="store_true")
+    p.add_argument("--min_train", type=int, default=513)
+    p.add_argument("--max_train", type=int, default=8192, help="0 uses the native suite size.")
+    p.add_argument("--max_test", type=int, default=128, help="0 uses all queries.")
+    p.add_argument("--max_features", type=int, default=0)
+    p.add_argument("--datasets", default="")
+    p.add_argument("--batch_tokens", type=int, default=32768)
+    p.add_argument("--shard", type=int, default=0)
+    p.add_argument("--shards", type=int, default=1)
+    p.add_argument("--amp", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--check", action="store_true")
+    args = p.parse_args()
+    if not 0 <= args.shard < args.shards or min(args.ks + [args.batch_tokens, args.n_estimators]) < 1:
+        p.error("Invalid shard or budget.")
+    if not args.name or Path(args.name).name != args.name or args.name in (".", ".."):
+        p.error("Use a single directory name.")
+    if args.check and "full" not in args.methods:
+        p.error("--check requires full")
+    if len(set(args.ks)) != len(args.ks) or len(set(args.methods)) != len(args.methods):
+        p.error("Repeated method or context budget.")
+    args.max_train = args.max_train or None
+    args.max_test = args.max_test or None
+    out = RESULTS / args.name / f"{args.suite}_{args.shard:02d}.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists():
+        raise FileExistsError(out)
+    _record_config(args, out)
+    _evaluate(args, out)
+
+
+if __name__ == "__main__":
+    main()
