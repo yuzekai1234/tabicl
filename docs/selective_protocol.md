@@ -1320,3 +1320,153 @@ python scripts/summarize_selective_scale.py --runs a199_full_queries --out s199_
 RUNNER=study_selective_support_scale GPUS=4,5,6,7 bash scripts/study_selective.sh a200_draw --single_bank
 python scripts/study_selective_support_scale.py --name a200_draw --summary st200_draw --single_bank
 ```
+
+## 交叉拟合、输入核验与未选标签干预
+
+以下全部为开发集或仿造形状。a203 的第一个命令只读既有目录元数据，验证任务划分，不执行预测。
+在仓库对应提交版本运行，a208 用未改动过的运行队列。
+
+```sh
+python scripts/queue_selective_transfer.py --name meta203 --suites tabarena talent --cases long/16384/0 \
+    medium/8193/16383 --timed --points dense/1/0 t1_codes_first/1/0 t1_codesboth_first/1/0 \
+    a1_sample_codeslooboth_4096_first/1/f25
+python -u scripts/queue_selective_transfer.py --name a203_verify --suites longdev --cases full/16384/0 --mode \
+    fp32 --devices 0 1 2 3 --sample_seeds 17 71 209 --points dense/1/0 t1_codes_fp32/1/0 t1_codesboth_fp32/1/0 \
+    a1_sample_codeslooboth_4096_fp32/1/f25 a1_sample_codesloo_4096_fp32/1/f25 \
+    a1_sample_codeslooshift_4096_fp32/1/f25 a1_sample_codesloobase_4096_fp32/1/f25 \
+    a1_sample_codescount_4096_fp32/1/f25 a1_sample_codescut_4096_fp32/1/f25 t1_codessample_fp32/1/f25 \
+    --execute
+python scripts/summarize_selective_scale.py --runs a203_verify_full_longdev --out s203_full_longdev \
+    --references dense/1/0 t1_codes_fp32/1/0 t1_codesboth_fp32/1/0
+RUNNER=study_selective_coordinates GPUS=4,5,6,7 bash scripts/study_selective.sh a204_coordinates --profiles \
+    1/4 1/2 1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_coordinates.py --name a204_coordinates --summary st204_coordinates
+RUNNER=study_selective_coordinates GPUS=4,5,6,7 bash scripts/study_selective.sh a204_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 16384
+python scripts/study_selective_coordinates.py --name a204_medium --summary st204_medium
+RUNNER=study_selective_coordinates GPUS=4,5,6,7 bash scripts/study_selective.sh a204_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 8192
+python scripts/study_selective_coordinates.py --name a204_short --summary st204_short
+RUNNER=study_selective_coordinates GPUS=4,5,6,7 bash scripts/study_selective.sh a204_val --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --selectors sample --encoder first --small_validation
+python scripts/study_selective_coordinates.py --name a204_val --summary st204_val
+RUNNER=study_selective_fold_bank GPUS=0,1,2,3 bash scripts/study_selective.sh a205_fold_bank --profiles 1/4 \
+    1/2 1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_fold_bank.py --name a205_fold_bank --summary st205_fold_bank
+RUNNER=study_selective_fold_bank GPUS=0,1,2,3 bash scripts/study_selective.sh a205_extra --profiles 1/4 1/2 \
+    1/8 --sample_seeds 312 873 901 902 903 904 905 906 907 908 --selectors sample --encoder first \
+    --balance_jobs
+python scripts/study_selective_fold_bank.py --name a205_extra --summary st205_extra
+RUNNER=study_selective_fold_bank GPUS=0,1,2,3 bash scripts/study_selective.sh a205_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 16384
+python scripts/study_selective_fold_bank.py --name a205_medium --summary st205_medium
+RUNNER=study_selective_fold_bank GPUS=0,1,2,3 bash scripts/study_selective.sh a205_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 8192
+python scripts/study_selective_fold_bank.py --name a205_short --summary st205_short
+RUNNER=study_selective_fold_bank GPUS=0,1,2,3 bash scripts/study_selective.sh a205_val --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --selectors sample --encoder first --small_validation
+python scripts/study_selective_fold_bank.py --name a205_val --summary st205_val
+RUNNER=study_selective_native GPUS=4,5,6,7 bash scripts/study_selective.sh a206_native --suites longdev \
+    --sample_seeds 17 71 209
+python scripts/study_selective_native.py --name a206_native --summary st206_native
+RUNNER=study_selective_reclaim GPUS=4,5,6,7 bash scripts/study_selective.sh a207_reclaim --profiles 1/4 1/2 \
+    1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_reclaim.py --name a207_reclaim --summary st207_reclaim
+RUNNER=study_selective_reclaim GPUS=4,5,6,7 bash scripts/study_selective.sh a207_medium --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 16384
+python scripts/study_selective_reclaim.py --name a207_medium --summary st207_medium
+RUNNER=study_selective_reclaim GPUS=4,5,6,7 bash scripts/study_selective.sh a207_short --profiles 1/4 1/2 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 8192
+python scripts/study_selective_reclaim.py --name a207_short --summary st207_short
+RUNNER=study_selective_reclaim GPUS=4,5,6,7 bash scripts/study_selective.sh a207_val --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --selectors sample --encoder first --small_validation
+python scripts/study_selective_reclaim.py --name a207_val --summary st207_val
+python -u scripts/queue_selective_scale.py --name a208_wall --cases queries/0/0/amp medium/16384/0/amp \
+    short/8192/0/amp --timed --repeats 3 --sample_seeds 17 --devices 0 1 2 3 --points dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0 t1_codesfold_first/1/0 a1_sample_codeslooboth_4096_first/1/f25 \
+    t1_codesboth_first/1/0 a1_sample_codesfold_4096_first/1/f25 a1_sample_codesfoldidx_4096_first/1/f25 \
+    a1_sample_codesfoldbase_4096_first/1/f25 a1_sample_codesfoldplain_4096_first/1/f25 \
+    a1_sample_codesfoldshift_4096_first/1/f25 a1_sample_codesfoldfused_4096_first/1/f25 \
+    a1_sample_codesloobase_4096_first/1/f25 a1_sample_codeslooshift_4096_first/1/f25 \
+    a1_sample_codescut_4096_first/1/f25 a1_sample_codescount_4096_first/1/f25 \
+    a1_sample_codesfold_4096_first/1/bp1250 a1_sample_codesfold_4096_first/1/f50 \
+    a1_sample_codeslooboth_4096_first/1/bp1250 a1_sample_codeslooboth_4096_first/1/f50 \
+    t1_codessample_first/1/bp1250 t1_codessample_first/1/f25 t1_codessample_first/1/f35 \
+    t1_codessample_first/1/f40 t1_codessample_first/1/f45 t1_codessample_first/1/f50 \
+    t1_codessample_first/1/f55 t1_codessample_first/1/f60 t1_codessample_first/1/f65 \
+    t1_codessample_first/1/f70 t1_codessample_first/1/f75 t1_codessample_first/1/f80 \
+    t1_codessample_first/1/f85 t1_codessample_first/1/f90 t1_codessample_first/1/f95
+python scripts/summarize_selective_scale.py --runs a208_wall_queries --out s208_queries --references dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0 t1_codesfold_first/1/0 a1_sample_codeslooboth_4096_first/1/f25
+python scripts/summarize_selective_scale.py --runs a208_wall_medium --out s208_medium --references dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0 t1_codesfold_first/1/0 a1_sample_codeslooboth_4096_first/1/f25
+python scripts/summarize_selective_scale.py --runs a208_wall_short --out s208_short --references dense/1/0 \
+    t1_codes_first/1/0 t1_codeskv_first/1/0 t1_codesfold_first/1/0 a1_sample_codeslooboth_4096_first/1/f25
+python scripts/match_selective_scale.py --runs a208_wall_queries a208_wall_medium a208_wall_short --out \
+    matched_208
+RUNNER=study_selective_native GPUS=4,5,6,7 bash scripts/study_selective.sh a209_fold --suites longdev \
+    --sample_seeds 17 71 209 --reader fold
+python scripts/study_selective_native.py --name a209_fold --summary st209_fold
+RUNNER=study_selective_native GPUS=4,5,6,7 bash scripts/study_selective.sh a209_local --suites longdev \
+    --sample_seeds 17 71 209 --reader fold --memory local
+python scripts/study_selective_native.py --name a209_local --summary st209_local
+RUNNER=study_selective_native GPUS=4,5,6,7 bash scripts/study_selective.sh a209_omitted --suites longdev \
+    --sample_seeds 17 71 209 --memory local
+python scripts/study_selective_native.py --name a209_omitted --summary st209_omitted
+RUNNER=study_selective_support_scale GPUS=4,5,6,7 bash scripts/study_selective.sh a210_draw --fold_bank
+python scripts/study_selective_support_scale.py --name a210_draw --summary st210_draw --fold_bank
+RUNNER=study_selective_global_columns GPUS=0,1,2,3 bash scripts/study_selective.sh a211_columns --profiles 1/4 \
+    1/2 1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_global_columns.py --name a211_columns --summary st211_columns
+RUNNER=study_selective_global_columns GPUS=0,1,2,3 bash scripts/study_selective.sh a211_held --profiles 1/4 \
+    1/2 1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --reader loo
+python scripts/study_selective_global_columns.py --name a211_held --summary st211_held
+RUNNER=study_selective_global_columns GPUS=0,1,2,3 bash scripts/study_selective.sh a211_medium --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 16384
+python scripts/study_selective_global_columns.py --name a211_medium --summary st211_medium
+RUNNER=study_selective_global_columns GPUS=0,1,2,3 bash scripts/study_selective.sh a211_short --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 8192
+python scripts/study_selective_global_columns.py --name a211_short --summary st211_short
+RUNNER=study_selective_global_columns GPUS=0,1,2,3 bash scripts/study_selective.sh a211_val --profiles 1/4 1/2 \
+    --sample_seeds 17 71 --selectors sample --encoder first --small_validation
+python scripts/study_selective_global_columns.py --name a211_val --summary st211_val
+RUNNER=study_selective_independence GPUS=4,5,6,7 bash scripts/study_selective.sh a213_fold --reader fold \
+    --repeats 3 --precision amp
+python scripts/study_selective_independence.py --name a213_fold --summary st213_fold
+RUNNER=study_selective_independence GPUS=4,5,6,7 bash scripts/study_selective.sh a213_float --reader fold \
+    --repeats 3 --precision fp32
+python scripts/study_selective_independence.py --name a213_float --summary st213_float
+RUNNER=study_selective_independence GPUS=4,5,6,7 bash scripts/study_selective.sh a213_loo --reader loo \
+    --repeats 3 --precision amp
+python scripts/study_selective_independence.py --name a213_loo --summary st213_loo
+RUNNER=study_selective_fold_projection GPUS=4,5,6,7 bash scripts/study_selective.sh a214_fold_projection \
+    --profiles 1/4 1/2 1/8 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_fold_projection.py --name a214_fold_projection --summary st214_fold_projection
+RUNNER=study_selective_fold_projection GPUS=4,5,6,7 bash scripts/study_selective.sh a214_medium --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 16384
+python scripts/study_selective_fold_projection.py --name a214_medium --summary st214_medium
+RUNNER=study_selective_fold_projection GPUS=4,5,6,7 bash scripts/study_selective.sh a214_short --profiles 1/4 \
+    1/2 --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs --max_train 8192
+python scripts/study_selective_fold_projection.py --name a214_short --summary st214_short
+RUNNER=study_selective_fold_projection GPUS=4,5,6,7 bash scripts/study_selective.sh a214_val --profiles 1/4 \
+    1/2 --sample_seeds 17 71 --selectors sample --encoder first --small_validation
+python scripts/study_selective_fold_projection.py --name a214_val --summary st214_val
+RUNNER=study_selective_stress GPUS=4,5,6,7 bash scripts/study_selective.sh a215_shapes --structured --shapes 0 \
+    1 2 3 4 --points t1_codesfold_first/1/0 a1_sample_codesfold_4096_first/1/f25 \
+    a1_sample_codesfoldidx_4096_first/1/f25 a1_sample_codesfold_4096_first/1/f50 \
+    a1_sample_codesfold_4096_first/1/bp1250
+GPUS=0,1,2,3 bash scripts/profile_selective.sh a216_cost --caps 0 --train_caps 8192 16384 32768 0 --reps 3 \
+    --points t1_codes_first/1/0 t1_codessample_first/1/f25 a1_sample_codeslooboth_4096_first/1/f25 \
+    a1_sample_codesfold_4096_first/1/f25 a1_sample_codesfold_4096_first/1/f50 \
+    a1_sample_codesfold_4096_first/1/bp1250
+python scripts/profile_selective.py --name a216_cost --summary c216_cost
+RUNNER=study_selective_native GPUS=4,5,6,7 bash scripts/study_selective.sh a218_trace --suites longdev \
+    --sample_seeds 17 --reader fold
+python -u scripts/queue_selective_transfer.py --name a218_wall --suites longdev --cases long/16384/0 --mode \
+    amp --devices 4 5 6 7 --sample_seeds 17 --timed --repeats 1 --points t1_codes_first/1/0 \
+    t1_codesfold_first/1/0 a1_sample_codesfold_4096_first/1/f25 a1_sample_codesfold_4096_first/1/bp1250 \
+    a1_sample_codesfold_4096_first/1/f50 a1_sample_codesfoldbase_4096_first/1/f25 \
+    a1_sample_codesfoldshift_4096_first/1/f25 a1_sample_codesfoldplain_4096_first/1/f25 \
+    a1_sample_codescut_4096_first/1/f25 a1_sample_codescount_4096_first/1/f25 --execute
+python scripts/audit_selective_transfer.py --native a218_trace --runs a218_wall_long_longdev --out audit_218
+```
