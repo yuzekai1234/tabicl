@@ -40,7 +40,7 @@ METHODS = ("dense", "reader", "compact", "kv", "repr", "reader_cache", "compact_
 REGIONS = ("regions", "regions_cache")
 SINGLE = {
     f"p{g}_{rule}_{policy}{cache}": (g, rule, policy)
-    for g in (2, 4, 8, 16) for rule in ("plain", "cover", "exchange")
+    for g in (2, 4, 8, 16, 32, 64, 128) for rule in ("plain", "cover", "exchange")
     for policy in ("soft", "hard", "top2", "mass90") for cache in ("", "_cache", "_pack")
 }
 
@@ -145,6 +145,7 @@ def _measure(
         repeat_ms=(t3 - t2) * 1000, peak_mib=peak / 2**20, cache_mib=_storage(estimator) / 2**20,
         repeat_diff=np.max(np.abs(second - probs)), actual_views=n_views, support_slots=slots,
         contexts=getattr(estimator, "n_contexts_", n_views),
+        unique_support=getattr(estimator, "unique_support_", len(ytr) if not args.k else None),
     )
     return stats, probs, estimator.classes_
 
@@ -203,7 +204,7 @@ def main() -> None:
     columns = ["dataset", "split", "n", "d", "q", "k", "method", "rep", "amp", "views", "sampling", "pool",
                "fit_ms", "predict_ms", "cold_ms", "repeat_ms", "peak_mib", "cache_mib", "repeat_diff",
                "uncached_diff", "auc", "logloss", "acc", "error", "fp32_columns", "pool_metric",
-               "actual_views", "point", "contexts", "support_slots"]
+               "actual_views", "point", "contexts", "support_slots", "unique_support"]
     with target.open("x") as fp:
         writer = csv.DictWriter(fp, fieldnames=columns)
         writer.writeheader()
