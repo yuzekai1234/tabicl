@@ -73,12 +73,12 @@ def _measure(args: argparse.Namespace, name: str) -> list[dict]:
                 eager = results["reference"]
                 diff = (pred - eager[0]).abs()
                 repeat = (pred - initial[mode]).abs()
-                reference = results["reference"]
+                comparator = results["reference"]
                 rows.append(dict(
-                    dataset=name, method=recipe, mode=mode, rep=rep, fit_ms=fit, speed=reference[2] / fit,
-                    read_ms=read, loss=loss, d_loss=loss - reference[1], max_diff=float(diff.max()),
+                    dataset=name, method=recipe, mode=mode, rep=rep, fit_ms=fit, speed=comparator[2] / fit,
+                    read_ms=read, loss=loss, d_loss=loss - comparator[1], max_diff=float(diff.max()),
                     mean_diff=float(diff.mean()), max_repeat=float(repeat.max()), mean_repeat=float(repeat.mean()),
-                    mean_reference=float((pred - reference[0]).abs().mean()),
+                    mean_reference=float((pred - comparator[0]).abs().mean()),
                 ))
     print(name, rows[-1], flush=True)
     return rows
