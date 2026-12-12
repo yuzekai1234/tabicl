@@ -12,7 +12,7 @@ from tabicl._model._selective import (
     stratified_indices,
 )
 from tabicl._model.learning import ICLearning
-from tabicl._model._pages import Pages, read_pages
+from tabicl._model._pages import Pages, batched_pages, read_pages
 from tabicl._model._panels import panel_logits
 from tabicl._model._prefix import prefix_logits
 from tabicl._model._transport import transport_logits
@@ -175,3 +175,19 @@ def test_mixture_independence(case, method):
         one = RowMemory(m.keys, m.support, m.query[index:index + 1], m.labels, m.n_classes)
         actual = predict_rows(p, one, method, 5, 27, 2)
         torch.testing.assert_close(actual[0], batched[index])
+
+
+@pytest.mark.parametrize("mode", ["pages", "pages_mixed", "blend"])
+def test_batched_page_training(case, mode):
+    """Compare training logits with two independent inferences, including gradients and small batches."""
+    p, m = case
+    keys = torch.stack((m.keys, m.keys.flip(0)))
+    y = torch.stack((m.labels, m.labels.flip(0)))
+    support = torch.stack((m.support, m.support.flip(0))).detach().requires_grad_()
+    query = torch.stack((m.query, -m.query))
+    out = batched_pages(p, support, keys, query, y, 6, 71, mode != "pages", mode == "blend", batch_tokens=11)
+    for i in range(2):
+        one = RowMemory(keys[i], support[i], query[i], y[i], 5)
+        torch.testing.assert_close(out[i], predict_rows(p, one, mode, 6, 71 + i))
+    out.sum().backward()
+    assert torch.isfinite(support.grad).all() and (support.grad.abs().sum((1, 2)) > 0).all()

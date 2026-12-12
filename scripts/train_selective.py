@@ -28,6 +28,7 @@ from torch.nn import functional as F
 from torch.nn.parallel import DistributedDataParallel as DDP
 
 from tabicl._model._panels import panel_logits
+from tabicl._model._pages import batched_pages
 from tabicl._model._prefix import prefix_logits
 from tabicl._model._selective import stratified_indices
 from tabicl._model._transport import transport_logits
@@ -82,6 +83,11 @@ class Student(nn.Module):
         n = labels.size(1)
         keys, query = rows[:, :n], rows[:, n:]
         support = keys + self.predictor.y_encoder(labels.float())
+        if self.mode in ("pages", "pages_mixed", "blend"):
+            return batched_pages(
+                self.predictor, support, keys, query, labels, ids.size(1), seed,
+                mixed=self.mode != "pages", blend=self.mode == "blend",
+            )
         if self.mode in ("panel", "shuffle"):
             return panel_logits(self.predictor, support, query, ids.size(1), seed, self.mode)
         if self.mode.startswith("transfer_"):

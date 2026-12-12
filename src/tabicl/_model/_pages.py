@@ -160,3 +160,52 @@ def read_mixture(
     result = selected.new_zeros(*route.shape, memory.n_classes)
     result[active] = selected
     return (weights[..., None] * result).sum(dim=1)
+
+
+def batched_pages(
+    predictor: ICLearning,
+    support: Tensor,
+    keys: Tensor,
+    query: Tensor,
+    labels: Tensor,
+    k: int,
+    seed: int,
+    mixed: bool,
+    blend: bool,
+    batch_tokens: int = 32768,
+) -> Tensor:
+    """Pack pages from independent tables into one differentiable ICL pass.
+
+    Offsets address disjoint spans. Routes and support sets have no gradients.
+    Only gathered contexts enter the head, and each used context enters once.
+    """
+    batch, n, dim = support.shape
+    q = query.size(1)
+    row_ids, routes, weights = [], [], []
+    offset = 0
+    with torch.no_grad():
+        for i in range(batch):
+            pages = Pages.build(keys[i], labels[i], k, seed + i, k // 4 if mixed else 0)
+            if blend:
+                votes = pages.scores(keys[i], query[i], votes=32)
+                mass, ids = votes.topk(min(2, len(pages.rows)), dim=-1, sorted=False)
+                weights.append(mass / mass.sum(-1, keepdim=True))
+            else:
+                ids = pages.route(keys[i], query[i])[:, None]
+                weights.append(torch.ones_like(ids, dtype=torch.float32))
+            row_ids.append(pages.rows + i * n)
+            routes.append(ids + offset)
+            offset += len(pages.rows)
+    rows = torch.cat(row_ids)
+    route, weight = torch.cat(routes), torch.cat(weights)
+    live = weight > 0
+    qid = torch.arange(batch * q, device=route.device)[:, None].expand_as(route)
+    combined = RowMemory(
+        keys.reshape(-1, dim), support.reshape(-1, dim), query.reshape(-1, dim)[qid[live]],
+        labels.flatten(), predictor.max_classes,
+    )
+    grouped = Pages(rows, rows.new_empty(0), rows.new_empty(0))
+    logits = read_pages(predictor, combined, grouped, route[live], batch_tokens)
+    padded = logits.new_zeros(*route.shape, predictor.max_classes)
+    padded[live] = logits
+    return (padded * weight[..., None]).sum(1).reshape(batch, q, -1)
