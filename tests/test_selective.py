@@ -17,6 +17,9 @@ from tabicl._model._panels import panel_logits
 from tabicl._model._prefix import prefix_logits
 from tabicl._model._transport import transport_logits
 from tabicl._model._reader import ResidualReader
+from tabicl._model._selective_cache import SelectiveCache
+from tabicl._model.inference_config import InferenceConfig
+from tabicl._model.tabicl import TabICL
 
 
 @pytest.fixture
@@ -213,3 +216,42 @@ def test_residual_reader_limits(case):
     reader.zero_grad()
     reader(*args[:1], m.support[None].detach(), *args[2:], ids[None]).sum().backward()
     assert all(v.grad is not None and v.grad.isfinite().all() for v in reader.parameters())
+
+
+@pytest.mark.parametrize("subtract", [True, False])
+def test_reader_cache(case, subtract):
+    """Every layer stores K states and a shared memory stores all N exactly once."""
+    p, m = case
+    reader = ResidualReader(16, (0, 1), 2, 8).eval()
+    for proj in [*reader.output.values(), *reader.route.values()]:
+        torch.nn.init.normal_(proj.weight, std=0.07)
+    ids = stratified_indices(m.labels, 8, 5)[None]
+    cache = reader.prefill(p, m.support[None], m.keys[None], ids, subtract)
+    assert all(layer.key.size(-2) == 8 for layer in cache.deep)
+    assert cache.memory.full.key.size(-2) == 21
+    expected = reader(p, m.support[None], m.keys[None], m.query[None], ids, subtract)
+    predicted = torch.cat([reader.read_cache(p, q[None], cache) for q in m.query.split(3)], dim=1)
+    torch.testing.assert_close(predicted, expected)
+
+
+@torch.no_grad()
+def test_end_to_end_selective_cache():
+    """Column caching, class ordering and label injection match a cold single-view call."""
+    torch.manual_seed(814)
+    model = TabICL(
+        max_classes=3, embed_dim=16, col_num_blocks=2, col_nhead=2, col_num_inds=8,
+        row_num_blocks=2, row_nhead=2, row_num_cls=2, icl_num_blocks=2, icl_nhead=2,
+    ).eval()
+    reader = ResidualReader(32, (0, 1), 2, 8).eval()
+    for proj in [*reader.output.values(), *reader.route.values()]:
+        torch.nn.init.normal_(proj.weight, std=0.03)
+    config = InferenceConfig()
+    config.update_from_dict({name: dict(device=torch.device("cpu"), use_amp=False, use_fa3=False, offload=False)
+                             for name in ("COL_CONFIG", "ROW_CONFIG", "ICL_CONFIG")})
+    x, y = torch.randn(31, 7), (torch.arange(23) % 3).float()
+    m = RowMemory.encode(model, x, y, config, 3)
+    cold = predict_rows(model.icl_predictor, m, "reader_delta", 9, 5, reader=reader)
+    cache = SelectiveCache.prefill(model, reader, x[:23], y, config, 9, 5)
+    assert cache.storage_bytes > 0 and not model.has_cache
+    warm = torch.cat([cache.logits(model, reader, q, config) for q in x[23:].split(3)])
+    torch.testing.assert_close(warm, cold, atol=2e-5, rtol=2e-5)
