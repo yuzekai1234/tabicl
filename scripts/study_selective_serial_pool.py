@@ -1,7 +1,7 @@
 """Test how to bound allocator growth in repeated local histogram fits.
 
-    RUNNER=study_selective_serial_pool GPUS=3 bash scripts/study_selective.sh a277_pool
-    python scripts/study_selective_serial_pool.py --name a277_pool --summary serial_277
+    RUNNER=study_selective_serial_pool GPUS=3 bash scripts/study_selective.sh a288_pool
+    python scripts/study_selective_serial_pool.py --name a288_pool --summary serial_288
 
 Each fit returns ordinary persistent tree tensors. Only the temporary
 allocations inside the captured tree step share an allocator. Graphs are
@@ -29,7 +29,10 @@ import study_selective_pools as baseline
 from tabicl._model import _anchor_graph as tree
 
 
-MODES = ("separate", "stream", "ticket", "pin", "pin_stream", "cycle", "eager")
+# The unowned ticket arm in a277_pool hit a CachingHostAllocator
+# assertion at recapture on torch 2.13. Only reuse an explicitly owned
+# pool. The failed run remains separate from the complete grid.
+MODES = ("separate", "stream", "pin", "pin_stream", "cycle", "eager")
 SHAPES = ("equal", "vary")
 KEEP = 8
 
@@ -47,7 +50,7 @@ class _Adapter:
 @contextmanager
 def _pool(mode: str) -> Iterator[None]:
     stream = torch.cuda.Stream()
-    ticket = torch.cuda.graph_pool_handle() if mode in ("ticket", "pin", "pin_stream") else None
+    ticket = torch.cuda.graph_pool_handle() if mode in ("pin", "pin_stream") else None
     keep = None
     if mode in ("pin", "pin_stream"):
         # Hold a live empty-work graph with a different data pointer.
@@ -69,7 +72,7 @@ def _pool(mode: str) -> Iterator[None]:
         def capture_begin(self) -> None:
             super().capture_begin(pool=ticket)
 
-    shared = mode in ("stream", "ticket", "pin_stream")
+    shared = mode in ("stream", "pin_stream")
     local = _Adapter(torch.cuda, Stream=(lambda: stream) if shared else torch.cuda.Stream, CUDAGraph=_FitGraph)
     with patch.object(tree, "torch", _Adapter(torch, cuda=local)):
         yield
