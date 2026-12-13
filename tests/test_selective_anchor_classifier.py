@@ -653,3 +653,47 @@ def test_budget_constructor_matches_registered_point(monkeypatch, mode, cache):
         scale.OFFICIAL, (n + 3) // 4, device="cuda:0", use_amp=mode == "amp", sample_seed=811, cache=cache,
     )
     assert clone(estimator).get_params() == expected.get_params()
+
+
+@pytest.mark.parametrize("variant,rule", [
+    ("fixed", "dual"), ("output_only", "off"), ("resolution", "resolution"),
+])
+def test_budget_variants_match_measurement_and_prefill(tiny, variant, rule, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from _selective_calibrated import CalibratedAnchor
+    from study_selective_anchor import DeepLedger
+
+    x = np.random.default_rng(9001).normal(size=(528, 5))
+    y = (x[:512, 1] * x[:512, 3] > 0.).astype(int)
+    ref = CalibratedAnchor(tiny, 129, sample_seed=37, device="cpu", use_amp=False, rule=rule)
+    ref.fit(x[:512], y)
+    predicted = ref.predict_proba(x[512:])
+    model = AnchorClassifier.from_budget(tiny, 129, sample_seed=37, device="cpu", use_amp=False, variant=variant)
+    direct = clone(model).fit(x[:512], y)
+    assert direct.n_contexts_ == 1 and direct.support_slots_ == 129 and not len(direct.probes_)
+    torch.testing.assert_close(direct.ids_, ref.ids_)
+    trace = DeepLedger(direct.engine_.model_.icl_predictor)
+    result, ledger = trace.measure(lambda: direct.predict_proba(x[512:]))
+    assert ledger["calls"] == [1, 1] and ledger["support"] == [129, 129] and ledger["query"] == [16, 16]
+    np.testing.assert_allclose(result, predicted, atol=1.e-6)
+    cached = clone(model).set_params(cache="index").fit(x[:512], y)
+    assert cached.cache_bytes_ > 0 and (cached.query_gain_ is not None) == (variant == "resolution")
+    np.testing.assert_allclose(cached.predict_proba(x[512:]), predicted, atol=2.e-5)
+    np.testing.assert_allclose(cached.predict_proba(x[[517, 519]]), predicted[[5, 7]], atol=2.e-5)
+    # A refit with all rows active must not keep the previous posterior or gain.
+    cached.fit(x[:81], y[:81])
+    assert cached.posterior_ is None and cached.query_gain_ is None
+    assert cached.support_slots_ == 81 and np.isfinite(cached.predict_proba(x[512:])).all()
+
+
+def test_resolution_strength_and_settings():
+    from tabicl._model._anchor_posterior import ResolutionMessage, _resolution_gain
+
+    for scores, expected in [(torch.ones(3, 4), 0.), (torch.eye(3) * 200., 1.)]:
+        assert float(_resolution_gain(scores)) == pytest.approx(expected)
+    with pytest.raises(ValueError):
+        AnchorClassifier.from_budget("missing", 88, variant="auto")
+    with pytest.raises(ValueError):
+        AnchorClassifier("missing", row_weighting="resolution").fit([[0], [1]], [0, 1])
+    with pytest.raises(ValueError):
+        ResolutionMessage(torch.zeros(2, 3), 0, .5)(torch.randn(1, 2, 5))

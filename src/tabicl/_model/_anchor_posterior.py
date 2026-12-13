@@ -272,3 +272,40 @@ class RowMessage:
         if self.active < len(h):
             update[self.active:] = self.projection.message(h[self.active:], self.scores[self.active:])
         return self.gain * update[None]
+
+
+# ---- Support-side damping for the paired calibration recipe
+def _resolution_gain(scores: Tensor) -> Tensor:
+    """Estimate the fraction of class variance explained by probability dispersion."""
+    if scores.ndim != 2 or not len(scores) or scores.size(1) < 2:
+        raise ValueError("Expected one score vector per reference row")
+    p = scores.float().softmax(1)
+    mean = p.mean(0)
+    variation = (p - mean).square().sum(1).mean()
+    total = (mean * (1. - mean)).sum()
+    return (variation / total.clamp_min(1.e-8)).clamp(0., 1.).sqrt()
+
+
+@dataclass
+class ResolutionMessage(RowMessage):
+    """Scale each support half by its own dispersion and all queries by the full K gain."""
+
+    query_gain: Tensor | None = None
+
+    @torch.no_grad()
+    def __call__(self, hidden: Tensor) -> Tensor:
+        """Use the same support-only scale for joint and cached predictions."""
+        k = self.active
+        if not k:
+            if self.query_gain is None:
+                raise ValueError("A cached read needs the support dispersion from prefill")
+            return super().__call__(hidden) * self.query_gain
+        if k < 2 or self.fold_order is None:
+            raise ValueError("Expected both cross-calibrated support folds")
+        delta = super().__call__(hidden)
+        self.query_gain = _resolution_gain(self.scores[:k])
+        weight = self.scores.new_empty(len(self.scores))
+        for ids in self.fold_order.tensor_split(2):
+            weight[ids] = _resolution_gain(self.scores[ids])
+        weight[k:] = self.query_gain
+        return delta * weight[None, :, None]

@@ -21,7 +21,7 @@ from tabicl._model._anchor_index import EvidenceIndex, WindowIndex
 from tabicl._model._anchor_metric import MAPS
 from tabicl._model._anchor_order import ConditionalOrder
 from tabicl._model._anchor_policy import RULES, AnchorPlan
-from tabicl._model._anchor_posterior import OmittedPrior, RowMessage
+from tabicl._model._anchor_posterior import OmittedPrior, ResolutionMessage, RowMessage
 from tabicl._model._tiled_context import PRECISIONS, tiled_logits
 from tabicl._sklearn.sklearn_utils import validate_data
 
@@ -159,6 +159,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         Opt in to a support-only Triton backend for the residual trees
         in row_memory. Requires NVIDIA CUDA and Triton. The first call
         can include compilation time for each bin and class count.
+    row_weighting : {"fixed", "resolution"}, default="fixed"
+        Multiply each hidden update by the support-only probability
+        dispersion factor. Requires paired cross-reading. The scale
+        measures variation and does not establish prediction accuracy.
 
     Notes
     -----
@@ -198,6 +202,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         prior_shift: bool | str = False,
         blend: float = 0.,
         fused_histogram: bool = False,
+        row_weighting: str = "fixed",
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -226,6 +231,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.prior_shift = prior_shift
         self.blend = blend
         self.fused_histogram = fused_histogram
+        self.row_weighting = row_weighting
 
     @classmethod
     def from_budget(
@@ -237,6 +243,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         cache: bool | str = False,
         device: str | None = None,
         use_amp: bool = True,
+        variant: str = "original",
     ) -> AnchorClassifier:
         """Construct the single-context, cross-fitted row-memory recipe.
 
@@ -257,6 +264,13 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             PyTorch device, e.g. "cuda:0".
         use_amp : bool, default=True
             Protect the first column block, or set False for full FP32.
+        variant : {"original", "resolution", "fixed", "output_only"}, default="original"
+            "original" uses extra column groups and a fixed hidden update.
+            All other choices use only the original neural input columns.
+            "resolution" shrinks the update using support probability
+            dispersion. "fixed" keeps its original gain. "output_only"
+            disables the hidden update. Each choice keeps the same ordered
+            support IDs, class correction and 25% shallow output weight.
 
         Returns
         -------
@@ -264,12 +278,17 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             An unfitted, cloneable estimator. Neural weights remain frozen.
             Two calibration folds share one sequence of K deep supports.
         """
+        if variant not in ("original", "resolution", "fixed", "output_only"):
+            raise ValueError("Unknown single-context variant")
         return cls(
             model_path=model_path, active_rows=active_rows, selection="sample", readout="direct",
             probe_rows=4096, sample_seed=sample_seed, min_class_rows=2048, cache=cache,
             device=device, use_amp=use_amp, encoder="first" if use_amp else "fp32",
-            feature_groups="repeats", representation="hybrid", preprocessing="codes",
-            row_memory="wide", row_gain=.5, cross_read="paired", prior_shift=True, blend=.25,
+            feature_groups="repeats" if variant == "original" else "none",
+            representation="hybrid", preprocessing="codes", row_memory="wide",
+            row_gain=0. if variant == "output_only" else .5,
+            row_weighting="resolution" if variant == "resolution" else "fixed",
+            cross_read="paired", prior_shift=True, blend=.25,
         )
 
     def _tensor(self, array: np.ndarray | Tensor) -> Tensor:
@@ -288,6 +307,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 or not isinstance(self.min_class_rows, int) or self.min_class_rows < 0 or self.representation not in MAPS
                 or self.feature_groups not in ("none", "axis", "joint", "repeats")
                 or self.preprocessing not in ("official", "device", "codes")
+                or self.row_weighting not in ("fixed", "resolution")
+                or (self.row_weighting == "resolution" and self.cross_read != "paired")
                 or not isinstance(self.fused_histogram, bool)
                 or (self.fused_histogram and self.row_memory not in ("low", "wide", "deep"))
                 or self.row_memory not in ("none", "local", "low", "wide", "deep")
@@ -352,7 +373,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.lookup_, self.input_tables_ = None, None
         self.probe_lookup_, self.leaves_ = None, None
         self.repeats_, self.shift_, self.shallow_shift_ = None, None, None
-        self.posterior_, self.projection_ = None, None
+        self.posterior_, self.projection_, self.query_gain_ = None, None, None
         self.selected_by_ = "full"
         if n <= self.active_rows:
             self.ids_ = torch.arange(n, device=self.labels_.device)
@@ -436,6 +457,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         )
         if message is not None:
             self.projection_ = message.projection
+            if isinstance(message, ResolutionMessage):
+                self.query_gain_ = message.query_gain
         if len(self.probes_):
             prior = message.scores[len(self.ids_):] if message is not None else None
             self.calibration_ = self._calibrate(raw / engine.softmax_temperature, prior)
@@ -518,6 +541,8 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             tensors.append(self.shallow_shift_)
         if self.projection_ is not None:
             tensors.extend(vars(self.projection_).values())
+        if self.query_gain_ is not None:
+            tensors.append(self.query_gain_)
         if self.groups_ is not None:
             tensors.extend((self.groups_.x, self.groups_.y))
         if self.repeats_ is not None:
@@ -548,7 +573,11 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         if self.posterior_ is None:
             return None
         order = self.posterior_.order if self.cross_read == "paired" and k else None
-        return RowMessage(self.posterior_.read(x, k), k, self.row_gain, None if k else self.projection_, order)
+        scores = self.posterior_.read(x, k)
+        projection = None if k else self.projection_
+        if self.row_weighting == "resolution":
+            return ResolutionMessage(scores, k, self.row_gain, projection, order, self.query_gain_)
+        return RowMessage(scores, k, self.row_gain, projection, order)
 
     def _forward(self, query: Tensor) -> tuple[Tensor, Tensor | None]:
         x, y = self.support_, self.labels_
