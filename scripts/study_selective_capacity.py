@@ -1,7 +1,7 @@
 """Dimension-only stress test before opening a fresh external evaluation.
 
-    RUNNER=check_selective_delivery_shape GPUS=3 bash scripts/study_selective.sh a269_shape
-    python scripts/check_selective_delivery_shape.py --name a269_shape --summary shape_269
+    RUNNER=study_selective_capacity GPUS=3 bash scripts/study_selective.sh a269_shape
+    python scripts/study_selective_capacity.py --name a269_shape --summary shape_269
 
 Use independent synthetic categories and a one-million-row synthetic query.
 Do not open any real table. Quality from this artificial fixture is meaningless

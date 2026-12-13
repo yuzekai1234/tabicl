@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from check_selective_delivery_shape import POINTS, _fixture, _verify, study
+from study_selective_capacity import POINTS, _fixture, _verify, study
 
 
 def test_random_fixture_and_full_census() -> None:
