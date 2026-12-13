@@ -61,3 +61,13 @@ def test_unbilled_work_or_altered_scope_fails():
             row[key][item]["matmul"] -= 1
         with pytest.raises(ValueError):
             audit.audit(row, model)
+
+def test_extension_comparisons_remain_paired():
+    for rule in ("turn", "rotate_slow", "resolution"):
+        name = "union_" + rule
+        assert report._reference(name, "input") == name + "_input"
+        assert report._reference(name, "enhanced") == "union_full"
+        assert report._reference(name, "late") == "union_late"
+        assert report._reference(name + "_input", "input") == ""
+    assert report._reference("union_full", "enhanced") == ""
+    assert report._reference("union_late", "enhanced") == "union_full"

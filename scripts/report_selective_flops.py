@@ -120,14 +120,15 @@ def _reference(arm: str, key: str) -> str:
     if "_" not in arm:
         return ""
     group, variant = arm.split("_", 1)
+    joint = variant not in ("late", "full") and not variant.endswith("_input")
     if key in ("base", "union"):
         return key + "_" + variant
     if key == "input":
-        return arm + "_input" if variant in ("resolution", "variance") else ""
+        return arm + "_input" if joint else ""
     if key == "enhanced":
-        return group + "_full" if variant in ("resolution", "variance", "late") else ""
+        return group + "_full" if joint or variant == "late" else ""
     if key == "late":
-        return group + "_late" if variant in ("resolution", "variance") else ""
+        return group + "_late" if joint else ""
     raise KeyError(key)
 
 
