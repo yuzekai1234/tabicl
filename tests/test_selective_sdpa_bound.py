@@ -47,7 +47,33 @@ def test_worker_isolation():
 @pytest.mark.parametrize("n", [65535, 65536, 74900, 128523])
 def test_real_cuda_batch(n):
     q = torch.randn(n, 2, 7, 16, dtype=torch.float16, device="cuda")
-    with _bounded(), attention.flash_attn3_toggle(False):
+    with attention.flash_attn3_toggle(False):
         out = attention.sdpa_with_flattened_batch(q, q, q)
     ref = torch.cat([F.scaled_dot_product_attention(x, x, x) for x in q.split(16000)])
     torch.testing.assert_close(out, ref, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("size", [(5, 7), (1, 5, 7), (2, 5, 7)])
+def test_broadcast_mask_across_outer_chunks(size):
+    q = torch.randn(11, 2, 5, 8)
+    k, v = torch.randn(2, 11, 2, 7, 8)
+    bias = torch.randn(*size)
+    torch.testing.assert_close(_sdpa_chunks(q, k, v, bias, 0., 4), F.scaled_dot_product_attention(q, k, v, bias))
+
+
+def test_small_batch_uses_original_sdpa(monkeypatch):
+    q = torch.randn(4, 3, 2, 5, 8)
+    k, v = torch.randn(2, 4, 3, 2, 7, 8)
+    mask = torch.randn(4, 3, 1, 5, 7)
+    expected = F.scaled_dot_product_attention(q, k, v, mask)
+    calls = []
+    original = F.scaled_dot_product_attention
+
+    def observed(*args, **kwargs):
+        calls.append(args[0].shape)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(F, "scaled_dot_product_attention", observed)
+    output = attention.sdpa_with_flattened_batch(q, k, v, mask)
+    assert calls == [(12, 2, 5, 8)]
+    torch.testing.assert_close(expected, output)

@@ -22,12 +22,16 @@ def _sdpa_chunks(
 ) -> Tensor:
     """Split independent flattened examples and their non-broadcast masks."""
     size = q.size(0)
-    if (limit < 1 or any(t.ndim != 4 or t.size(0) not in (1, size)
-                         for t in (q, k, v, attn_mask) if t is not None)):
+
+    def compatible(t: Tensor) -> bool:
+        return t.ndim == 4 and t.size(0) in (1, size)
+
+    if (limit < 1 or not all(compatible(t) for t in (q, k, v))
+            or (attn_mask is not None and attn_mask.ndim >= 4 and not compatible(attn_mask))):
         raise ValueError("Expected a valid cap and compatible flattened attention batches")
 
     def select(t: Tensor | None, start: int) -> Tensor | None:
-        return t if t is None or t.size(0) == 1 else t[start:start + limit]
+        return t if t is None or t.ndim < 4 or t.size(0) == 1 else t[start:start + limit]
 
     return torch.cat([
         F.scaled_dot_product_attention(
