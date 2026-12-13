@@ -167,6 +167,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
     exact_pairs : bool, default=False
         Add up to 21 class contrasts for exact matches on one or two
         columns from the omitted support set. Requires paired cross-reading.
+    class_moments : bool, default=False
+        Fit regularized class-conditional means and covariances on the
+        omitted rows. Adds four class contrasts and uses quadratic storage
+        in the number of features. Requires paired cross-reading.
 
     Notes
     -----
@@ -208,6 +212,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         fused_histogram: bool = False,
         row_weighting: str = "fixed",
         exact_pairs: bool = False,
+        class_moments: bool = False,
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -238,6 +243,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.fused_histogram = fused_histogram
         self.row_weighting = row_weighting
         self.exact_pairs = exact_pairs
+        self.class_moments = class_moments
 
     @classmethod
     def from_budget(
@@ -280,6 +286,9 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             "variance" uses the squared resolution factor without extra
             keys. "pair_variance", "pair_resolution" and "pair_output_only"
             add the same U-only exact dictionary to the respective modes.
+            "union_variance", "union_resolution" and "union_output_only"
+            also read four additional contrasts from omitted-row moments.
+            No variant chooses the settings using test labels.
 
         Returns
         -------
@@ -287,11 +296,14 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             An unfitted, cloneable estimator. Neural weights remain frozen.
             Two calibration folds share one sequence of K deep supports.
         """
-        variants = ("original", "resolution", "fixed", "output_only", "variance",
-                    "pair_variance", "pair_resolution", "pair_output_only")
+        variants = (
+            "original", "resolution", "fixed", "output_only", "variance",
+            "pair_variance", "pair_resolution", "pair_output_only",
+            "union_variance", "union_resolution", "union_output_only",
+        )
         if variant not in variants:
             raise ValueError("Unknown single-context variant")
-        mode = variant.removeprefix("pair_")
+        mode = variant.removeprefix("pair_").removeprefix("union_")
         return cls(
             model_path=model_path, active_rows=active_rows, selection="sample", readout="direct",
             probe_rows=4096, sample_seed=sample_seed, min_class_rows=2048, cache=cache,
@@ -300,7 +312,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             representation="hybrid", preprocessing="codes", row_memory="wide",
             row_gain=0. if mode == "output_only" else .5,
             row_weighting=mode if mode in ("resolution", "variance") else "fixed",
-            exact_pairs=variant.startswith("pair_"),
+            exact_pairs=variant.startswith(("pair_", "union_")), class_moments=variant.startswith("union_"),
             cross_read="paired", prior_shift=True, blend=.25,
         )
 
@@ -321,8 +333,9 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 or self.feature_groups not in ("none", "axis", "joint", "repeats")
                 or self.preprocessing not in ("official", "device", "codes")
                 or self.row_weighting not in ("fixed", "resolution", "variance")
-                or not isinstance(self.exact_pairs, bool)
-                or ((self.row_weighting != "fixed" or self.exact_pairs) and self.cross_read != "paired")
+                or not isinstance(self.exact_pairs, bool) or not isinstance(self.class_moments, bool)
+                or ((self.row_weighting != "fixed" or self.exact_pairs or self.class_moments)
+                    and self.cross_read != "paired")
                 or not isinstance(self.fused_histogram, bool)
                 or (self.fused_histogram and self.row_memory not in ("low", "wide", "deep"))
                 or self.row_memory not in ("none", "local", "low", "wide", "deep")
@@ -435,6 +448,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                     self.posterior_ = FoldPrior.fit(
                         bank_x, bank_y, engine.n_classes_, self.sample_seed, budget, self.metric_steps, anchors,
                         fused_histogram=self.fused_histogram, exact_pairs=self.exact_pairs,
+                        class_moments=self.class_moments,
                     )
                 else:
                     self.posterior_ = OmittedPrior.fit(

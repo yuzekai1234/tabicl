@@ -20,6 +20,7 @@ from ._anchor_exact import KeyMemory
 from ._anchor_exclusion import rank_without_self
 from ._anchor_index import _code
 from ._anchor_metric import SupportMap
+from ._anchor_discriminant import ClassMoments, GlobalEvidence
 from ._anchor_order import ConditionalOrder
 from ._axis_regions import column_scale_gain
 from ._metric import MetricMemory
@@ -229,7 +230,7 @@ class FoldPrior:
     reader: FoldReadout
     active: Tensor
     order: Tensor
-    dictionary: KeyMemory | None = field(default=None, kw_only=True)
+    dictionary: KeyMemory | GlobalEvidence | None = field(default=None, kw_only=True)
 
     @classmethod
     @torch.no_grad()
@@ -245,6 +246,7 @@ class FoldPrior:
         fused_histogram: bool = False,
         *,
         exact_pairs: bool = False,
+        class_moments: bool = False,
     ) -> FoldPrior:
         """Build one address map; folded feature lookup is needed only at fit time."""
         features, labels = anchors
@@ -252,14 +254,17 @@ class FoldPrior:
             raise ValueError("Need 256 omitted examples and at least two active anchors")
         geo = FoldGeometry.fit(x, y, classes, seed, budget, steps, fused_histogram)
         bank = FoldBank.build(geo, features, labels)
+        count = torch.bincount(y.long(), minlength=classes)
         dictionary = KeyMemory.fit(x, y, classes) if exact_pairs else None
+        if class_moments:
+            prior = (count.float() + 1.) / (len(y) + classes)
+            dictionary = GlobalEvidence(ClassMoments.fit(x, y, classes), prior, dictionary)
         extra = dictionary.read(features) if dictionary is not None else None
 
         def design(held: Tensor) -> Tensor:
             terms = bank.training(held)
             return torch.cat((terms, extra), 2) if extra is not None else terms
 
-        count = torch.bincount(y.long(), minlength=classes)
         k = len(labels)
         rng = torch.Generator(device=x.device).manual_seed(seed + 143)
         order = torch.randperm(k, generator=rng, device=x.device)

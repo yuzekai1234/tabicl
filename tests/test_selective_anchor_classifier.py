@@ -699,7 +699,10 @@ def test_resolution_strength_and_settings():
         ResolutionMessage(torch.zeros(2, 3), 0, .5)(torch.randn(1, 2, 5))
 
 
-@pytest.mark.parametrize("variant", ["pair_variance", "pair_resolution", "pair_output_only", "variance"])
+@pytest.mark.parametrize("variant", [
+    "pair_variance", "pair_resolution", "pair_output_only", "variance",
+    "union_resolution", "union_variance", "union_output_only",
+])
 def test_budget_exact_dictionary_matches_research_and_cache(tiny, variant, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     from _selective_calibrated import CalibratedAnchor
@@ -715,17 +718,18 @@ def test_budget_exact_dictionary_matches_research_and_cache(tiny, variant, monke
     options = dict(sample_seed=411, device="cpu", use_amp=False)
     if variant == "variance":
         ref = CompactReader(tiny, 135, kind="bare", **options)
-    elif variant == "pair_resolution":
-        ref = CalibratedAnchor(tiny, 135, keys=True, rule="resolution", **options)
+    elif variant.endswith("_resolution"):
+        ref = CalibratedAnchor(tiny, 135, keys=True, rule="resolution", moments=variant.startswith("union"), **options)
     else:
         mode = "late" if variant.endswith("only") else "variance"
-        ref = InteractionReader(tiny, 135, treatment=mode, **options)
+        ref = InteractionReader(tiny, 135, treatment=mode, kind=variant.split("_")[0], **options)
     ref.fit(x, y)
     expected = ref.predict_proba(q)
     estimator = AnchorClassifier.from_budget(tiny, 135, variant=variant, **options)
     direct = clone(estimator).fit(x, y)
     assert direct.n_contexts_ == 1 and not len(direct.probes_) and direct.groups_ is None
     assert direct.exact_pairs == (variant != "variance")
+    assert direct.class_moments == variant.startswith("union_")
     assert (direct.posterior_.dictionary is not None) == direct.exact_pairs
     torch.testing.assert_close(ref.ids_, direct.ids_)
     torch.testing.assert_close(ref.posterior_.active, direct.posterior_.active)
@@ -743,6 +747,8 @@ def test_budget_exact_dictionary_matches_research_and_cache(tiny, variant, monke
 
 
 def test_exact_key_options_require_the_calibrated_fold_recipe():
+    with pytest.raises(ValueError):
+        AnchorClassifier("missing", class_moments=True).fit([[0], [1]], [0, 1])
     with pytest.raises(ValueError):
         AnchorClassifier("missing", exact_pairs=True).fit([[0], [1]], [0, 1])
     with pytest.raises(ValueError):
