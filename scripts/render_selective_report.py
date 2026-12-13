@@ -32,7 +32,7 @@ SCOPES = {
 BANDS = {"long": "长表 · N ≥ 16,384", "medium": "中表 · N 为 8,193–16,383"}
 PROFILES = {"1/4": "25%", "1/8": "12.5%", "1/2": "50%"}
 CONTROLS = (
-    ("subset", "普通分层抽取"), ("global", "全表编码后取 K 行"), ("delta", "旧差分读取器"),
+    ("subset", "仅用完全相同的 K 行"), ("global", "全表编码后取 K 行"), ("delta", "旧差分读取器"),
     ("count", "仅作类别先验修正"), ("late", "关掉写回，保留末端混合"), ("wrongdual", "打乱未选标签后重拟合（含末端）"),
     ("mismatchdual", "打乱 K 行写回位置"), ("suppdual", "仅支持侧写回"), ("querydual", "仅查询侧写回"),
     ("baredual", "去掉附加列组"), ("shift", "保留写回，移除末端混合"),
@@ -140,7 +140,7 @@ def _plot(rows: pd.DataFrame, panel: str) -> str:
 
 def _table(rows: pd.DataFrame, key: str) -> str:
     header = ("任务或来源", "N", "K", "Q", "ΔAUC", "ΔLL", "速度比", "首次 ms", "全量 ms",
-              "写回 ΔAUC", "同时间 ΔAUC", "种子 σ")
+              "写回 ΔAUC", "同时间 ΔAUC", "种子 σ", "对同 K 行", "对全表编码", "对差分读取")
     body = []
     for idx, row in rows.iterrows():
         speed = math.exp(row.log_speed_full)
@@ -151,7 +151,8 @@ def _table(rows: pd.DataFrame, key: str) -> str:
             f'<td class="{_color(speed - 1)}">{speed:.2f}×</td>'
             f'<td>{row.cold_ms:,.0f}</td><td>{row.full_cold_ms:,.0f}</td>'
             f'<td>{_number(row.d_auc_vs_late)}</td><td>{_number(row.within_10pct_d_auc)}</td>'
-            f'<td>{row.seed_sd:.3f}</td></tr>'
+            f'<td>{row.seed_sd:.3f}</td><td>{_number(row.d_auc_vs_subset)}</td>'
+            f'<td>{_number(row.d_auc_vs_global)}</td><td>{_number(row.d_auc_vs_delta)}</td></tr>'
         )
     titles = "".join(f'<th scope="col">{h}</th>' for h in header)
     return f'<div class="scroll"><table><thead><tr>{titles}</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
@@ -223,23 +224,24 @@ def _panel(s: pd.Series, rows: pd.DataFrame, key: str, initial: bool) -> str:
 <p>越靠右越快，越靠上 AUC 越好。选择圆点定位明细。横线代表精度持平，竖线代表同等耗时。</p></div>
 <aside><h3>平均值之外</h3>
 <p>AUC 提高的有 {s.wins} {unit}，中位变化 {_number(s["median"])} 点。
-最差的 {escape(s.worst_task)} 为 {_number(s.worst)} 点。去掉提升最大的两项后，平均 {_number(s.all_but_two)} 点。</p>
+最差的 {escape(s.worst_task)} 为 {_number(s.worst)} 点。去掉 ΔAUC 最高的两项后，平均 {_number(s.all_but_two)} 点。</p>
 <p>损失超过 0.1、0.2、0.5、1 点的分别有 {s.losses_01}、{s.losses_02}、{s.losses_05}、{s.losses_1} 项。
-选择种子间平均标准差 {s.seed_sd:.3f} 点。低频类 ΔLL 为 {tail}，共 {s.tail_units} 项。</p>
+各表选行种子的平均标准差 {s.seed_sd:.3f} 点。低频类 ΔLL 为 {tail}，共 {s.tail_units} 项。</p>
 <h3>一次深层调用</h3>
 <p>支持状态占全量 {s.slots:.1%}，计入查询后全部状态占 {s.single_states:.1%}。
 支持自注意力和查询读取的交互对合计占 {s.single_pairs:.1%}。全表浅层检索、编码和权重加载均计入时间。</p>
 </aside></div>
 <h3>逐项结果，按 AUC 变化从低到高</h3>
 <p>写回列与关掉写回但保留附加列和同一末端读数的方案相比。同时间列只用计时种子。横杠表示无完整匹配。
-N、K、Q 为支持、入选、查询行数的均值，表内四舍五入。</p>
+N、K、Q 为支持、入选、查询行数的均值，表内四舍五入。右侧最后三列均为 AUC 差值，固定相同的 K 行及其顺序。</p>
 {_table(rows, key)}
 <h3>两种全量参照</h3>
 <p>相对优化全量，平均 AUC 为 {s.auc:.5f} 对 {s.ref_auc:.5f}，log loss 为 {s.logloss:.5f} 对 {s.ref_logloss:.5f}，
 首次平均耗时 {s.cold_ms:,.0f} 对 {s.full_cold_ms:,.0f} 毫秒，增量峰值显存 {s.peak_mib:,.0f} 对 {s.full_peak_mib:,.0f} MiB。
 相对官方默认单视图，ΔAUC {_number(s.d_auc_stock)} 点，ΔLL {_number(s.d_logloss_stock, 4)}，速度比 {s.speed_stock:.2f}×。</p>
-<h3>相同推理时间能用多少普通样本</h3>
-<p>只根据耗时在普通分层抽取与全量中匹配。不完整的单位单列为未匹配。两边都用种子 17。
+<h3>在相同推理时间内能处理多少随机样本</h3>
+<p>只根据耗时在普通分层抽取与全量中匹配。普通分层抽取没有主方法的少数类最低配额，可能选中不同样本。
+任何一折未匹配时，整张表不计入相应分数差。两边都用种子 17。
 速度比等于该行匹配对照的耗时除以本方法耗时。</p>
 {_times(s)}
 <h3>未选行的贡献</h3>
@@ -318,7 +320,7 @@ def _page(panels: list[tuple], stamp: str) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>Read All, Reason Selectively · 单视图评测</title><style>{STYLE}</style></head><body><main>
-<header><span>TABICLv2　/　单视图分类实验　/　A800</span>
+<header><span>TabICLv2　/　首轮单视图分类实验　/　A800</span>
 <h1>Read All, Reason Selectively</h1>
 <p>所有训练行参与浅层读取。每层只更新 K 个真实支持状态和 Q 个查询，不增加摘要或探针。
 AUC 差值以百分点计，越高越好。log loss 差值简称 ΔLL，越低越好。速度比大于 1 才有加速。</p></header>
