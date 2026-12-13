@@ -275,7 +275,7 @@ class RowMessage:
 
 
 # ---- Support-side damping for the paired calibration recipe
-def _resolution_gain(scores: Tensor) -> Tensor:
+def _resolution_gain(scores: Tensor, *, variance: bool = False) -> Tensor:
     """Estimate the fraction of class variance explained by probability dispersion."""
     if scores.ndim != 2 or not len(scores) or scores.size(1) < 2:
         raise ValueError("Expected one score vector per reference row")
@@ -283,7 +283,8 @@ def _resolution_gain(scores: Tensor) -> Tensor:
     mean = p.mean(0)
     variation = (p - mean).square().sum(1).mean()
     total = (mean * (1. - mean)).sum()
-    return (variation / total.clamp_min(1.e-8)).clamp(0., 1.).sqrt()
+    ratio = (variation / total.clamp_min(1.e-8)).clamp(0., 1.)
+    return ratio if variance else ratio.sqrt()
 
 
 @dataclass
@@ -291,6 +292,7 @@ class ResolutionMessage(RowMessage):
     """Scale each support half by its own dispersion and all queries by the full K gain."""
 
     query_gain: Tensor | None = None
+    variance: bool = False
 
     @torch.no_grad()
     def __call__(self, hidden: Tensor) -> Tensor:
@@ -303,9 +305,9 @@ class ResolutionMessage(RowMessage):
         if k < 2 or self.fold_order is None:
             raise ValueError("Expected both cross-calibrated support folds")
         delta = super().__call__(hidden)
-        self.query_gain = _resolution_gain(self.scores[:k])
+        self.query_gain = _resolution_gain(self.scores[:k], variance=self.variance)
         weight = self.scores.new_empty(len(self.scores))
         for ids in self.fold_order.tensor_split(2):
-            weight[ids] = _resolution_gain(self.scores[ids])
+            weight[ids] = _resolution_gain(self.scores[ids], variance=self.variance)
         weight[k:] = self.query_gain
         return delta * weight[None, :, None]

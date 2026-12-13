@@ -7,7 +7,7 @@ unlabeled and shared. Calibration folds never create more neural contexts.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import torch
 from torch import Tensor
@@ -16,6 +16,7 @@ from torch.nn import functional as F
 from ._anchor_calibration import RetrievalCalibration, _center
 from ._anchor_distinct import DistinctIndex, LeafMemory
 from ._anchor_equality import equality_group
+from ._anchor_exact import KeyMemory
 from ._anchor_exclusion import rank_without_self
 from ._anchor_index import _code
 from ._anchor_metric import SupportMap
@@ -228,6 +229,7 @@ class FoldPrior:
     reader: FoldReadout
     active: Tensor
     order: Tensor
+    dictionary: KeyMemory | None = field(default=None, kw_only=True)
 
     @classmethod
     @torch.no_grad()
@@ -241,6 +243,8 @@ class FoldPrior:
         steps: int,
         anchors: tuple[Tensor, Tensor],
         fused_histogram: bool = False,
+        *,
+        exact_pairs: bool = False,
     ) -> FoldPrior:
         """Build one address map; folded feature lookup is needed only at fit time."""
         features, labels = anchors
@@ -248,6 +252,13 @@ class FoldPrior:
             raise ValueError("Need 256 omitted examples and at least two active anchors")
         geo = FoldGeometry.fit(x, y, classes, seed, budget, steps, fused_histogram)
         bank = FoldBank.build(geo, features, labels)
+        dictionary = KeyMemory.fit(x, y, classes) if exact_pairs else None
+        extra = dictionary.read(features) if dictionary is not None else None
+
+        def design(held: Tensor) -> Tensor:
+            terms = bank.training(held)
+            return torch.cat((terms, extra), 2) if extra is not None else terms
+
         count = torch.bincount(y.long(), minlength=classes)
         k = len(labels)
         rng = torch.Generator(device=x.device).manual_seed(seed + 143)
@@ -255,11 +266,11 @@ class FoldPrior:
         first, second = order.tensor_split(2)
         scores = x.new_empty(k, classes, dtype=torch.float32)
         for source, held in ((first, second), (second, first)):
-            terms = bank.training(held)
+            terms = design(held)
             reader = FoldReadout.fit(terms[source], labels[source], count, k)
             scores[held] = reader.apply(terms[held])
-        final = FoldReadout.fit(bank.training(order[:0]), labels, count, k)
-        return cls(bank.index, geo.tree, final, scores, order)
+        final = FoldReadout.fit(design(order[:0]), labels, count, k)
+        return cls(bank.index, geo.tree, final, scores, order, dictionary=dictionary)
 
     @torch.no_grad()
     def read(self, x: Tensor, active: int = 0) -> Tensor:
@@ -268,7 +279,10 @@ class FoldPrior:
             raise ValueError("Expected the entire ordered K prefix or queries alone")
         if active == len(x):
             return self.active
-        values = self.reader.apply(_unmasked(self.index, self.tree, x[active:]))
+        terms = _unmasked(self.index, self.tree, x[active:])
+        if self.dictionary is not None:
+            terms = torch.cat((terms, self.dictionary.read(x[active:])), 2)
+        values = self.reader.apply(terms)
         return torch.cat((self.active, values)) if active else values
 
     def tensors(self) -> list[Tensor]:
@@ -276,4 +290,6 @@ class FoldPrior:
         tensors = self.index.tensors() + [self.active, self.order, self.reader.mean, self.reader.offset, self.reader.weight]
         if self.tree is not None:
             tensors.extend(self.tree.tensors())
+        if self.dictionary is not None:
+            tensors.extend(self.dictionary.tensors())
         return tensors

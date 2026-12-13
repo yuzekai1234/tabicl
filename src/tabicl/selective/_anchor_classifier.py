@@ -159,10 +159,14 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         Opt in to a support-only Triton backend for the residual trees
         in row_memory. Requires NVIDIA CUDA and Triton. The first call
         can include compilation time for each bin and class count.
-    row_weighting : {"fixed", "resolution"}, default="fixed"
+    row_weighting : {"fixed", "resolution", "variance"}, default="fixed"
         Multiply each hidden update by the support-only probability
-        dispersion factor. Requires paired cross-reading. The scale
-        measures variation and does not establish prediction accuracy.
+        dispersion factor. "variance" uses the ratio to the corresponding
+        categorical variance, "resolution" uses its square root. Both
+        require paired cross-reading. Neither measures prediction accuracy.
+    exact_pairs : bool, default=False
+        Add up to 21 class contrasts for exact matches on one or two
+        columns from the omitted support set. Requires paired cross-reading.
 
     Notes
     -----
@@ -203,6 +207,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         blend: float = 0.,
         fused_histogram: bool = False,
         row_weighting: str = "fixed",
+        exact_pairs: bool = False,
     ):
         self.model_path = model_path
         self.active_rows = active_rows
@@ -232,6 +237,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         self.blend = blend
         self.fused_histogram = fused_histogram
         self.row_weighting = row_weighting
+        self.exact_pairs = exact_pairs
 
     @classmethod
     def from_budget(
@@ -264,13 +270,16 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             PyTorch device, e.g. "cuda:0".
         use_amp : bool, default=True
             Protect the first column block, or set False for full FP32.
-        variant : {"original", "resolution", "fixed", "output_only"}, default="original"
+        variant : str, default="original"
             "original" uses extra column groups and a fixed hidden update.
             All other choices use only the original neural input columns.
             "resolution" shrinks the update using support probability
             dispersion. "fixed" keeps its original gain. "output_only"
             disables the hidden update. Each choice keeps the same ordered
             support IDs, class correction and 25% shallow output weight.
+            "variance" uses the squared resolution factor without extra
+            keys. "pair_variance", "pair_resolution" and "pair_output_only"
+            add the same U-only exact dictionary to the respective modes.
 
         Returns
         -------
@@ -278,16 +287,20 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
             An unfitted, cloneable estimator. Neural weights remain frozen.
             Two calibration folds share one sequence of K deep supports.
         """
-        if variant not in ("original", "resolution", "fixed", "output_only"):
+        variants = ("original", "resolution", "fixed", "output_only", "variance",
+                    "pair_variance", "pair_resolution", "pair_output_only")
+        if variant not in variants:
             raise ValueError("Unknown single-context variant")
+        mode = variant.removeprefix("pair_")
         return cls(
             model_path=model_path, active_rows=active_rows, selection="sample", readout="direct",
             probe_rows=4096, sample_seed=sample_seed, min_class_rows=2048, cache=cache,
             device=device, use_amp=use_amp, encoder="first" if use_amp else "fp32",
             feature_groups="repeats" if variant == "original" else "none",
             representation="hybrid", preprocessing="codes", row_memory="wide",
-            row_gain=0. if variant == "output_only" else .5,
-            row_weighting="resolution" if variant == "resolution" else "fixed",
+            row_gain=0. if mode == "output_only" else .5,
+            row_weighting=mode if mode in ("resolution", "variance") else "fixed",
+            exact_pairs=variant.startswith("pair_"),
             cross_read="paired", prior_shift=True, blend=.25,
         )
 
@@ -307,8 +320,9 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 or not isinstance(self.min_class_rows, int) or self.min_class_rows < 0 or self.representation not in MAPS
                 or self.feature_groups not in ("none", "axis", "joint", "repeats")
                 or self.preprocessing not in ("official", "device", "codes")
-                or self.row_weighting not in ("fixed", "resolution")
-                or (self.row_weighting == "resolution" and self.cross_read != "paired")
+                or self.row_weighting not in ("fixed", "resolution", "variance")
+                or not isinstance(self.exact_pairs, bool)
+                or ((self.row_weighting != "fixed" or self.exact_pairs) and self.cross_read != "paired")
                 or not isinstance(self.fused_histogram, bool)
                 or (self.fused_histogram and self.row_memory not in ("low", "wide", "deep"))
                 or self.row_memory not in ("none", "local", "low", "wide", "deep")
@@ -420,7 +434,7 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
                 if self.cross_read in ("fold", "paired"):
                     self.posterior_ = FoldPrior.fit(
                         bank_x, bank_y, engine.n_classes_, self.sample_seed, budget, self.metric_steps, anchors,
-                        fused_histogram=self.fused_histogram,
+                        fused_histogram=self.fused_histogram, exact_pairs=self.exact_pairs,
                     )
                 else:
                     self.posterior_ = OmittedPrior.fit(
@@ -575,8 +589,10 @@ class AnchorClassifier(ClassifierMixin, BaseEstimator):
         order = self.posterior_.order if self.cross_read == "paired" and k else None
         scores = self.posterior_.read(x, k)
         projection = None if k else self.projection_
-        if self.row_weighting == "resolution":
-            return ResolutionMessage(scores, k, self.row_gain, projection, order, self.query_gain_)
+        if self.row_weighting in ("resolution", "variance"):
+            return ResolutionMessage(
+                scores, k, self.row_gain, projection, order, self.query_gain_, variance=self.row_weighting == "variance",
+            )
         return RowMessage(scores, k, self.row_gain, projection, order)
 
     def _forward(self, query: Tensor) -> tuple[Tensor, Tensor | None]:

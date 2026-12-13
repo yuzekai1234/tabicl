@@ -697,3 +697,53 @@ def test_resolution_strength_and_settings():
         AnchorClassifier("missing", row_weighting="resolution").fit([[0], [1]], [0, 1])
     with pytest.raises(ValueError):
         ResolutionMessage(torch.zeros(2, 3), 0, .5)(torch.randn(1, 2, 5))
+
+
+@pytest.mark.parametrize("variant", ["pair_variance", "pair_resolution", "pair_output_only", "variance"])
+def test_budget_exact_dictionary_matches_research_and_cache(tiny, variant, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from _selective_calibrated import CalibratedAnchor
+    from _selective_compact_reader import CompactReader
+    from _selective_interaction_reader import InteractionReader
+    from study_selective_anchor import DeepLedger
+
+    rng = np.random.default_rng(3100)
+    data = rng.integers(0, 7, (559, 6)).astype(np.float32)
+    data[::8] = data[3]
+    x, q = data[:540], data[540:]
+    y = (x[:, 0] + x[:, 2]).astype(int) % 3
+    options = dict(sample_seed=411, device="cpu", use_amp=False)
+    if variant == "variance":
+        ref = CompactReader(tiny, 135, kind="bare", **options)
+    elif variant == "pair_resolution":
+        ref = CalibratedAnchor(tiny, 135, keys=True, rule="resolution", **options)
+    else:
+        mode = "late" if variant.endswith("only") else "variance"
+        ref = InteractionReader(tiny, 135, treatment=mode, **options)
+    ref.fit(x, y)
+    expected = ref.predict_proba(q)
+    estimator = AnchorClassifier.from_budget(tiny, 135, variant=variant, **options)
+    direct = clone(estimator).fit(x, y)
+    assert direct.n_contexts_ == 1 and not len(direct.probes_) and direct.groups_ is None
+    assert direct.exact_pairs == (variant != "variance")
+    assert (direct.posterior_.dictionary is not None) == direct.exact_pairs
+    torch.testing.assert_close(ref.ids_, direct.ids_)
+    torch.testing.assert_close(ref.posterior_.active, direct.posterior_.active)
+    trace = DeepLedger(direct.engine_.model_.icl_predictor)
+    actual, visits = trace.measure(lambda: direct.predict_proba(q))
+    assert visits["support"] == [135, 135] and visits["query"] == [len(q), len(q)]
+    np.testing.assert_allclose(actual, expected, atol=1.e-6)
+    cached = clone(estimator).set_params(cache="index").fit(x, y)
+    assert cached.cache_bytes_ > 0 and cached.support_slots_ == 135
+    assert (cached.query_gain_ is None) == variant.endswith("only")
+    np.testing.assert_allclose(cached.predict_proba(q[[7, 2]]), expected[[7, 2]], atol=2.e-5)
+    np.testing.assert_allclose(cached.predict_proba(q), expected, atol=2.e-5)
+    cached.fit(x[:90], y[:90])
+    assert cached.support_slots_ == 90 and cached.posterior_ is None and cached.query_gain_ is None
+
+
+def test_exact_key_options_require_the_calibrated_fold_recipe():
+    with pytest.raises(ValueError):
+        AnchorClassifier("missing", exact_pairs=True).fit([[0], [1]], [0, 1])
+    with pytest.raises(ValueError):
+        AnchorClassifier("missing", row_weighting="variance").fit([[0], [1]], [0, 1])
