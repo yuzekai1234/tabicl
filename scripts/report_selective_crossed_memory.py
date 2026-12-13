@@ -40,7 +40,7 @@ def _effects(grid: pd.DataFrame) -> dict[str, pd.Series]:
         "change_input": .5 * (grid.fa + grid.fb) - same,
         "change_both": grid.baredual - same,
         "cross_minus_full": apart - grid.baredual,
-        "full_interaction": grid.baredual - grid["only"] - grid.fullwrite + grid.prioronly,
+        "full_interaction": grid.baredual - grid["only"] - grid.allwrite + grid.prioronly,
     }
 
 

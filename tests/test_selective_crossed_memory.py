@@ -32,7 +32,8 @@ def test_parts_and_output_chessboard() -> None:
 
 def test_balanced_directions() -> None:
     rows = []
-    for pos, method in enumerate(RULES):
+    assert not any(m.startswith(("full", "shallow")) for m in RULES)
+    for method in RULES:
         info = json.dumps(dict(omitted=1025, half=512, response=.3, shared_score=.8))
         rows.append(dict(
             suite="talent", dataset="A", family="a", strict_source=True, profile="1/4", row_key="x",

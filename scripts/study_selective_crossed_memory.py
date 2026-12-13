@@ -28,7 +28,7 @@ from tabicl.selective import AnchorClassifier
 
 
 SHARED = ("only", "baredual")
-RULES = SHARED + ("prioronly", "fullwrite", "latea", "lateb", "writea", "writeb",
+RULES = SHARED + ("prioronly", "allwrite", "latea", "lateb", "writea", "writeb",
                   "aa", "ab", "ba", "bb", "af", "bf", "fa", "fb")
 
 
@@ -51,7 +51,7 @@ def _angle(first: Tensor, second: Tensor) -> float:
 
 def _grid(deep: dict, scores: dict) -> Iterator[tuple[str, Tensor]]:
     for name, left, right in (
-        ("prioronly", "o", None), ("fullwrite", "f", None), ("only", "o", "f"), ("baredual", "f", "f"),
+        ("prioronly", "o", None), ("allwrite", "f", None), ("only", "o", "f"), ("baredual", "f", "f"),
         ("latea", "o", "a"), ("lateb", "o", "b"), ("writea", "a", None), ("writeb", "b", None),
     ):
         yield name, deep[left] if right is None else .75 * deep[left] + .25 * scores[right]
