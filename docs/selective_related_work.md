@@ -300,3 +300,13 @@ a259 用每个支持半折内预测概率的离散程度做衰减。若概率刚
 - [PyTorch 的 CUDA 图内存管理](https://docs.pytorch.org/docs/stable/notes/cuda.html#graph-memory-management)
   要求共享池时保证图的使用顺序和串行性，并考虑输出张量的存活。a277 只在单线程诊断中隔离这几种因素。
   用于模型返回的长期树参数在捕获范围之外分配。实验不改变已冻结的推理协议。
+
+## 跨地址残差的相关工作
+
+- [Ghosh、Hastie 和 Owen，Backfitting for Large Scale Crossed Random Effects Regressions](https://arxiv.org/abs/2007.10612)
+  研究交叉随机效应中的迭代计算和充分条件。a289 的多个地址带有确定的包含关系，
+  此处单独给出频数加权系统的谱界，不沿用其数据生成假设。
+- [Kündig 和 Sigrist，Scalable Krylov Subspace Methods for Generalized Mixed-Effects Models with Crossed Random Effects](https://arxiv.org/abs/2505.09552)
+  已经研究了混合效应模型中共轭梯度等方法的扩展和误差。
+  本文的对照价值在于保持完整类别计数的前提下改变地址共现，观察它进入真实支持和预测后有何变化。
+  岭回归、分组统计、对偶求解和稀疏矩阵乘法均属于已有工具。
