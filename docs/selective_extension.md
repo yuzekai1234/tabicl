@@ -59,3 +59,65 @@ python scripts/_selective_extension.py --manifest extension_295
 
 [数据读取](../scripts/_selective_extension.py)记录脚本、归档和行 ID 的摘要。
 预测进程再次读取并核验归档和原始行边界。读取结果只写清单及表级统计。
+
+## a303 冻结的评测方案
+
+冻结前已打开首轮 47 任务结果及部分事后单种子分析，特别是 a259、a261、a267、
+a271、a275、a276 与 a281，还看过 a294 在开发长表的结果。已核验上述六个任务的
+元数据。a286 的七个任务和 47 任务追加复测已经启动，只监控过进入哪张表、条数、
+内存和异常，尚未查看分数。a303 冻结后不依据评测结果替换主要候选或更改切分。
+a303 在 47 张已打开表的重复均写为事后对照，不用作再次留出。
+
+### 主假设
+
+以相同精度优化全量 `full` 为主参照。主候选 **barepairvariance25** 保持一张表、
+一个上下文和 25% 真实深层行。利用 a219 的共享检索库，取消额外输入列组。仅按 U 内
+逐列留一 log loss 增益选最多 6 列。再加这些列的单列、精确列对，一共不超过 21 个
+计数通道。每组按 16 个先验样本平滑，未命中的组不投票。按同一受保护的两半折
+拟合读出。把隐藏写入的增益设为原值的 g 倍，g 是支持折预测概率方差与相同先验下
+类别指示变量总方差的比值。原始输出和浅层读出按 75/25 混合。不加第二个 ICL 上下文。
+
+依据是两条独立的事后线索。a261 加精确列对同时改善两个首轮长表组的单种子平均 AUC。
+a259 用 g 代替其平方根在弱信号表大幅降低写回量。两者结合能否保持收益、能否在真实表
+抵偿开销，都还需验证。
+
+1. 首要终点是三张真实长表分别及其等权平均的 ROC-AUC 差、log loss 差、首次预测
+   端到端加速。报告最差、去掉最佳的均值、逐种子尾部。两个中等表检查成本交界和
+   另一个迁移区间，另列合成表。没有足够表数作显著性或非劣性推断。不要把单点
+   接近预期的 0.1 至 0.2 个 AUC 百分点理解为达标。
+2. 同 K、同折、同预处理和同一有序行 ID，对照 `subset25` 直接截断、
+   `barepairlate25` 仅输出、`barepairinput25` 仅写回与先验修正、
+   `barepairresolve25` 按 √g 写入、`barevariance25` 移除列对字典。
+   `bareresolution25` 是 a286 主候选。`fullpair` 在相同浅层输出条件下恢复全部深层行，
+   可以估算深层行减少和隐藏写回的联合代价。官方 `stock` 单列，不代替主参照。
+3. 有界候选路径 `combovariance25` 是预先指定的备选。只查 U，用全表秩窗口、精确列对、
+   类别矩、浅层树，以及四段 32 键的多维秩地址和有界重排。以 `combolate25`、
+   `fullcombo` 和去掉树或向量重排的各版本对照。另测加类别矩、动态交互键。
+   不根据多个对照事后选择一个作为主结果。50% 预算另列，
+   两个增强全量参照的浅层划分固定为 25%，不用于 50% 的同字典推断。
+4. 沿用 [a286 的时间、状态计数、同耗时规则和统计约定](selective_uci.md)。
+   预处理种子 42，支持种子 17、71、209。第一个种子每点预热及审计一次，
+   交错计时三次，其他两个种子各计一次精度。每个划分共 32 × 4 + 21 × 2 = 170
+   条测量。六个新任务 1020 条，另行 47 任务 71 个划分 12070 条。
+   同耗时按种子 17、实测最接近且时长比不超过 1.1 比较，同时报告不超时的最高预算。
+   分母包含无法匹配的任务，覆盖不全时标示样本数。完整表按套件独立聚合。
+   每个划分只运行一张 GPU，不同任务可以换空闲设备。脚本、实际分配、原始记录
+   和中止原因各自保存。
+
+### 运行入口
+
+执行前先在合成同宽输入上跑 a297，核验新增的访问逻辑。以下命令在 A800 的 tabicl
+环境执行。运行名用于复现协议，已存在的结果目录不得复用。工作进程以
+[measure_selective_interactions.py](../scripts/measure_selective_interactions.py) 为入口。
+
+```sh
+bash scripts/run_selective_extension.sh a303_new uci 4 execute
+python scripts/measure_selective_interactions.py --name a303_new --summary external_303
+python scripts/measure_selective_interactions.py --name a303_new --audit --out access_303
+python scripts/measure_selective_interactions.py --name a303_new --tail --out tail_303
+bash scripts/run_selective_extension.sh a303_again followup 1,3,5 execute
+python scripts/measure_selective_interactions.py --name a303_again --summary followup_303
+python scripts/measure_selective_interactions.py --name a303_again --audit --out access_303_followup \
+    --traces a244_trace a259_signal a261_keys a264_moments a294_paths a296_curve a300_keys
+python scripts/measure_selective_interactions.py --name a303_again --tail --out tail_303_followup
+```
