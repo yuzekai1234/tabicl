@@ -81,3 +81,23 @@ def test_column_reuse_guard():
         with pytest.raises(ValueError):
             fold.column_scale_gain(x.clone(), y, 3, 2)
     assert original is fold.column_scale_gain
+
+
+@pytest.mark.parametrize("pairs,moments", [(False, False), (True, False), (False, True), (True, True)])
+def test_batched_optional_terms_and_hidden_labels(pairs, moments):
+    gen = torch.Generator().manual_seed(223)
+    x = torch.randint(9, (1033, 6), generator=gen).float()
+    labels = torch.randint(3, (len(x),), generator=gen)
+    k = 311
+    config = dict(exact_pairs=pairs, class_moments=moments)
+    options = (x[k:], labels[k:], 3, 113, "none", 0, (x[:k], labels[:k]))
+    reference = fold.FoldPrior.fit(*options, **config)
+    with compact_fit(False, True):
+        fit = fold.FoldPrior.fit(*options, **config)
+        held = fit.order.tensor_split(2)[0]
+        labels[held] = (labels[held] + 1) % 3
+        other = fold.FoldPrior.fit(*options, **config)
+    torch.testing.assert_close(fit.active[held], other.active[held])
+    assert (fit.dictionary is not None) == (pairs or moments)
+    torch.testing.assert_close(fit.read(x[:10]), reference.read(x[:10]), atol=5e-4, rtol=1.e-4)
+    torch.testing.assert_close(fit.active, reference.active, atol=5e-4, rtol=1.e-4)

@@ -97,6 +97,9 @@ def _fit(
     steps: int,
     anchors: tuple[Tensor, Tensor],
     fused_histogram: bool = False,
+    *,
+    exact_pairs: bool = False,
+    class_moments: bool = False,
 ) -> fold.FoldPrior:
     features, labels = anchors
     if len(x) < 256 or y.shape != (len(x),) or len(labels) < 2:
@@ -112,10 +115,19 @@ def _fit(
     visible[0, second] = False
     visible[1, first] = False
     terms = torch.stack([bank.training(held) for held in (second, first, order[:0])])
+    dictionary = fold.KeyMemory.fit(x, y, classes) if exact_pairs else None
+    if class_moments:
+        prior = (count.float() + 1.) / (len(y) + classes)
+        dictionary = fold.GlobalEvidence(fold.ClassMoments.fit(x, y, classes), prior, dictionary)
+    if dictionary is not None:
+        extra = dictionary.read(features).expand(3, -1, -1, -1)
+        terms = torch.cat([terms, extra], dim=-1)
     a, b, final = _readers(terms, visible, labels, count)
     scores = x.new_empty(k, classes, dtype=torch.float32)
     scores[second] = a.apply(terms[0, second])
     scores[first] = b.apply(terms[1, first])
+    if dictionary is not None:
+        return fold.FoldPrior(bank.index, geo.tree, final, scores, order, dictionary=dictionary)
     return fold.FoldPrior(bank.index, geo.tree, final, scores, order)
 
 
