@@ -11,7 +11,9 @@ shift
 IFS=, read -r -a ids <<< "$GPUS"
 [[ "$NAME" =~ ^[a-zA-Z0-9_-]+$ && "$GPUS" =~ ^[0-7](,[0-7])*$ ]] || exit 2
 [[ $(printf '%s\n' "${ids[@]}" | sort -u | wc -l) == "${#ids[@]}" ]] || exit 2
-[[ "$RUNNER" =~ ^study_selective(_[a-z]+)*$ && -f scripts/$RUNNER.py && -d src/tabicl ]] || exit 2
+# The wide shape check shares the isolated extension measurement entry point.
+[[ "$RUNNER" =~ ^study_selective(_[a-z]+)*$ || "$RUNNER" == measure_selective_extension ]] || exit 2
+[[ -f scripts/$RUNNER.py && -d src/tabicl ]] || exit 2
 export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 PYTHONHASHSEED=0
 export PYTHONPATH="$PWD/src:$PWD${PYTHONPATH:+:$PYTHONPATH}"
 LOG_DIR="$ROOT/logs/selective/$NAME"
