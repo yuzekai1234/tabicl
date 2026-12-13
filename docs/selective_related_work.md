@@ -284,3 +284,19 @@ a259 用每个支持半折内预测概率的离散程度做衰减。若概率刚
   浅层概率抽取的类别。概率核的规范化与谱界有成熟理论。
   这里要检验的是把这种关系接入同一批活跃行、扣除其可预测部分并外推给查询后，
   能否保住昂贵深层模型省去真实行后的精度。
+
+## 两条信息通路能否相加
+
+- [Wood 等，JMLR 2023](https://www.jmlr.org/papers/v24/23-0041.html) 将预测之间的分歧与集成损失
+  联系起来，交叉熵对应归一化的几何平均。另见
+  [Heskes，NeurIPS 1997](https://papers.neurips.cc/paper_files/paper/1997/hash/59f51fd6937412b7e56ded1ea2470c25-Abstract.html)
+  关于对数意见池权重的工作。a279 使用这一已有恒等式，固定同一批支持行与同一份浅层预测，
+  检验后验信息进入深层前后，末端混合能带来的额外收益如何变化。分歧减少本身没有好坏，
+  必须同时检查单模型的预测质量。
+- [Warrens，A comparison of reliability coefficients for psychometric tests that consist of two parts](https://link.springer.com/article/10.1007/s11634-015-0198-6)
+  比较了不同模型假设下的分半信度。a278 的两个中心化矩阵用 Frobenius 内积代替协方差。
+  单输出且不截断时，4〈A,B〉/‖A+B‖² 正是 Flanagan–Rulon 形式。互斥的 U 子样本
+  仍共用同一组 K 及其校准折，偏差可能相关。它只能作为衰减指标。两个读出一致也可能同时出错。
+- [PyTorch 的 CUDA 图内存管理](https://docs.pytorch.org/docs/stable/notes/cuda.html#graph-memory-management)
+  要求共享池时保证图的使用顺序和串行性，并考虑输出张量的存活。a277 只在单线程诊断中隔离这几种因素。
+  用于模型返回的长期树参数在捕获范围之外分配。实验不改变已冻结的推理协议。
