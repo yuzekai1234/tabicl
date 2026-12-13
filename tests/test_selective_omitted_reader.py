@@ -23,7 +23,8 @@ def _sample() -> tuple:
     x = torch.randint(20, (620, 8), generator=rng).float()
     q = torch.randint(20, (7, 8), generator=rng).float()
     y = torch.randint(3, (620,), generator=rng).float()
-    engine = SimpleNamespace(classes_=[0, 1, 2], device_="cpu", n_classes_=3, n_features_in_=8)
+    engine = SimpleNamespace(classes_=[0, 1, 2], device_="cpu", n_classes_=3, n_features_in_=8,
+                             ensemble_generator_=None)
     return engine, x, y, q
 
 
