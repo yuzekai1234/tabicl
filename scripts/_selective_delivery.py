@@ -66,6 +66,11 @@ TERMS = {
 for _method in extra.walk.VARIANTS:
     for _prefix in ("", "bare", "union", "bareunion"):
         TERMS[_prefix + _method] = (not _prefix.startswith("bare"), _method, "union" in _prefix)
+ORDERED = {}
+for _group in ("rank", "stats", "fast"):
+    for _suffix, _policy in (("late", "off"), ("resolution", "resolution"), ("root", "root")):
+        ORDERED[_group + _suffix] = (False, _policy, _group == "fast")
+TERMS.update(ORDERED)
 BASES = ("full", "stock")
 COMMON = ["suite", "dataset", "split", "row_key"]
 PLAN = COMMON + ["point", "trial"]
@@ -128,9 +133,10 @@ def _estimator(args: argparse.Namespace, point: str, n: int, seed: int):
     if tag == "dual":
         return AnchorClassifier.from_budget(scale.OFFICIAL, k, sample_seed=seed, device="cuda:0")
     columns, rule, keys = TERMS[tag]
-    stats = tag.removeprefix("bare").startswith(("union", "moment"))
+    stats = tag.removeprefix("bare").startswith(("union", "moment", "stats", "fast"))
     return extra.CalibratedAnchor(
-        scale.OFFICIAL, k, sample_seed=seed, columns=columns, rule=rule, keys=keys, moments=stats,
+        scale.OFFICIAL, k, sample_seed=seed, columns=columns, rule=rule, keys=keys,
+        moments=stats, sorted_only=tag in ORDERED,
     )
 
 
@@ -237,7 +243,7 @@ def _manifest(args: argparse.Namespace, task: dict) -> dict:
     meta = native._manifest(args, [task])
     for path in [Path(__file__), Path(args.file), Path(signal.__file__), Path(key_memory.__file__),
                  Path(extra.__file__), Path(uci.__file__), Path(moments.__file__),
-                 Path(extra.walk.__file__)]:
+                 Path(extra.walk.__file__), Path(extra.ordered.__file__)]:
         meta["hashes"][str(path.resolve())] = hashlib.sha256(path.read_bytes()).hexdigest()
     return meta
 

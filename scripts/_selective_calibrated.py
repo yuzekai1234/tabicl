@@ -13,6 +13,7 @@ from pathlib import Path
 import torch
 from torch import Tensor
 
+import _selective_sorted_memory as ordered
 import _selective_bipartite as walk
 from _selective_key_memory import KeyMemory
 from _selective_moments import ClassMoments, GlobalEvidence
@@ -120,6 +121,9 @@ class CalibratedAnchor(AnchorClassifier):
         Include dictionaries for selected exact single and double keys.
     moments : bool, default=False
         Include regularized linear and quadratic class statistics from omitted rows.
+    sorted_only : bool, default=False
+        Read only U rank windows and the requested optional channels, omitting
+        metric learning, tree fits and approximate nearest-neighbor search.
     device : str, default="cuda:0"
         PyTorch device.
     use_amp : bool, default=True
@@ -136,6 +140,7 @@ class CalibratedAnchor(AnchorClassifier):
         rule: str = "resolution",
         keys: bool = False,
         moments: bool = False,
+        sorted_only: bool = False,
         device: str = "cuda:0",
         use_amp: bool = True,
     ):
@@ -150,6 +155,7 @@ class CalibratedAnchor(AnchorClassifier):
         self.rule = rule
         self.keys = keys
         self.moments = moments
+        self.sorted_only = sorted_only
 
     @classmethod
     def from_budget(cls, model_path: str | Path, active_rows: int, **kwargs) -> CalibratedAnchor:
@@ -158,11 +164,13 @@ class CalibratedAnchor(AnchorClassifier):
 
     def _fit_view(self, engine, precision: str, x, labels, plan: AnchorPlan | None = None) -> CalibratedAnchor:
         if (self.rule not in ("off", "dual", "resolution", *walk.VARIANTS) or not isinstance(self.keys, bool)
-                or not isinstance(self.columns, bool) or not isinstance(self.moments, bool) or self.cache):
+                or not isinstance(self.columns, bool) or not isinstance(self.moments, bool) or self.cache
+                or not isinstance(self.sorted_only, bool)
+                or (self.sorted_only and (self.columns or self.keys and not self.moments))):
             raise ValueError("Use one of the registered uncached variants")
         self.row_gain = 0. if self.rule == "off" else .5
         self.feature_groups = "repeats" if self.columns else "none"
-        if not (self.keys or self.moments) or len(labels) <= self.active_rows:
+        if not (self.keys or self.moments or self.sorted_only) or len(labels) <= self.active_rows:
             return super()._fit_view(engine, precision, x, labels, plan)
         # Shape checks and sample selection precede our alternate posterior.
         # Avoid fitting both the standard and the expanded score readers.
@@ -176,6 +184,13 @@ class CalibratedAnchor(AnchorClassifier):
         ids = self.ids_
         keep = torch.ones(len(labels), dtype=torch.bool, device=ids.device)
         keep[ids] = False
+        if self.sorted_only:
+            bank = ordered.SortedMemory.fit(
+                self.support_[keep], self.labels_[keep], engine.n_classes_, self.sample_seed,
+                moments=self.moments, keys=self.keys,
+            )
+            self.posterior_ = ordered.SortedPrior.fit(bank, self.support_[ids], self.labels_[ids], self.sample_seed)
+            return self
         self.posterior_ = _KeyPrior.compile(
             self.support_[keep], self.labels_[keep], engine.n_classes_, self.sample_seed,
             self.support_[ids], self.labels_[ids], self.metric_steps, keys=self.keys, moments=self.moments,

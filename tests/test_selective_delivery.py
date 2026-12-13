@@ -123,3 +123,12 @@ def test_full_control_must_fit_the_same_quarter_seed() -> None:
     combined.loc[combined.point == "fullunion", "assigned"] = "bad"
     with pytest.raises(ValueError, match="Active IDs"):
         _validate(combined, cfg)
+
+
+def test_compact_ordering_has_the_right_channels() -> None:
+    for tag in study.ORDERED:
+        model = study._estimator(_config(), tag + "25", 52000, 17)
+        assert model.sorted_only and not model.columns
+        assert model.keys == tag.startswith("fast")
+        assert model.moments == (not tag.startswith("rank"))
+        assert (model.row_gain == 0.) == tag.endswith("late")

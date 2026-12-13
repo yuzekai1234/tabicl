@@ -95,3 +95,26 @@ def test_walk_dispatch(rule: str) -> None:
     msg = model._message(batch, len(model.ids_))
     h = torch.randn(1, len(batch), 10, generator=torch.Generator().manual_seed(12))
     torch.testing.assert_close(msg(h), walk._write(h, msg, rule))
+
+
+@pytest.mark.parametrize("stats,keys", [(False, False), (True, False), (True, True)])
+def test_rank_only_has_no_hidden_tree(stats: bool, keys: bool, monkeypatch) -> None:
+    from _selective_sorted_memory import SortedPrior
+
+    def reject(*args, **kwargs):
+        raise AssertionError("Built an unwanted vector index or tree")
+
+    monkeypatch.setattr(FoldGeometry, "fit", reject)
+    engine, x, y, q = _sample()
+    model = clone(CalibratedAnchor("fixture", 155, device="cpu", rule="root", moments=stats,
+                                   keys=keys, sorted_only=True))
+    model._fit_view(engine, "first", x, y)
+    assert isinstance(model.posterior_, SortedPrior)
+    assert model.groups_ is None and len(model.ids_) == 155 and len(model.probes_) == 0
+    bank = model.posterior_.index
+    assert (bank.evidence is not None) == stats
+    if stats:
+        assert (bank.evidence.exact is not None) == keys
+    msg = model._message(torch.cat([x[model.ids_], q]), len(model.ids_))
+    torch.testing.assert_close(msg.scores[155:], model.posterior_.read(q))
+    assert model.row_gain == .5
