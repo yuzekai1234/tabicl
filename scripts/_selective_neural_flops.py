@@ -223,6 +223,10 @@ class ShapeTrace:
 
         with ExitStack() as stack:
             stack.enter_context(patch.object(F, "linear", counted))
+            # The older bounded-SDPA launcher caches an independent reference
+            # to functional.linear for the attention output projection.
+            if attention.F is not F:
+                stack.enter_context(patch.object(attention.F, "linear", staticmethod(counted)))
             stack.enter_context(patch.object(attention, "sdpa_with_flattened_batch", product))
             col = self.model.col_embedder.tf_col.blocks
             groups = (("col", [m for b in col for m in (b.multihead_attn1, b.multihead_attn2)]),

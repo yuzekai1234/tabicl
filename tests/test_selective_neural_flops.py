@@ -1,5 +1,6 @@
 """A800: python -m pytest tests/test_selective_neural_flops.py."""
 
+from contextlib import nullcontext
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -9,16 +10,18 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
+from study_selective_bound import _bounded
 from _selective_neural_flops import AttentionSpec, NAMES, NeuralSpec, ShapeTrace
 from tabicl._model._tiled_context import tiled_logits
 from tabicl._model.tabicl import TabICL
 
 
 # ---- Deliberately asymmetric lengths and tiny tiles with short final tiles
+@pytest.mark.parametrize("bounded", [True, False])
 @pytest.mark.parametrize("group,scale,added", [
     ("same", "qassmax-mlp-elementwise", 0), ("valid", "ssmax-mlp", 1), (False, "none", 0),
 ])
-def test_shape_accounting_matches_pytorch(group, scale, added: int):
+def test_shape_accounting_matches_pytorch(group, scale, added: int, bounded: bool):
     model = TabICL(embed_dim=16, col_num_blocks=2, col_nhead=2, col_num_inds=5, col_ssmax=scale,
                    row_num_blocks=3, row_nhead=2, row_num_cls=2, icl_nhead=4, icl_num_blocks=2,
                    col_feature_group=group, icl_ssmax=scale, ff_factor=3).eval()
@@ -35,7 +38,7 @@ def test_shape_accounting_matches_pytorch(group, scale, added: int):
     r = g + 2
     assert cost["row_qk"] == 2 * 18 * (2 * r * r + 2 * r) * 16
     assert cost["col_qk"] == 2 * 2 * 16 * g * 5 * (11 + 18)
-    with ShapeTrace(model).capture() as trace:
+    with _bounded() if bounded else nullcontext(), ShapeTrace(model).capture() as trace:
         out = tiled_logits(model, x, y, cfg, 3, "fp32", cell_limit=37, extra_groups=extra)
     trace.verify(cost)
     assert out.shape == (1, 7, 3)
