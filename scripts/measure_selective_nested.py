@@ -118,7 +118,7 @@ def _run(args: argparse.Namespace) -> None:
                 for rep in range(-1, 3):
                     for point in rng.sample(POINTS, len(POINTS)):
                         result = _measure(x, y, query, truth, point, bench._seed(name, split, 17), rep == -1)
-                        row = dict(suite=suite, family=job["family"], strict_source=job["strict_source"],
+                        row = dict(suite=suite, dataset=name, family=job["family"], strict_source=job["strict_source"],
                                    split=split, row_key=key, rep=rep, **result)
                         if writer is None:
                             writer = csv.DictWriter(fp, fieldnames=list(row))
@@ -243,7 +243,19 @@ def _report(args: argparse.Namespace) -> None:
         for i, m in enumerate(headers)
     )):
         raise ValueError("Inconsistent timing setup")
-    raw = pd.concat([pd.read_csv(p, dtype={"split": str}) for p in paths], ignore_index=True)
+    shards = []
+    for path, header in zip(paths, headers):
+        data = pd.read_csv(path, dtype={"split": str})
+        # Original one-table shards stored the task only in the adjoining
+        # manifest. No guessing by order, file name or benchmark score.
+        if "dataset" not in data:
+            if len(header["tables"]) != 1 or not data.suite.eq(header["tables"][0][0]).all():
+                raise ValueError("Ambiguous table identity")
+            data["dataset"] = header["tables"][0][1]
+        if set(zip(data.suite, data.dataset)) != set(map(tuple, header["tables"])):
+            raise ValueError("Worker table identity mismatch")
+        shards.append(data)
+    raw = pd.concat(shards, ignore_index=True)
     med = _audit(raw)
     gaps = _common(med, args.trace, args.teacher, headers[0]["hashes"])
     tables, summary = _summarize(med)

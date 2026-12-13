@@ -89,7 +89,7 @@ class Trial:
             self.reference[rows] = True
         freq = torch.bincount(y[rows].long(), minlength=c)
         full = torch.bincount(y.long(), minlength=c)
-        self.meta = dict(select_ms=ms, id_overlap=float(self.reference[rows].float().mean()),
+        self.meta = dict(select_ms=ms, id_overlap=int(self.reference[rows].sum()) / k,
                          total_variation=float(.5 * (freq / k - full / len(y)).abs().sum()),
                          class_counts=json.dumps(freq.tolist()))
         return rows, probes
@@ -161,9 +161,19 @@ def _validate(raw: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     for a, b in (("sample", "impact"), ("nofloor", "value"), ("pure", "allvalue")):
         if not counts[a].eq(counts[b]).all():
             raise ValueError("Influence contests must preserve class totals")
-    if (not groups.id_overlap.between(0., 1.).all() or not groups.loc[groups.policy_name.eq("sample"),
-                                                                        "id_overlap"].eq(1.).all()):
+    # Earlier shards used a CUDA float32 reduction for a fraction with a
+    # known integer numerator. Recover it only within one float32 ULP and
+    # only if at most one count can correspond to that measurement.
+    units = groups.id_overlap * groups.k
+    exact = units.round()
+    bound = groups.k * 2. ** -23
+    if (bound.ge(.5).any() or not units.sub(exact).abs().le(bound).all()
+            or not exact.between(0, groups.k).all()
+            or not exact[groups.policy_name.eq("sample")].eq(groups.k[groups.policy_name.eq("sample")]).all()):
         raise ValueError("Invalid overlap with the fixed sample")
+    groups["id_overlap_raw"] = groups.id_overlap
+    groups["id_overlap_count"] = exact.astype("int64")
+    groups["id_overlap"] = exact / groups.k
     return groups
 
 
