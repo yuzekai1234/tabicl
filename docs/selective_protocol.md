@@ -1,5 +1,7 @@
 # Read All, Reason Selectively · 研究协议
 
+> 历史版本。早期研究协议，固定预算实验另有[复现与计量说明](selective_review_protocol.md)。当前版本和固定深层行预算的结果见[阶段检阅首页](selective_review.md)。
+
 起点为本地 main 76eb57f，分类权重为官方 tabicl-classifier-v2-20260212.ckpt，SHA-256 为
 `bdc7dbd5e4ff21f8f0456fcf90c6b7cdf72dbea960f2d05b19bec19f9b3d4ed0`。
 本轮先研究支持集有 2–10 类、支持行数大于预算的表。超出范围单独报告。原有预测器保持默认行为。
