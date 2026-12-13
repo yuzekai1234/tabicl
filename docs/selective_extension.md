@@ -121,3 +121,23 @@ python scripts/measure_selective_interactions.py --name a303_again --audit --out
     --traces a244_trace a259_signal a261_keys a264_moments a294_paths a296_curve a300_keys
 python scripts/measure_selective_interactions.py --name a303_again --tail --out tail_303_followup
 ```
+
+## 来源核查补记
+
+2026-12-13 03:05 UTC，在 a303 已经运行、尚未查看该组分数时，发现两个中等表和 TALENT 的
+记录数及描述一致。[a320](../scripts/audit_selective_sources.py) 把 UCI 全部样本与
+TALENT 的 train、val、test 合并后逐行比较，无需任何标签或模型输出。
+
+- HTRU2 与 htru 的 17,898 条记录在 float32、有序列、按行多重集计数下完全相同。
+  本次查询与旧测试的重叠行数为 697 / 3,580。
+- Dry Bean 与 dry_bean_dataset 在 float32 按列顺序精确匹配 987 / 13,611 行。
+  对 float32 值转为双精度、四舍五入到小数三位并在行内排序后，能按多重集匹配
+  13,608 / 13,611 行，其中两批测试间匹配 555 / 2,723。近似匹配不证明原文件逐字节相同。
+
+这两项只算**同源重切分**。保留原登记、原始记录和全部中等表结果。原脚本生成的
+`strict_source` 标识未检查这两个别名，不能用它声称这两张表有来源独立性。后续核算明确
+排除两项的来源独立资格。三张主分析长表及另列的合成任务不受此项修正影响。
+
+另据研究目标调整，原计划中在已经打开的 47 张表上重复计时的 a303_again 未启动。
+由固定三档 K、同折同种子上的 FLOPs 与精度账单代替。已在运行的六表 a303_new 保留全部
+预先设定的候选、预算和计分。既有计时仅作附录。
