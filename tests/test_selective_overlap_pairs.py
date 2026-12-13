@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import eval_clf as bench
 import _selective_overlap_pairs as pairs
-from study_selective_overlap_pairs import CONTRASTS, _audit, _summarize
+from study_selective_overlap_pairs import CONTRASTS, _audit, _complete, _summarize, study
 
 
 def test_match_without_labels():
@@ -59,9 +59,29 @@ def test_decomposition_matches_native(c):
         ))
     frame = pd.DataFrame(rows)
     _audit(frame, frame)
+    extra = pd.concat([frame, frame.iloc[[0]].assign(strategy="sample_delta"),
+                       frame.iloc[[0]].assign(strategy="sample_global")], ignore_index=True)
+    assert len(_audit(frame, extra)) == len(frame)
+    with pytest.raises(ValueError):
+        _audit(frame, extra.iloc[1:])
+    with pytest.raises(ValueError):
+        _audit(frame, extra.assign(auc=2.))
     with pytest.raises(ValueError):
         _audit(frame.assign(new_mass=.99), frame)
     table, summary = _summarize(frame)
     for values in (table, summary):
         np.testing.assert_allclose(values.d_auc, sum(values["d_" + key + "_auc"] for key in pairs.STRATA))
         np.testing.assert_allclose(values.d_logloss, sum(values["d_" + key + "_ll"] for key in pairs.STRATA))
+
+
+
+def test_full_overlap_coverage():
+    grid = pd.DataFrame([
+        dict(suite="talent", dataset="unit", row_key="fixed", split="0", strategy=arm)
+        for arm in ["dense", *("sample_" + tag for tag in study.MODES)]
+    ])
+    _complete(grid)
+    with pytest.raises(ValueError):
+        _complete(grid.iloc[1:])
+    with pytest.raises(ValueError):
+        _complete(pd.concat([grid, grid.iloc[[0]]]))

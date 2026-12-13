@@ -87,6 +87,10 @@ def _run(args: argparse.Namespace) -> None:
 def _audit(raw: pd.DataFrame, original: pd.DataFrame) -> pd.DataFrame:
     keys = KEYS + ["strategy", "active_sha", "n", "q", "k"]
     main = original[(original.strategy == "dense") | ((original.profile == "1/4") & (original.trial == 17))]
+    # The reference additionally benchmarks the all-row encoder and
+    # differential reader. Neither is part of this overlap experiment.
+    extras = {"sample_" + tag for tag in native.ORIGINAL}
+    main = main[~main.strategy.isin(extras)]
     match = raw.merge(main, on=keys, how="outer", indicator=True, validate="one_to_one", suffixes=("", "_ref"))
     if (not match._merge.eq("both").all() or not raw.groupby(KEYS).assigned.nunique().eq(1).all()
             or not (raw.assigned.eq(raw.active_sha) | raw.strategy.eq("dense")).all()):
@@ -101,8 +105,18 @@ def _audit(raw: pd.DataFrame, original: pd.DataFrame) -> pd.DataFrame:
             raise ValueError("Model-dependent denominator")
     audit = match[keys].copy()
     for key in ("auc", "logloss"):
-        audit["gap_" + key] = (match[key] - match[key + "_ref"]).abs()
+        gap = (match[key] - match[key + "_ref"]).abs()
+        if not np.isfinite(gap).all() or gap.max() > 1.e-5:
+            raise ValueError("Reference metric differs")
+        audit["gap_" + key] = gap
     return audit
+
+
+def _complete(raw: pd.DataFrame) -> None:
+    expected = {"dense", *("sample_" + tag for tag in study.MODES)}
+    if (set(raw.strategy) != expected or raw.duplicated([*KEYS, "strategy"]).any()
+            or raw.groupby(KEYS).size().ne(len(expected)).any()):
+        raise ValueError("Missing or additional overlap arms")
 
 
 def _summarize(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -150,6 +164,7 @@ def _report(args: argparse.Namespace) -> None:
     for path, value in original["hashes"].items():
         if not path.endswith("step-128.ckpt") and header["hashes"].get(path) != value:
             raise ValueError(f"Different experiment source {path}")
+    _complete(raw)
     audit = _audit(raw, base)
     tables, summary = _summarize(raw)
     dst = native.RUNS / args.summary
