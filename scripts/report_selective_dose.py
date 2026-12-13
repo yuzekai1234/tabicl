@@ -92,6 +92,9 @@ def _combine(inputs: dict[str, pd.DataFrame], base: str) -> pd.DataFrame:
 
 
 def _spearman(a: pd.Series, b: pd.Series) -> float:
+    # Means of one versus three folds may differ by an ulp even for
+    # identical constants. Do not assign spurious ranks to those ties.
+    a, b = a.round(12), b.round(12)
     if min(a.nunique(), b.nunique()) <= 1:
         return np.nan
     return float(a.rank().corr(b.rank()))
