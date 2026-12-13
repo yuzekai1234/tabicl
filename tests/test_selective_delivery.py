@@ -94,3 +94,32 @@ def test_build_registered_candidates_without_loading_weights() -> None:
         study._parse("only100")
     with pytest.raises(ValueError):
         study._parse("p0")
+
+
+def test_registered_walk_and_full_control() -> None:
+    cfg = _config()
+    for pt in ("barewalk25", "bareunionroot25", "bareunionpolar50", "fullunion"):
+        model = study._estimator(cfg, pt, 8000, 17)
+        assert model.moments == model.keys == ("union" in pt)
+        assert model.columns is False
+        assert model.active_rows == int(80 * study._parse(pt)[1])
+        if pt != "fullunion":
+            assert model.rule in study.extra.walk.VARIANTS
+        else:
+            assert isinstance(model, study._FullEvidence) and model.row_gain == 0.
+
+
+def test_full_control_must_fit_the_same_quarter_seed() -> None:
+    cfg = _config()
+    cfg.points.append("fullunion")
+    df = _frame()
+    extra = df[df.point == "dual25"].assign(point="fullunion", slots=400)
+    extra.loc[extra.rep.eq(-1), "trace"] = df[(df.point == "full") & df.rep.eq(-1)].trace.iloc[0]
+    combined = pd.concat([df, extra], ignore_index=True)
+    for rep, trial, index, name in study._schedule(cfg, "table", "0"):
+        mask = combined.point.eq(name) & combined.rep.eq(rep) & combined.trial.eq(trial)
+        combined.loc[mask, "position"] = index
+    _validate(combined, cfg)
+    combined.loc[combined.point == "fullunion", "assigned"] = "bad"
+    with pytest.raises(ValueError, match="Active IDs"):
+        _validate(combined, cfg)

@@ -2,9 +2,10 @@
 
 A800 in tabicl, e.g.
     python scripts/measure_selective_delivery.py --collection development --name a263_dev --devices 3 \
-        --points full stock fullblend dual25 late25 subset25 only25 baredual25 resolution25 bareresolution25 \
+        --points full stock fullblend fullunion dual25 late25 subset25 only25 baredual25 resolution25 bareresolution25 \
         pairresolve25 barepairresolve25 barepairlate25 \
-        momentresolve25 baremomentresolve25 unionresolve25 bareunionresolve25 bareunionlate25 p25 p40 p55 p70 p85 --seeds 17 --repeats 3 --execute
+        momentresolve25 baremomentresolve25 unionresolve25 bareunionresolve25 bareunionlate25 \
+        barewalk25 bareroot25 barepolar25 bareunionroot25 bareunionpolar25 p25 p40 p55 p70 p85 --seeds 17 --repeats 3 --execute
     python scripts/measure_selective_delivery.py --name a263_dev --summary delivery_263_dev
 
 One untimed ledger validation then independently rebuilt, interleaved cold
@@ -56,7 +57,7 @@ def _validate(raw: pd.DataFrame, cfg: argparse.Namespace) -> None:
         if row.rep == -1:
             study._verify_trace(json.loads(row.trace), k, row.q)
         if tag not in (*study.BASES, "p"):
-            fraction = 25 if tag == "fullblend" else budget
+            fraction = 25 if tag in ("fullblend", "fullunion") else budget
             active.append((row.row_key, row.trial, fraction, row.assigned))
     ids = pd.DataFrame(active, columns=["key", "trial", "percent", "assigned"])
     if (len(ids) and ids.groupby(["key", "trial", "percent"]).assigned.nunique().ne(1).any()

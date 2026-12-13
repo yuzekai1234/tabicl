@@ -10,6 +10,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
+import _selective_bipartite as walk
 from _selective_calibrated import CalibratedAnchor, _KeyPrior, _Resolved
 from _selective_key_memory import KeyMemory, _messages
 from _selective_moments import ClassMoments, GlobalEvidence
@@ -82,3 +83,15 @@ def test_reject_unregistered_rule() -> None:
     model = CalibratedAnchor("fixture", 155, rule="other")
     with pytest.raises(ValueError):
         model._fit_view(engine, "first", x, y)
+
+
+@pytest.mark.parametrize("rule", walk.VARIANTS)
+def test_walk_dispatch(rule: str) -> None:
+    engine, x, y, q = _sample()
+    model = CalibratedAnchor("fixture", 155, device="cpu", keys=True, moments=True, rule=rule)
+    model.metric_steps = 0
+    model._fit_view(engine, "first", x, y)
+    batch = torch.cat((x[model.ids_], q))
+    msg = model._message(batch, len(model.ids_))
+    h = torch.randn(1, len(batch), 10, generator=torch.Generator().manual_seed(12))
+    torch.testing.assert_close(msg(h), walk._write(h, msg, rule))

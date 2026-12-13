@@ -30,7 +30,7 @@ import _selective_moments as moments
 import _selective_signal as signal
 import _selective_uci as uci
 import benchmark_selective_scale as scale
-from benchmark_selective_real import _now, _selection_sha
+from benchmark_selective_real import _FullBlendControl, _now, _selection_sha
 import eval_clf as bench
 import study_selective_native as native
 from study_selective_anchor import DeepLedger
@@ -38,7 +38,10 @@ from tabicl.selective import AnchorClassifier
 
 
 # ---- Operating points
-ORIGINAL = {"full": "t1_codes_first/1/0", "stock": "dense/1/0", "fullblend": "t1_codesfold_first/1/0"}
+ORIGINAL = {
+    "full": "t1_codes_first/1/0", "stock": "dense/1/0", "fullblend": "t1_codesfold_first/1/0",
+    "fullunion": None,
+}
 # Input side channels, projection, additional conditional keys.
 TERMS = {
     "late": (True, "off", False),
@@ -60,6 +63,9 @@ TERMS = {
     "unionlate": (True, "off", True),
     "bareunionlate": (False, "off", True),
 }
+for _method in extra.walk.VARIANTS:
+    for _prefix in ("", "bare", "union", "bareunion"):
+        TERMS[_prefix + _method] = (not _prefix.startswith("bare"), _method, "union" in _prefix)
 BASES = ("full", "stock")
 COMMON = ["suite", "dataset", "split", "row_key"]
 PLAN = COMMON + ["point", "trial"]
@@ -79,8 +85,37 @@ def _parse(name: str) -> tuple[str, int]:
     return match[1], int(match[2])
 
 
+class _FullEvidence(extra.CalibratedAnchor):
+    """Use the identical quarter-budget dictionary readout with all N neural rows."""
+
+    @torch.no_grad()
+    def fit(self, X, y):
+        if self.rule != "off" or self.columns or not self.keys or not self.moments:
+            raise ValueError("Expected the full union readout without neural input changes")
+        n, requested = len(y), self.active_rows
+        try:
+            self.active_rows = (n + 3) // 4
+            super().fit(X, y)
+        finally:
+            self.active_rows = requested
+        self.partition_ = self.ids_
+        self.ids_ = torch.arange(n, device=self.labels_.device)
+        self.support_slots_ = self.unique_support_ = n
+        self.shift_ = None
+        return self
+
+    @property
+    def cache_bytes_(self) -> int:
+        return super().cache_bytes_ + self.partition_.untyped_storage().nbytes()
+
+    def _forward(self, query: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        return _FullBlendControl._forward(self, query)
+
+
 def _estimator(args: argparse.Namespace, point: str, n: int, seed: int):
     tag, percent = _parse(point)
+    if tag == "fullunion":
+        return _FullEvidence(scale.OFFICIAL, n, sample_seed=seed, rule="off", keys=True, moments=True)
     if tag in ORIGINAL or tag == "p":
         spec = ORIGINAL[tag] if tag in ORIGINAL else f"t1_codessample_first/1/f{percent}"
         method, cfg = scale._resolve(args, spec, n, "amp")
@@ -134,7 +169,10 @@ def _measure(args: argparse.Namespace, point: str, seed: int, batch: tuple, warm
         if (estimator.support_slots_ != k or estimator.n_contexts_ != 1 or len(estimator.probes_)
                 or estimator.ids_.unique().numel() != k):
             raise ValueError("Wrong active row budget")
-        assigned = _selection_sha(estimator)
+        if isinstance(estimator, _FullEvidence):
+            assigned = hashlib.sha256(np.asarray(estimator.partition_.cpu(), dtype="<i8").tobytes()).hexdigest()
+        else:
+            assigned = _selection_sha(estimator)
         cache = estimator.cache_bytes_ / 2**20
     else:
         if kind != "stock":
@@ -198,7 +236,8 @@ def _schedule(args: argparse.Namespace, dataset: str, split: str) -> list[tuple]
 def _manifest(args: argparse.Namespace, task: dict) -> dict:
     meta = native._manifest(args, [task])
     for path in [Path(__file__), Path(args.file), Path(signal.__file__), Path(key_memory.__file__),
-                 Path(extra.__file__), Path(uci.__file__), Path(moments.__file__)]:
+                 Path(extra.__file__), Path(uci.__file__), Path(moments.__file__),
+                 Path(extra.walk.__file__)]:
         meta["hashes"][str(path.resolve())] = hashlib.sha256(path.read_bytes()).hexdigest()
     return meta
 

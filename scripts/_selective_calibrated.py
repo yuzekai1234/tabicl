@@ -13,6 +13,7 @@ from pathlib import Path
 import torch
 from torch import Tensor
 
+import _selective_bipartite as walk
 from _selective_key_memory import KeyMemory
 from _selective_moments import ClassMoments, GlobalEvidence
 from _selective_signal import _strength
@@ -35,6 +36,15 @@ class _Resolved(RowMessage):
             weight[ids] = _strength(scores[ids]).sqrt()
         weight[k:] = _strength(scores[:k]).sqrt()
         return super().__call__(hidden) * weight[None, :, None]
+
+
+@dataclass
+class _WalkMessage(RowMessage):
+    method: str = "walk"
+
+    @torch.no_grad()
+    def __call__(self, hidden: Tensor) -> Tensor:
+        return walk._write(hidden, self, self.method)
 
 
 @dataclass
@@ -104,8 +114,8 @@ class CalibratedAnchor(AnchorClassifier):
         Seed shared by all fixed ordered-ID comparisons.
     columns : bool, default=False
         Include the column groups based on the U ordering and repeated rows.
-    rule : {"resolution", "off", "dual"}, default="resolution"
-        How strongly to add the folded posterior to the original row state.
+    rule : str, default="resolution"
+        Use "resolution", "off", "dual", or a posterior walk in walk.VARIANTS.
     keys : bool, default=False
         Include dictionaries for selected exact single and double keys.
     moments : bool, default=False
@@ -147,7 +157,7 @@ class CalibratedAnchor(AnchorClassifier):
         return cls(model_path, active_rows, **kwargs)
 
     def _fit_view(self, engine, precision: str, x, labels, plan: AnchorPlan | None = None) -> CalibratedAnchor:
-        if (self.rule not in ("off", "dual", "resolution") or not isinstance(self.keys, bool)
+        if (self.rule not in ("off", "dual", "resolution", *walk.VARIANTS) or not isinstance(self.keys, bool)
                 or not isinstance(self.columns, bool) or not isinstance(self.moments, bool) or self.cache):
             raise ValueError("Use one of the registered uncached variants")
         self.row_gain = 0. if self.rule == "off" else .5
@@ -174,6 +184,8 @@ class CalibratedAnchor(AnchorClassifier):
 
     def _message(self, x: Tensor, k: int) -> RowMessage | None:
         msg = super()._message(x, k)
+        if msg is not None and self.rule in walk.VARIANTS:
+            return _WalkMessage(msg.scores, k, msg.gain, msg.projection, msg.fold_order, self.rule)
         if self.rule != "resolution" or msg is None:
             return msg
         return _Resolved(msg.scores, k, msg.gain, msg.projection, msg.fold_order)
