@@ -1571,3 +1571,99 @@ python scripts/study_selective_spectral.py --name a241_spectral --summary st241_
 python scripts/report_selective_lengths.py --runs a219_wall_long_longdev --development --out lengths_242_dev
 python scripts/render_selective_report.py --report report_224 --out preview_247
 ```
+
+## 行状态、实际成本与证据分解
+
+以下命令均在服务器已激活 tabicl 的独立研究目录执行。使用与主实验相同版本的源文件、
+环境和官方权重。重现时给每个数据目录及相应的读取参数换成未使用的名称，卡号只作示例。
+逐层等价、同源合并、增强全量及验证边界见[独立方案](selective_transfer_plan.md)。
+精度主表由 a244_trace 提供，速度主表由 a230_wall 提供。a254 单独保留 a226_wall 的异常。
+a247 要求已有 report_224 和 report_230。a255_smoke 先通过方可执行对应的规模对照。
+
+```sh
+RUNNER=study_selective_fixed_teacher GPUS=2 bash scripts/study_selective.sh a246_bridge --profiles 1/4 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_fixed_teacher.py --name a246_bridge --summary st246_bridge
+RUNNER=study_selective_fold_queries GPUS=3 bash scripts/study_selective.sh a248_halves --profiles 1/4 1/2 1/8 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_fold_queries.py --name a248_halves --summary st248_halves
+RUNNER=study_selective_source_length GPUS=3 bash scripts/study_selective.sh a250_length --profiles 1/4 1/2 1/8 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_source_length.py --name a250_length --summary st250_length
+RUNNER=study_selective_write_paths GPUS=3 bash scripts/study_selective.sh a252_paths --profiles 1/4 1/2 1/8 \
+    --sample_seeds 17 71 209 --selectors sample --encoder first --balance_jobs
+python scripts/study_selective_write_paths.py --name a252_paths --summary st252_paths
+RUNNER=study_selective_pools GPUS=2 bash scripts/study_selective.sh a245_pools
+python scripts/study_selective_pools.py --name a245_pools --summary pools_245
+python scripts/render_selective_report.py --report report_230 --out scorecard_247 --include_dev report_224
+python scripts/audit_selective_retiming.py --original a226_wall --repeat a230_wall --out repeat_254
+RUNNER=study_selective_backward GPUS=3 bash scripts/study_selective.sh a255_smoke --rows 4096 --features 10 \
+    --repeats 2 --warmup 1
+python scripts/study_selective_backward.py --name a255_smoke --summary smoke_255
+RUNNER=study_selective_backward GPUS=3 bash scripts/study_selective.sh a255_train
+python scripts/study_selective_backward.py --name a255_train --summary train_255
+python scripts/report_selective_draws.py --trace a220_trace --out draws_257_dev
+python scripts/report_selective_draws.py --trace a244_trace --out draws_257
+```
+
+```sh
+python scripts/measure_selective_nested.py --name a249_dev --devices 3 --development --execute
+python scripts/measure_selective_nested.py --name a249_dev --summary nested_249_dev --trace a220_trace \
+    --teacher a239_dev
+python scripts/measure_selective_nested.py --name a249_nested --devices 4 5 --execute
+python scripts/measure_selective_nested.py --name a249_nested --summary nested_249 --trace a244_trace \
+    --teacher a239_full
+python scripts/study_selective_overlap_pairs.py --name a251_dev --devices 3 --development --execute
+python scripts/study_selective_overlap_pairs.py --name a251_dev --summary overlap_251_dev --trace a220_trace
+python scripts/study_selective_overlap_pairs.py --name a251_keys --devices 4 5 --execute
+python scripts/study_selective_overlap_pairs.py --name a251_keys --summary overlap_251 --trace a244_trace
+python scripts/study_selective_envelope.py --name a256_dev --devices 3 --development --execute
+python scripts/study_selective_envelope.py --name a256_dev --summary envelope_256_dev --trace a220_trace
+python scripts/study_selective_envelope.py --name a256_envelope --devices 4 5 --execute
+python scripts/study_selective_envelope.py --name a256_envelope --summary envelope_256 --trace a244_trace
+python scripts/study_selective_label_space.py --name a258_dev --devices 3 --development --execute
+python scripts/study_selective_label_space.py --name a258_dev --summary space_258_dev --trace a220_trace
+python scripts/study_selective_label_space.py --name a258_space --devices 4 5 --execute
+python scripts/study_selective_label_space.py --name a258_space --summary space_258 --trace a244_trace
+```
+
+## 首轮结果之后的改进探索
+
+统一使用原始表内顺序、相同划分和同一批深层行。a259、a261、a264、a267、a270 都在
+开发表上用三个独立抽样，其他表默认只用 17，均为逐表进程。每个干预都核对原主方案的同表对照。
+另外用 a263 及后续提交的独立估计器实测各自的全流程，不从共享中间状态的消融过程推导速度。
+a269 只读独立随机生成的类别矩阵。它的容量结果不得解释为 UCI 效果。
+a260 的档案和输入协议见[追加数据](selective_uci.md)。
+
+```sh
+python scripts/study_selective_signal_strength.py --name a259_dev --devices 3 --development --sample_seeds 17 \
+    71 209 --execute
+python scripts/study_selective_signal_strength.py --name a259_dev --summary signal_259_dev --trace a220_trace
+python scripts/study_selective_key_memory.py --name a261_dev --devices 3 --development --sample_seeds 17 71 \
+    209 --execute
+python scripts/study_selective_key_memory.py --name a261_dev --summary keys_261_dev --trace a220_trace
+python scripts/study_selective_class_moments.py --name a264_dev --devices 3 --development --sample_seeds 17 71 \
+    209 --execute
+python scripts/study_selective_class_moments.py --name a264_dev --summary moments_264_dev --trace a220_trace
+python scripts/study_selective_bipartite.py --name a267_dev --devices 3 --development --sample_seeds 17 71 209 \
+    --execute
+python scripts/study_selective_bipartite.py --name a267_dev --summary walk_267_dev --trace a220_trace
+python scripts/study_selective_transfer_gate.py --name a270_dev --devices 3 --development --sample_seeds 17 71 \
+    209 --execute
+python scripts/study_selective_transfer_gate.py --name a270_dev --summary gate_270_dev --trace a220_trace
+RUNNER=study_selective_capacity GPUS=3 bash scripts/study_selective.sh a269_shape
+python scripts/study_selective_capacity.py --name a269_shape --summary shape_269
+python scripts/measure_selective_delivery.py --collection development --name a263_dev --devices 3 --points \
+    full stock fullblend fullunion dual25 late25 subset25 only25 baredual25 resolution25 bareresolution25 \
+    pairresolve25 barepairresolve25 barepairlate25 momentresolve25 baremomentresolve25 unionresolve25 \
+    bareunionresolve25 bareunionlate25 barewalk25 bareroot25 barepolar25 bareunionroot25 bareunionpolar25 p25 \
+    p40 p55 p70 p85 --seeds 17 --repeats 3 --execute
+python scripts/measure_selective_delivery.py --name a263_dev --summary delivery_263_dev
+python scripts/audit_selective_delivery.py --name a263_dev --out access_266_dev --traces a220_trace a259_dev \
+    a261_dev a264_dev a267_dev
+```
+
+`--development` 只选开发长表。省略该选项会执行 47 张已有独立表，此时只能作事后分析。
+a266 的 near 以 10% 对称时长带匹配，no_slower 选择不超时的最大行预算，same_k 固定 K。
+closest 不限时长差，仅用于审计覆盖。所有等时精度比较只用首种子 17，先按每个完整划分
+的测时位置匹配，表内缺划分即不纳入该规则的差值均值，同时保留实际分母。
