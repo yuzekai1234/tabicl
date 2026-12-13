@@ -69,7 +69,8 @@ def _execute(args: argparse.Namespace, plan: list[tuple]) -> int:
     root.mkdir(exist_ok=False)
     code = 1
     try:
-        (root / "grid.json").write_text(json.dumps(dict(args=vars(args), tasks=plan), indent=2))
+        settings = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
+        (root / "grid.json").write_text(json.dumps(dict(args=settings, tasks=plan), indent=2))
         jobs = Queue()
         for item in plan:
             jobs.put(item[:4])
