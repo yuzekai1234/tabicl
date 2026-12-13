@@ -1636,9 +1636,9 @@ a269 只读独立随机生成的类别矩阵。它的容量结果不得解释为
 a260 的档案和输入协议见[追加数据](selective_uci.md)。
 
 ```sh
-python scripts/study_selective_signal_strength.py --name a259_dev --devices 3 --development --sample_seeds 17 \
+python scripts/study_selective_signal_strength.py --name a259b_dev --devices 3 --development --sample_seeds 17 \
     71 209 --execute
-python scripts/study_selective_signal_strength.py --name a259_dev --summary signal_259_dev --trace a220_trace
+python scripts/study_selective_signal_strength.py --name a259b_dev --summary signal_259_dev --trace a220_trace
 python scripts/study_selective_key_memory.py --name a261_dev --devices 3 --development --sample_seeds 17 71 \
     209 --execute
 python scripts/study_selective_key_memory.py --name a261_dev --summary keys_261_dev --trace a220_trace
@@ -1659,7 +1659,7 @@ python scripts/measure_selective_delivery.py --collection development --name a26
     bareunionresolve25 bareunionlate25 barewalk25 bareroot25 barepolar25 bareunionroot25 bareunionpolar25 p25 \
     p40 p55 p70 p85 --seeds 17 --repeats 3 --execute
 python scripts/measure_selective_delivery.py --name a263_dev --summary delivery_263_dev
-python scripts/audit_selective_delivery.py --name a263_dev --out access_266_dev --traces a220_trace a259_dev \
+python scripts/audit_selective_delivery.py --name a263_dev --out access_266_dev --traces a220_trace a259b_dev \
     a261_dev a264_dev a267_dev
 ```
 
@@ -1667,3 +1667,47 @@ python scripts/audit_selective_delivery.py --name a263_dev --out access_266_dev 
 a266 的 near 以 10% 对称时长带匹配，no_slower 选择不超时的最大行预算，same_k 固定 K。
 closest 不限时长差，仅用于审计覆盖。所有等时精度比较只用首种子 17，先按每个完整划分
 的测时位置匹配，表内缺划分即不纳入该规则的差值均值，同时保留实际分母。
+
+## 写回的可重复性和两路收益
+
+a259 的原始失败目录保留，以下新命令及前文复核均使用 a259b_dev。a271、a275、a276、
+a278、a280 的首轮开发实验均使用三个支持种子；a272 的计时实验使用 17。
+按顺序先运行原 a220_trace、a244_trace 以及前文各依赖。一次只在空闲设备执行一个计时组。
+不带 `--development` 的干预指已读过的 47 个任务，按原表单独标注探索性结果。
+
+```sh
+python scripts/study_selective_sorted_memory.py --name a271_dev --devices 3 --development --sample_seeds 17 71 \
+    209 --execute
+python scripts/study_selective_sorted_memory.py --name a271_dev --summary sorted_271_dev --trace a220_trace
+python scripts/measure_selective_delivery.py --collection development --name a272_dev --devices 3 --points \
+    full stock fullblend dual25 only25 subset25 bareresolution25 bareunionresolve25 bareunionroot25 ranklate25 \
+    rankresolution25 rankroot25 statslate25 statsresolution25 statsroot25 fastlate25 fastresolution25 \
+    fastroot25 p25 p40 p55 p70 p85 --seeds 17 --repeats 3 --execute
+python scripts/measure_selective_delivery.py --name a272_dev --summary delivery_272_dev
+python scripts/audit_selective_delivery.py --name a272_dev --out access_272_dev --traces a220_trace a259b_dev \
+    a264_dev a271_dev
+python scripts/report_selective_components.py --trace a220_trace --out parts_273_dev
+python scripts/report_selective_components.py --trace a244_trace --out parts_273
+python scripts/report_selective_dose.py --signal a259b_dev --walk a267_dev --gate a270_dev --out dose_274_dev
+python scripts/study_selective_crossed_memory.py --name a275_dev --devices 3 --development --sample_seeds 17 \
+    71 209 --execute
+python scripts/study_selective_crossed_memory.py --name a275_dev --summary crossed_275_dev --trace a220_trace
+python scripts/report_selective_crossed_memory.py --trace a275_dev --out crossover_275_dev
+python scripts/study_selective_budget_split.py --name a276_dev --devices 3 --development --sample_seeds 17 71 \
+    209 --execute
+python scripts/study_selective_budget_split.py --name a276_dev --summary split_276_dev --trace a220_trace
+RUNNER=study_selective_serial_pool GPUS=3 bash scripts/study_selective.sh a277_pool
+python scripts/study_selective_serial_pool.py --name a277_pool --summary serial_277
+python scripts/study_selective_repeatability.py --name a278_dev --devices 3 --development --sample_seeds 17 71 \
+    209 --execute
+python scripts/study_selective_repeatability.py --name a278_dev --summary repeatability_278_dev --trace \
+    a220_trace
+python scripts/report_selective_diversity.py --trace a220_trace --out diversity_279_dev
+python scripts/report_selective_diversity.py --trace a244_trace --out diversity_279
+python scripts/study_selective_label_chart.py --name a280_dev --devices 3 --development --sample_seeds 17 71 \
+    209 --execute
+python scripts/study_selective_label_chart.py --name a280_dev --summary chart_280_dev --trace a220_trace
+```
+
+a277 为串行分配器测试，每个模式重复 32 次。同形输入和四种尺寸轮换都要逐份核对
+树参数摘要。不得把串行捕获池的结论直接用于异步多租户场景。
