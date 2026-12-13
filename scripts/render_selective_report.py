@@ -283,10 +283,13 @@ td,th{padding:4px 2px}h3{break-after:avoid}tr,.figure,.cards{break-inside:avoid}
 BROWSER = """
 const scopes=document.querySelector('#scope'), bands=document.querySelector('#band'), budgets=document.querySelector('#budget');
 const sections=[...document.querySelectorAll('section')];
-function choose(){
+function choose(event){
+  // A queued hashchange can arrive after a user selects another panel.
+  // Remove the old row destination before the next change can restore it.
+  if(event && location.hash)history.replaceState(null, '', location.href.split('#')[0]);
   for(const opt of bands.options)
     opt.disabled=!sections.some(x=>x.dataset.scope===scopes.value && x.dataset.band===opt.value);
-  if(bands.selectedOptions[0].disabled)bands.value='long';
+  if(!bands.selectedOptions.length || bands.selectedOptions[0].disabled)bands.value='long';
   for(const panel of sections)
     panel.hidden=!(panel.dataset.scope===scopes.value && panel.dataset.band===bands.value && panel.dataset.budget===budgets.value);
 }
