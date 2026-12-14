@@ -1,0 +1,14 @@
+{
+  "auc": 0.00010220795245207509,
+  "confirmation": true,
+  "eligible": true,
+  "files": {
+    "stability.csv": "84250e6a1470118ab0d903c5014db4be3b3a6420ff0bfa34426041c177ab0e89",
+    "summary.csv": "bed23f6925f54f7dfc0342e5a435ca36d2b9a4964c892cad401fe8f6cdbc1bf1",
+    "tables.csv": "f157706c4fa57f51b7163d5bfa7d572c14ae9aab95dc555e42b7c37a4a94de67"
+  },
+  "losses": 14,
+  "positive_draws": 2,
+  "script": "0ec88936302c5cd129170bce45f71cfeecfad7f2a4ed656613c4897b85ff84d0",
+  "wins": 16
+}

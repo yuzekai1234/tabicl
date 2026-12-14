@@ -2,7 +2,7 @@
 
     # Activate tabicl and set PYTHONPATH to src, scripts and the local vendor directory.
     from predict_rars import predict_rars
-    result = predict_rars(X_train, y_train, X_query, seed=17, recipe="compact")
+    result = predict_rars(X_train, y_train, X_query, seed=17, recipe="union")
     y_pred = result.classes[result.probabilities.argmax(1)]
 
 The default main recipe is the locked dual likelihood. For two-digit tasks
@@ -18,7 +18,9 @@ import pandas as pd
 import torch
 from torch import Tensor
 
+import _rars_rei_recipe as joint
 from _rars_compact_score import VARIANTS, _groups, metric
+from _rars_frame_write import write_frame
 from _rars_shells import cells
 from _rars_value_fit import Readout, pooled
 from _rars_value_fixed import fixed_components, marginal
@@ -32,7 +34,7 @@ from study_rars_joint import _views
 from study_rars_value import receiver_order
 from study_selective_bound import _bounded
 
-RECIPES = ("main", "cat", *VARIANTS.keys())
+RECIPES = ("main", "cat", "frame", "union", *VARIANTS.keys())
 ARMS = ("raw", "prior", "write", "late", "proposed", "direct")
 
 
@@ -45,7 +47,8 @@ class _FixedHead(Head):
 def _compact(
     x: Tensor, labels: Tensor, q: Tensor, c: int, ids: Tensor, seed: int, recipe: str, fixed: bool,
 ) -> tuple[Readout, Tensor]:
-    pattern, trees = VARIANTS[recipe]
+    source = {"frame": "compact", "union": "forest"}.get(recipe, recipe)
+    pattern, trees = VARIANTS[source]
     required = "".join(pattern)
     raw, u, dest, folds = bank_inputs(x, labels, q, ids, seed)
 
@@ -68,6 +71,8 @@ def _compact(
             slot[receiver] = observations
     order = receiver_order(ids, seed)
     whole = observe(x, labels, q)
+    if recipe == "union":
+        return joint.calibrate(labels[ids], u, order, [active, omitted, whole]), order
     field = pooled(labels[ids], u, order, active, omitted, whole)
     if not trees:
         field = Readout(field.logits, field.parts[..., :-1])
@@ -100,6 +105,8 @@ def predict_rars(
     recipe : str
         main and cat use two likelihoods. compact, lean, nonparametric, forest,
         without_shell and plain are predeclared single-likelihood comparisons.
+        frame writes compact group contributions in shared original-class coordinates.
+        union applies the shared augmented inverse to dual-tree evidence.
     arm : str
         raw, prior, write, late, proposed or direct. Both late and proposed
         use the identical shallow score and fixed weight 0.60.
@@ -116,6 +123,8 @@ def predict_rars(
     y = np.asarray(y)
     if y.ndim != 1 or len(x) != len(y) or not len(query) or not x.columns.equals(query.columns):
         raise ValueError("Expected aligned training labels and a nonempty query block with matching columns")
+    if recipe == "union" and not fixed:
+        raise ValueError("The joint recipe requires fixed reduction order")
     if arm not in ARMS or recipe not in RECIPES or not 0 <= seed < 2**31:
         raise ValueError(("Unknown intervention, recipe, or invalid seed", arm, recipe, seed))
     classes, codes = np.unique(y, return_inverse=True)
@@ -136,7 +145,9 @@ def predict_rars(
                 field, order = _evidence(*args, "TX" if recipe == "main" else "T")
             else:
                 field, order = _compact(*args, recipe, fixed)
-            if write:
+            if write and recipe == "union":
+                evidence = joint.categorical(labels, labels[ids], field, order)
+            elif write:
                 p = (field.logits - prior(labels, labels[ids], c)).softmax(1)
         cls, render = (_FixedHead, fixed_components) if fixed and c > 10 else (Head, components)
         heads, scores = [], []
@@ -147,7 +158,11 @@ def predict_rars(
                 ctx = Context(table, ids)
                 head = cls(table, mapping, ctx, t.x.new_empty(0))
                 change = None
-                if write:
+                if write and recipe == "union":
+                    change = joint.update(ctx.hidden[0], evidence)[None]
+                elif write and recipe == "frame":
+                    change = write_frame(head, labels[ids], p, field.parts, order)[None]
+                elif write:
                     mean, residual = render(head, labels[ids], p, field.parts, order)
                     change = .25 * (mean + residual)[None]
                 score = ctx.evaluate(change).logits
@@ -156,7 +171,8 @@ def predict_rars(
                 heads.append(head)
                 scores.append(score)
             if fuse:
-                logits = decode(heads, scores, field.logits[len(ids):], .60)
+                weight = joint.CLASS_WEIGHT if recipe == "union" else .60
+                logits = decode(heads, scores, field.logits[len(ids):], weight)
             else:
                 logits = sum(s[:, h.mapping] for s, h in zip(scores, heads))
         if not torch.isfinite(logits).all():

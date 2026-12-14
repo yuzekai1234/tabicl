@@ -2,6 +2,10 @@
 
     python scripts/replay_rars.py collect 0 4
     python scripts/replay_rars.py compare 0 1
+    python scripts/replay_rars.py collect 0 4 --recipes frame
+    python scripts/replay_rars.py compare 0 1 --recipes frame
+    python scripts/replay_rars.py collect 0 1 --recipes union
+    python scripts/replay_rars.py compare 0 1 --recipes union
 
 Use the geometric cases in replay_rars_value.py. TabArena target rows are masked
 in memory and TALENT query label files are not opened. Never use the archived
@@ -33,7 +37,8 @@ def run(i: int, task: dict, recipe: str, arm: str, dest: Path) -> None:
     seed = bench._seed(task["dataset"], split, 17)
     print("begin", i, recipe, arm, flush=True)
     p = predict_rars(x, y, q, seed=seed, recipe=recipe, arm=arm)
-    if not np.array_equal(p.classes, np.unique(y)) or p.native_passes != (1 if len(p.classes) <= 10 else 2):
+    passes = 0 if arm == "direct" else (1 if len(p.classes) <= 10 else 2)
+    if not np.array_equal(p.classes, np.unique(y)) or p.native_passes != passes:
         raise ValueError("Different label vocabulary or pass count")
     if len(p.indices) != (len(y)+3)//4 or (np.diff(p.indices) <= 0).any():
         raise ValueError("Wrong selected rows")
@@ -51,8 +56,8 @@ def run(i: int, task: dict, recipe: str, arm: str, dest: Path) -> None:
 
 def compare(i: int, recipe: str, arm: str, dest: Path) -> bool:
     """Measure drift relative to the original archives, including any non-deterministic reductions."""
-    branch = BASE if recipe == "main" else BASE / "compact"
-    score = "predict" if recipe == "main" else "scores"
+    branch = BASE if recipe == "main" else BASE / recipe
+    score = {"main": "predict", "compact": "scores", "frame": "", "union": ""}[recipe]
     root = branch / "logits"
     if recipe == "main":
         root = root / "main"
@@ -67,7 +72,7 @@ def compare(i: int, recipe: str, arm: str, dest: Path) -> bool:
     if (sel["trial"] != 17 or sel["assigned"] != record["assigned"] or sel["seed"] != record["seed"]
             or any(prior["meta"][k] != record[k] for k in ("idx", "suite", "dataset", "split"))):
         raise ValueError("Different context or split")
-    key = arm if recipe == "main" else recipe + "_" + arm
+    key = "compact_" + arm if recipe == "compact" else arm
     values = torch.load(archive, weights_only=True, map_location="cuda")[key]
     saved = values.softmax(1).cpu()
     y, p = record.pop("logits"), record.pop("probs")
@@ -75,6 +80,8 @@ def compare(i: int, recipe: str, arm: str, dest: Path) -> bool:
     record["max_probability_drift"] = float((saved-p).abs().max())
     record["changes"] = int((saved.argmax(1) != p.argmax(1)).sum())
     record["identical"] = torch.equal(y, values.cpu()) and torch.equal(p, saved)
+    if recipe in ("frame", "union") and (not record["identical"] or fingerprint(y) != sel["hashes"][arm]):
+        raise RuntimeError(("Standalone implementation changed prediction", i, recipe, arm))
     if dest.parent.name == "standalone_fixed":
         reference = BASE / "fixed" / "stable" / f"{i}.json"
         if not reference.is_file():
@@ -101,7 +108,7 @@ def main() -> None:
     parser.add_argument("worker", type=int)
     parser.add_argument("workers", type=int)
     parser.add_argument("--ordered", action="store_true", help="Repeat compact inference against fixed reductions")
-    parser.add_argument("--recipes", nargs="+", default=["main", "compact"])
+    parser.add_argument("--recipes", nargs="+", choices=("main", "compact", "frame", "union"), default=["main", "compact"])
     parser.add_argument("--indices", nargs="+", type=int)
     args = parser.parse_args()
     torch.set_num_threads(2)
@@ -110,11 +117,18 @@ def main() -> None:
     out = BASE / "standalone_fixed" if args.ordered else OUT
     if args.ordered and args.recipes != ["compact"]:
         parser.error("--ordered requires --recipes compact")
+    if {"union", "frame"}.intersection(args.recipes):
+        if len(args.recipes) != 1:
+            parser.error("Request one recipe at a time for the six matched arms")
+        out = BASE / ("standalone_" + args.recipes[0])
     out.mkdir(exist_ok=True)
     pending = 0
     for i in selected[args.worker::args.workers]:
         for recipe in args.recipes:
-            for arm in ("late", "proposed"):
+            arms = ("late", "proposed")
+            if recipe in ("frame", "union"):
+                arms = ("raw", "prior", "direct", "write", "late", "proposed")
+            for arm in arms:
                 dest = out / f"{i}_{recipe}_{arm}.pt"
                 if args.op == "collect":
                     if not dest.exists():

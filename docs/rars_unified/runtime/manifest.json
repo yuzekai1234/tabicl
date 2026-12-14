@@ -1,0 +1,183 @@
+{
+  "archive": "rars_frozen.zip",
+  "entries": 30,
+  "init_sha256": "1daf95455f2a261a7b683de4127ef973d92bd1266b3211f0d4a9c850c5ca6294",
+  "inputs": {
+    "_rars_compact_score.py": {
+      "filename": "_rars_compact_score.py",
+      "output_sha256": "49da818d9dd7b355297137d93ec7dff9623a821301f1b657e1747ede4ca71d8f",
+      "source_lf_sha256": "ba42c67de8f3368d175ca39e96470a0f941373b3b6ac49a229a90ae7ce1f9d08",
+      "symbols": "VARIANTS _center _votes metric _groups"
+    },
+    "_rars_evidence_transform.py": {
+      "filename": "_rars_evidence_transform.py",
+      "output_sha256": "394405201a75a015cde7100875a24ed4dcc5cbe95a1efa745cb52caccd822d23",
+      "source_lf_sha256": "7ac532ed3b8e9e38461a4393deec58c33ac028830295e7d4a6ffe2abf51b7735",
+      "symbols": "*"
+    },
+    "_rars_frame_write.py": {
+      "filename": "_rars_frame_write.py",
+      "output_sha256": "6c80ce5912284a773f6153efb8b6913d3005463571499b58c64a8b2f10ebd140",
+      "source_lf_sha256": "89dba68a798bea71b3111e26c19c2171ecb574e76b17cd9fd60c110f20a9291c",
+      "symbols": "walsh"
+    },
+    "_rars_kernel_rei.py": {
+      "filename": "_rars_kernel_rei.py",
+      "output_sha256": "0ad0e5411552fab5476898a77e9f5f63932830075642a59e9f4d06f078e811a1",
+      "source_lf_sha256": "4596d466acd064891bc0772e3ac178dfde8ced58bc07f718417e515c8aa8d659",
+      "symbols": "real_field"
+    },
+    "_rars_links.py": {
+      "filename": "_rars_links.py",
+      "output_sha256": "7d96020e8f96206f85b8f41e222096794096600909e2b79cd10defac942270d1",
+      "source_lf_sha256": "29c0462ca130eec4d69631a9ba62b45c101c2814d0d1ad9857e7fc6d1ae32b52",
+      "symbols": "_fourier"
+    },
+    "_rars_map.py": {
+      "filename": "_rars_map.py",
+      "output_sha256": "ec78aa4f95840f92c5a8ec6d86f070d70a04fae09d8fc5aede700a08c3e7e749",
+      "source_lf_sha256": "3e75dc50489ffb13899ce9724c931170f31f6445ba601d3e73beab087477737c",
+      "symbols": "center"
+    },
+    "_rars_refit.py": {
+      "filename": "_rars_refit.py",
+      "output_sha256": "2904dd288f4f0de73464a92a211d806b7a38a9ce2896950c8b49148464502e7f",
+      "source_lf_sha256": "271d3c88281256199ee1d836f42a173ef3f91aa8ceda68f45fedeecb14a6a6f5",
+      "symbols": "match"
+    },
+    "_rars_reg_data.py": {
+      "filename": "_rars_reg_data.py",
+      "output_sha256": "a9d66635510a253405a0ef50a4752c719ad7ff1261f31ca55c50f616521dc0ec",
+      "source_lf_sha256": "205aa6e77446f35e6ecbb16e731412e51c645c31089e868d84d3106e0a5ebc36",
+      "symbols": "CHECKPOINT CHECKSUM TARGET file_hash Table"
+    },
+    "_rars_reg_kernels.py": {
+      "filename": "_rars_reg_kernels.py",
+      "output_sha256": "3f739240c359fa331eb0f507a187741ff82e9ff7e802f2d9ad5a69f42b370631",
+      "source_lf_sha256": "3f739240c359fa331eb0f507a187741ff82e9ff7e802f2d9ad5a69f42b370631",
+      "symbols": "*"
+    },
+    "_rars_reg_model.py": {
+      "filename": "_rars_reg_model.py",
+      "output_sha256": "c95fee2126fe2e152f2b273929b4dff40b341fa405015c8de64f9a8ef6e0316a",
+      "source_lf_sha256": "1f701edeeaff848ba16aae5a4cd6484c5572041165e3c4f707b725c144fd7ecf",
+      "symbols": "*"
+    },
+    "_rars_reg_reader.py": {
+      "filename": "_rars_reg_reader.py",
+      "output_sha256": "4265c2e436878fcf29edf4b5bf8e0a823465d7f30c22f60ac8ee9b2bd4222bb4",
+      "source_lf_sha256": "8589aa278785dae3aff594a4967d2bbcc2b481098421ba62a5291412c0231b8b",
+      "symbols": "_weights _combine Evidence evidence"
+    },
+    "_rars_reg_sources.py": {
+      "filename": "_rars_reg_sources.py",
+      "output_sha256": "abff80d0850d66dbe10acc475db075956291fb40dcfc384d55a832dd5faa2956",
+      "source_lf_sha256": "f97cb4f7bcb7db2c2568043de20fc6a65ce132de7b48d6d72ed0ce6000a2ca85",
+      "symbols": "*"
+    },
+    "_rars_rei_recipe.py": {
+      "filename": "_rars_rei_recipe.py",
+      "output_sha256": "c5a02f8e376da5c2c8c9b65a76207a6e731e8739955159b80fcfb43bc452c031",
+      "source_lf_sha256": "e53486007c2e3cada504f77f605e00ef998dcb73e202a74878c4bd45e8ada330",
+      "symbols": "*"
+    },
+    "_rars_shells.py": {
+      "filename": "_rars_shells.py",
+      "output_sha256": "7f69e0ac647aec68b6a1f7070e09d3bc4f06cbb399f4763d835e02c2d3adcc31",
+      "source_lf_sha256": "fd7de209acdc21979cb4f5e9c1ed8f76bf90eedb3339b0aaa552405bd53d44f2",
+      "symbols": "votes cells"
+    },
+    "_rars_unified.py": {
+      "filename": "_rars_unified.py",
+      "output_sha256": "2854ae3f89f39f2095afb8af9c8cb66f29595e089d71025741fbf5b66f8cf1da",
+      "source_lf_sha256": "82370944e5be63482b177d24f422faed98f3a61a66f745c98289a4040c74badb",
+      "symbols": "*"
+    },
+    "_rars_value_fit.py": {
+      "filename": "_rars_value_fit.py",
+      "output_sha256": "2621e22258d1a1b57e61555baf5c20db2fac6bf543fb76d515ad5caef4589abc",
+      "source_lf_sha256": "2621e22258d1a1b57e61555baf5c20db2fac6bf543fb76d515ad5caef4589abc",
+      "symbols": "*"
+    },
+    "_rars_value_fixed.py": {
+      "filename": "_rars_value_fixed.py",
+      "output_sha256": "5181bf39dfa0a1e9581e8c2dad04f187de87b74d73ffb84a3f2516c888c138cc",
+      "source_lf_sha256": "c52cc4a4c63c7ecbea6e7aa4316255c5f8747d6423c9fa69183af4097ad26dc0",
+      "symbols": "marginal"
+    },
+    "_rars_value_read.py": {
+      "filename": "_rars_value_read.py",
+      "output_sha256": "d67adac8831f84955e564a962a0d44df5f1698a79be2440d4cdc3aaa2b5826d6",
+      "source_lf_sha256": "d67adac8831f84955e564a962a0d44df5f1698a79be2440d4cdc3aaa2b5826d6",
+      "symbols": "*"
+    },
+    "_rars_value_selection.py": {
+      "filename": "_rars_value_selection.py",
+      "output_sha256": "e5b213f059f9be7a7d6ce607c4d18badd2c9a7c58e39bafcef1b2ca98fd7582c",
+      "source_lf_sha256": "e5b213f059f9be7a7d6ce607c4d18badd2c9a7c58e39bafcef1b2ca98fd7582c",
+      "symbols": "*"
+    },
+    "_rars_value_write.py": {
+      "filename": "_rars_value_write.py",
+      "output_sha256": "d1f2e87c6d035cd31d53e59d504f3cfb6b11961feaeb6d549f36b6d2fc2aaac7",
+      "source_lf_sha256": "ca9dbb030e8ccf4ebe2f34d25c6f4b9dce5c5b196c89848af3af40c4dff045a5",
+      "symbols": "encoded prior decode"
+    },
+    "_selective_neural_flops.py": {
+      "filename": "_selective_neural_flops.py",
+      "output_sha256": "3f4ee0e75309d3221891b3a69f4f952e6988a1fe4ca1bba35ee6970700f390f5",
+      "source_lf_sha256": "3f4ee0e75309d3221891b3a69f4f952e6988a1fe4ca1bba35ee6970700f390f5",
+      "symbols": "*"
+    },
+    "_selective_shallow_flops.py": {
+      "filename": "_selective_shallow_flops.py",
+      "output_sha256": "016a674566066885991db25dcaf2adc59574f695d653c24cff1e4697d1d4b51a",
+      "source_lf_sha256": "016a674566066885991db25dcaf2adc59574f695d653c24cff1e4697d1d4b51a",
+      "symbols": "*"
+    },
+    "predict_rars.py": {
+      "filename": "_calibration.py",
+      "output_sha256": "0bef1f4b319ba67fa84031ee666a6e0112474f45d9aa29756bc2a11cd5f965e4",
+      "source_lf_sha256": "df19acd2627444b9122b4f612feaae54492ca61f25ac585694e6618f820bb923",
+      "symbols": "_compact"
+    },
+    "predict_rars_continuous.py": {
+      "filename": "_endpoint.py",
+      "output_sha256": "39ba4dc76c9c5bf2578112e17e241f9c6d7aab0f9fd400ff26a10f4572d5c475",
+      "source_lf_sha256": "fce9342ce2deea9a3eda09e2e6a02d43092eff15387ddec5fc68012024baef61",
+      "symbols": "_endpoint"
+    },
+    "predict_rars_frozen.py": {
+      "filename": "_predict.py",
+      "output_sha256": "735680761bee465a1672049924f5e01bc2f75307a63782f24bbdc2f8e1ec5e1d",
+      "source_lf_sha256": "121031747d570de40d2e5ce854ff16b1c46fcfff4de8e4764ba922d49131385d",
+      "symbols": "*"
+    },
+    "predict_rars_value.py": {
+      "filename": "_prediction.py",
+      "output_sha256": "188008f2f035c26eb134c6cf04891b887693f3d108ebca68fcd96fd6e3d1b3e4",
+      "source_lf_sha256": "f0479482911cd7e8f45a904da4e7e19662a1f4016193afab06ad7e783eabff6e",
+      "symbols": "Prediction"
+    },
+    "study_rars_compact.py": {
+      "filename": "_bank.py",
+      "output_sha256": "c04b4bd1790a49ff0acb679aef804cc491f9f9e39c56f4eeb5fe6063236db2a6",
+      "source_lf_sha256": "b762c39f1f3ccb5a49a2b9e5114428e658267a39e5091be196c4da93e0160f54",
+      "symbols": "bank_inputs"
+    },
+    "study_rars_value.py": {
+      "filename": "_order.py",
+      "output_sha256": "88966dd89554db14099e8de339d42599d65e5c9d5d7cb05b80cca6dc8d7dcd2c",
+      "source_lf_sha256": "244ed6710912c526a3c496526ff4f1bc3e1ec2d9242daa3016457c9cbb6d18bb",
+      "symbols": "receiver_order"
+    },
+    "study_selective_bound.py": {
+      "filename": "_guard.py",
+      "output_sha256": "cd5838259d0b8f22659729316f6b3fc96bd1f3c8a83908f5b94593fa9f31bffa",
+      "source_lf_sha256": "6e283343a124f0d00ebb9cffa7ba5d6a3cf78289666d61034e3ced0cc6297df1",
+      "symbols": "_Functions"
+    }
+  },
+  "sha256": "057505d3c2b7dc4637bbf7d4d17cd9d417f5d40fe45c0b199bb54bbefdbc957d",
+  "size": 53743
+}

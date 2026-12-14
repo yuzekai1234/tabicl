@@ -1,0 +1,15 @@
+{
+  "files": {
+    "associations.csv": "07692b89e3a81bd7998dd0dd016a99b5239bf06b3533d7c435799a1e3cc7962c",
+    "draws.csv": "35798f404ba6219360e0429dd7365090d895e28f9e7b3072261f012e54ca5266",
+    "heads.csv": "2b5de1333e6d73fa181a5408fcf2ef6a2c428382fb5ebf2a2c28b5fe60444f24",
+    "objective.csv": "56ac033dd10f0f8ddf7e6bf74e4f0af2a596651765c764e29ed54f2c0b8e5b60",
+    "stability.csv": "43aed6733f44ab7300e17d3bcd3a481e8b6cc2fb9ae2b729d13656115231e74d",
+    "summary.csv": "ac0d5bc986e48a710b7c35b1b95b1461fcec0b11d0a1e343c21a423b2df41e53",
+    "tables.csv": "24d6dc2b1b085356cabb48b5676993e5bfb661e27da8f1524cc6a221eaf7a399",
+    "traces.csv": "7b0cb82cac83237862c501437533c1903a2e06787ad203803490404128192f1b"
+  },
+  "pairs": 27594,
+  "script": "4a98abbfdb509b899d8c243ddf6c1b911eeb26aecce5c936d2099a63464ec550",
+  "traces": 204288
+}

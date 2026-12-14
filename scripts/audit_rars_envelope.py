@@ -1,6 +1,7 @@
 """Bound what pure output interpolation can do with the two sealed endpoints.
 
     CUDA_VISIBLE_DEVICES=4 python scripts/audit_rars_envelope.py 0 1
+    CUDA_VISIBLE_DEVICES=4 python scripts/audit_rars_envelope.py 0 1 --recipe union
 
 Post-scoring only, no predictive parameters or test-selected predictions are
 returned. The double precision intervals represent all convex weights, with
@@ -221,9 +222,11 @@ def measure(saved: dict, y: Tensor, suite: str) -> tuple[dict, dict, dict]:
     return {k: t.cpu().numpy() for k, t in curves.items()}, result, extra
 
 
-def score(i: int, task: dict, j: int, folder: Path) -> dict:
+def score(i: int, task: dict, j: int, folder: Path, recipe: str = "main") -> dict:
     """Compute bounds from archived native order and independent benchmark labels."""
-    release = json.loads((BASE / "predict" / f"{i}.json").read_text())
+    origin = BASE / ("union" if recipe == "union" else "predict")
+    logits = origin / "logits" if recipe == "union" else BASE / "logits" / "main"
+    release = json.loads((origin / f"{i}.json").read_text())
     meta = release["meta"]
     if meta["idx"] != i or meta["dataset"] != task["dataset"] or meta["suite"] != task["suite"]:
         raise ValueError("Catalog mismatch")
@@ -242,11 +245,17 @@ def score(i: int, task: dict, j: int, folder: Path) -> dict:
         raise ValueError("Wrong trials")
     for row in release["rows"]:
         trial = row["trial"]
-        archive = BASE / "logits" / "main" / f"{i}_{trial}.pt"
+        archive = logits / f"{i}_{trial}.pt"
         saved = torch.load(archive, weights_only=True, map_location="cuda")
-        if fingerprint(saved["direct"]) != row["both"]["output"] or fingerprint(saved["raw"]) != row["raw_hash"]:
-            raise ValueError("Different evidence")
-        projections(saved, row["both"]["gram"])
+        if recipe == "union":
+            if any(fingerprint(saved[k]) != row["hashes"][k] for k in ("raw", "write", *ARMS)):
+                raise ValueError(("Archived endpoint changed", i, trial))
+            if row["direct_weight"] != .60 or row["output"] != row["hashes"]["direct"]:
+                raise ValueError("Different donor or fusion weight")
+        else:
+            if fingerprint(saved["direct"]) != row["both"]["output"] or fingerprint(saved["raw"]) != row["raw_hash"]:
+                raise ValueError("Different evidence")
+            projections(saved, row["both"]["gram"])
         # A small numerical check on the exact affine combination; including prior.
         for a, b in (("prior", "late"), ("write", "proposed")):
             if not torch.equal(saved[a].lerp(saved["direct"], .60), saved[b]):
@@ -288,8 +297,15 @@ def main() -> None:
     parser.add_argument("worker", type=int)
     parser.add_argument("count", type=int)
     parser.add_argument("--indices", nargs="+", type=int)
-    parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--recipe", choices=("main", "union"), default="main")
+    parser.add_argument("--available", action="store_true", help="Audit complete trials while scoring is in progress")
     args = parser.parse_args()
+    origin = BASE / ("union" if args.recipe == "union" else "predict")
+    if not args.out:
+        args.out = BASE / "union_bounds" if args.recipe == "union" else OUT
+    if not 0 <= args.worker < args.count:
+        parser.error("Worker index outside assigned partitions")
     warnings.filterwarnings("once")
     torch.set_num_threads(1)
     (args.out / "values").mkdir(parents=True, exist_ok=True)
@@ -298,8 +314,10 @@ def main() -> None:
         path = args.out / f"{i}.json"
         if path.exists():
             continue
+        if args.available and not (origin / path.name).is_file():
+            continue
         start = time.monotonic()
-        result = score(i, *jobs[i], args.out)
+        result = score(i, *jobs[i], args.out, args.recipe)
         tmp = path.with_suffix(f".{os.getpid()}.partial")
         tmp.write_text(json.dumps(result, allow_nan=False))
         os.link(tmp, path)

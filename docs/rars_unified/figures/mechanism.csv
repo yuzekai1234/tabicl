@@ -1,0 +1,73 @@
+suite,metric,band,unit,effect,intervention,color,tables,delta,low,high
+tabarena,acc,all,Accuracy (pp),on,Natural write,#132e44,38,0.0793251182432871,0.0097491258161179,0.168980672344348
+tabarena,acc,all,Accuracy (pp),a,Q/K alone,#275eaa,38,0.021544936398043,-4.566510788561838e-05,0.0451672118447847
+tabarena,acc,all,Accuracy (pp),v,V alone,#275eaa,38,0.0026954170300501,-0.0146914748144252,0.0196300500094732
+tabarena,acc,all,Accuracy (pp),r,Residual stream alone,#275eaa,38,0.0713289966831073,0.0011375336245096,0.1603636833146587
+tabarena,acc,all,Accuracy (pp),take_a,Transplant all Q/K,#007b72,38,0.0760476341638997,0.0120893674528093,0.1550589182896041
+tabarena,acc,all,Accuracy (pp),block_a,Clamp all Q/K,#007b72,38,0.0002673566642444,-0.0175579850159627,0.0187315713932497
+tabarena,acc,all,Accuracy (pp),front,Early FFN alone,#734a95,38,0.0773469705314909,0.0246245509963188,0.1454006305145299
+tabarena,acc,all,Accuracy (pp),take_front,Transplant early FFN’s Q/K,#734a95,38,0.0804330087224012,0.0227807601729797,0.1508325930850171
+tabarena,acc,all,Accuracy (pp),block_front,Early FFN with Q/K clamped,#734a95,38,-0.0087870870455958,-0.036010286749131,0.01626657513375
+tabarena,acc,all,Accuracy (pp),segment3,Transplant final four Q/K,#007b72,38,0.0758205741423153,0.018041223079884,0.1467515420119882
+tabarena,acc,all,Accuracy (pp),added_minus_zero,Joint term on baseline,#ac510c,38,0.0632501555525088,0.0065745738628963,0.1306823022590059
+tabarena,acc,all,Accuracy (pp),even_minus_mid,Joint term on midpoint,#ac510c,38,0.0424032341898176,0.0073127744770578,0.0855911875006586
+tabarena,auc,binary,"AUC (×1,000)",on,Natural write,#132e44,30,0.5669478648610999,0.02520811304211655,1.2351419001107
+tabarena,auc,binary,"AUC (×1,000)",a,Q/K alone,#275eaa,30,0.16409160617010002,0.006287951098391082,0.3609728443032
+tabarena,auc,binary,"AUC (×1,000)",v,V alone,#275eaa,30,0.03806843185152731,-0.02103919179141853,0.09373555534891052
+tabarena,auc,binary,"AUC (×1,000)",r,Residual stream alone,#275eaa,30,0.5436024153722,-0.03421021001168722,1.2361217193319
+tabarena,auc,binary,"AUC (×1,000)",take_a,Transplant all Q/K,#007b72,30,0.5587362392839,0.055082244390705415,1.1744937532706998
+tabarena,auc,binary,"AUC (×1,000)",block_a,Clamp all Q/K,#007b72,30,-0.009890759816546796,-0.2075830818562,0.1981564076182
+tabarena,auc,binary,"AUC (×1,000)",front,Early FFN alone,#734a95,30,0.5429618775625,0.013307674573924788,1.1734288462329998
+tabarena,auc,binary,"AUC (×1,000)",take_front,Transplant early FFN’s Q/K,#734a95,30,0.5286963515855,0.02937295105608358,1.1261114976158
+tabarena,auc,binary,"AUC (×1,000)",block_front,Early FFN with Q/K clamped,#734a95,30,-0.058668626297476205,-0.2336082996933,0.1039105353975
+tabarena,auc,binary,"AUC (×1,000)",segment3,Transplant final four Q/K,#007b72,30,0.5143959637612,0.02548908068384872,1.1136414839267
+tabarena,auc,binary,"AUC (×1,000)",added_minus_zero,Joint term on baseline,#ac510c,30,0.6779669499624,0.2001627433424,1.239381812391
+tabarena,auc,binary,"AUC (×1,000)",even_minus_mid,Joint term on midpoint,#ac510c,30,0.364116444534,0.13865622204859998,0.6191110582686
+tabarena,logloss,multi,"Log loss ↓ (×1,000)",on,Natural write,#132e44,8,2.6495640788995,-0.1186454782068,6.328803077889099
+tabarena,logloss,multi,"Log loss ↓ (×1,000)",a,Q/K alone,#275eaa,8,0.2063309893784,-0.1071830206145,0.6006422881224001
+tabarena,logloss,multi,"Log loss ↓ (×1,000)",v,V alone,#275eaa,8,0.004781036746486941,-0.2062599229845,0.2237133341521
+tabarena,logloss,multi,"Log loss ↓ (×1,000)",r,Residual stream alone,#275eaa,8,2.7341371487494,-0.20869317228450002,6.3784259850654
+tabarena,logloss,multi,"Log loss ↓ (×1,000)",take_a,Transplant all Q/K,#007b72,8,2.3826377995045,-0.10142037294820001,5.5955657640047995
+tabarena,logloss,multi,"Log loss ↓ (×1,000)",block_a,Clamp all Q/K,#007b72,8,0.3047688291265,0.04524368308729863,0.6426768829299
+tabarena,logloss,multi,"Log loss ↓ (×1,000)",front,Early FFN alone,#734a95,8,2.4748584430768,-0.07668747282010996,5.7993467151569
+tabarena,logloss,multi,"Log loss ↓ (×1,000)",take_front,Transplant early FFN’s Q/K,#734a95,8,2.2404625375041003,-0.07893158980017594,5.2396429905731
+tabarena,logloss,multi,"Log loss ↓ (×1,000)",block_front,Early FFN with Q/K clamped,#734a95,8,0.2048825041878,0.022677828226329955,0.43647580675720005
+tabarena,logloss,multi,"Log loss ↓ (×1,000)",segment3,Transplant final four Q/K,#007b72,8,2.2647120662425997,-0.05382911873275735,5.1847088639933006
+tabarena,logloss,multi,"Log loss ↓ (×1,000)",added_minus_zero,Joint term on baseline,#ac510c,8,1.9182851730504,-0.02910357785812428,4.6280714391772
+tabarena,logloss,multi,"Log loss ↓ (×1,000)",even_minus_mid,Joint term on midpoint,#ac510c,8,1.3392052717773002,-0.1086052662555,3.1199128032013
+talent,acc,all,Accuracy (pp),on,Natural write,#132e44,200,0.1180550237858854,0.0549440813197373,0.1880324067375699
+talent,acc,all,Accuracy (pp),a,Q/K alone,#275eaa,200,0.0357636297588654,0.0141140823664585,0.058968533532011
+talent,acc,all,Accuracy (pp),v,V alone,#275eaa,200,-0.003436574115994,-0.0155617360536721,0.0092018315633237
+talent,acc,all,Accuracy (pp),r,Residual stream alone,#275eaa,200,0.1119224066019453,0.0503678674622968,0.181070643036599
+talent,acc,all,Accuracy (pp),take_a,Transplant all Q/K,#007b72,200,0.119274479402539,0.0602366278207116,0.1855788453450985
+talent,acc,all,Accuracy (pp),block_a,Clamp all Q/K,#007b72,200,0.0144613556104153,-0.0037323334045292,0.0329156597492254
+talent,acc,all,Accuracy (pp),front,Early FFN alone,#734a95,200,0.1126982300414703,0.0539572101799095,0.1794283226174594
+talent,acc,all,Accuracy (pp),take_front,Transplant early FFN’s Q/K,#734a95,200,0.1104096404115372,0.0514802669833109,0.1768281473695772
+talent,acc,all,Accuracy (pp),block_front,Early FFN with Q/K clamped,#734a95,200,0.0033693095801021,-0.0132725609182576,0.0203045998080751
+talent,acc,all,Accuracy (pp),segment3,Transplant final four Q/K,#007b72,200,0.1117135830255085,0.0585833016060313,0.1720094434127312
+talent,acc,all,Accuracy (pp),added_minus_zero,Joint term on baseline,#ac510c,200,0.0974614414453847,0.0441351854361566,0.1558773462562877
+talent,acc,all,Accuracy (pp),even_minus_mid,Joint term on midpoint,#ac510c,200,0.0363810452540297,0.0103042559595488,0.0634930732955532
+dev,rmse,all,RMSE ↓ (%),on,Natural write,#132e44,36,-0.0864836497954902,-0.4676007384594857,0.2130782270063897
+dev,rmse,all,RMSE ↓ (%),a,Q/K alone,#275eaa,36,0.0451046675481821,-0.0159338275627191,0.1150901764332692
+dev,rmse,all,RMSE ↓ (%),v,V alone,#275eaa,36,0.0231068519933883,-0.007598765906132,0.0633965711672526
+dev,rmse,all,RMSE ↓ (%),r,Residual stream alone,#275eaa,36,-0.1463708443595965,-0.5923499317242735,0.1675254297324558
+dev,rmse,all,RMSE ↓ (%),take_a,Transplant all Q/K,#007b72,36,-0.072451443074308,-0.4438606707331335,0.2004574038767093
+dev,rmse,all,RMSE ↓ (%),block_a,Clamp all Q/K,#007b72,36,-0.0028686560745812,-0.0906563050194032,0.0880460633068626
+dev,rmse,all,RMSE ↓ (%),front,Early FFN alone,#734a95,36,-0.0703777454062291,-0.3204298584294905,0.1128708750558713
+dev,rmse,all,RMSE ↓ (%),take_front,Transplant early FFN’s Q/K,#734a95,36,-0.0496264047358848,-0.2845290859816483,0.1145176155323172
+dev,rmse,all,RMSE ↓ (%),block_front,Early FFN with Q/K clamped,#734a95,36,-0.0066769510989468,-0.0509712230246762,0.035862702184876
+dev,rmse,all,RMSE ↓ (%),segment3,Transplant final four Q/K,#007b72,36,-0.1300441355526952,-0.4453644362195724,0.0956725037396574
+dev,rmse,all,RMSE ↓ (%),added_minus_zero,Joint term on baseline,#ac510c,36,0.04807223160818,-0.0164604956719396,0.1229958471906801
+dev,rmse,all,RMSE ↓ (%),even_minus_mid,Joint term on midpoint,#ac510c,36,-0.0588105588863345,-0.310497364500675,0.0993915471632417
+tune,rmse,all,RMSE ↓ (%),on,Natural write,#132e44,30,2.7147044167761494,0.9170921737302706,5.466512077132903
+tune,rmse,all,RMSE ↓ (%),a,Q/K alone,#275eaa,30,1.4258827251237414,0.3792346656292787,2.907070811114363
+tune,rmse,all,RMSE ↓ (%),v,V alone,#275eaa,30,-0.1340164833684879,-0.2594999138098957,-0.0313924320524573
+tune,rmse,all,RMSE ↓ (%),r,Residual stream alone,#275eaa,30,2.2189175180189777,0.6468090630545955,4.540105967595563
+tune,rmse,all,RMSE ↓ (%),take_a,Transplant all Q/K,#007b72,30,2.558296662815314,0.7765379225084323,5.296360003628289
+tune,rmse,all,RMSE ↓ (%),block_a,Clamp all Q/K,#007b72,30,0.6365919255077409,0.287485599646799,1.041824171805228
+tune,rmse,all,RMSE ↓ (%),front,Early FFN alone,#734a95,30,2.026774161126247,0.5796709842636205,4.243302694227686
+tune,rmse,all,RMSE ↓ (%),take_front,Transplant early FFN’s Q/K,#734a95,30,1.938294393807787,0.5028884327639593,4.142867062244112
+tune,rmse,all,RMSE ↓ (%),block_front,Early FFN with Q/K clamped,#734a95,30,0.1735250592057607,0.0811061841696631,0.2713599808144383
+tune,rmse,all,RMSE ↓ (%),segment3,Transplant final four Q/K,#007b72,30,2.3532246949809004,0.7179817930649258,4.868640874204289
+tune,rmse,all,RMSE ↓ (%),added_minus_zero,Joint term on baseline,#ac510c,30,0.8767134911606907,-0.1740495445214391,1.8557131843866923
+tune,rmse,all,RMSE ↓ (%),even_minus_mid,Joint term on midpoint,#ac510c,30,0.797953821097881,0.4381332372375938,1.197791383346627

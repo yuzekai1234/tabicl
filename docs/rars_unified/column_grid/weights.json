@@ -1,0 +1,32 @@
+{
+  "files": {
+    "choices.csv": "07d3ef07343d2ae0796525a288e8e5a12fd15eeba40088a67003008568f95799",
+    "draws.csv": "3979a99016600abeb7a370e8e9e4f3b8e143021b1ca1af5e590479f51bbdd0f6",
+    "grid.csv": "5b634582148affa0816e4ba769b3a04fcce9811e014911ff932b4249c9397de4",
+    "tables.csv": "f1b4f89cff331fb4a7537c4c80888bf38ab4af4b5a28bfdc268232e274a5c945"
+  },
+  "folds": [
+    541,
+    1699,
+    4111
+  ],
+  "primary": "mean_training_validation_logloss",
+  "step": 5,
+  "suite": "talent",
+  "tables": 200,
+  "trials": [
+    17,
+    71,
+    209
+  ],
+  "weights": {
+    "field_injected": 80,
+    "field_plain": 80,
+    "forecast_injected": 75,
+    "forecast_plain": 80,
+    "native_injected": 70,
+    "native_plain": 80,
+    "odds_injected": 75,
+    "odds_plain": 75
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "protocols": [
+    "single",
+    "paper"
+  ],
+  "splits": 20,
+  "trials": [
+    17,
+    71,
+    209
+  ],
+  "files": 160,
+  "code": {
+    "reference": "2344b36c5a35b92b234f0914d57a34b9a64c9e7340e1d4f2ef276ffb8fa79b40",
+    "previous": "ac3f56f05658b2547f68134d9d4ae3d00664ff765a77d406dc79ebe9cf035479",
+    "current": "e012a5a1df7e5d463ebc7c0f322ef432044e6b3d40f6bafb14f6d9f73ea96a13",
+    "backbone": "4322c8534e3323807696d8df15ee11bb9560b6299abc6c6fcd8b6fcd8f450b42"
+  },
+  "checkpoint": "0db9cb538f114e79026bf08f45f41ad8dd7ad2de2aaca9a5ca8cd3bd9748ae7a",
+  "panel": "check",
+  "configs": {
+    "reference": {
+      "neighbors": 32
+    },
+    "previous": {
+      "gain": 0.5,
+      "risk_scale": 0.025,
+      "denominator": 4,
+      "selection": "strata",
+      "catboost": "1.2.8"
+    }
+  },
+  "environment": {
+    "python": "3.10.22",
+    "torch": "2.13.0+cu129",
+    "numpy": "2.2.6",
+    "pandas": "2.3.3",
+    "sklearn": "1.7.2",
+    "cuda": "12.9",
+    "gpu": "NVIDIA A800-SXM4-80GB"
+  },
+  "artifacts": {
+    "receipts.csv": "cba32340c1b6644d2c1569adf045f4608152239997799b8a392bb0724b8b31df",
+    "draws.csv": "8003b6873a9bde1aed5faf2e81501fa125555fe39591ae246348b01d8cba572d",
+    "splits.csv": "2d518a821ff0e666dcb4dd45a5994da86c59d5e519b41aef025215c29d1be833",
+    "tables.csv": "2769f3ab19489b9d3873849c84d0ee7eb24e6a72589914a4fc9349a36757d974",
+    "summary.csv": "02ca87621c33f8bbfd935f7b2b9c957b287f46f062659658a93f25c86acf9d16",
+    "paired.csv": "f70e6065b52f9c8a8a53b9fae8cafdcaf4276b137b66ca83cce7bd84b537204f",
+    "resources.csv": "c032c65bf06cae32aa7659cb0eff1f51052802dcfa6c89d6dd29f1086d06ba40",
+    "stability.csv": "c212aaf59b339804e2f29a3eb2ae0dc87cfad7fe236490316878a171ff0257d3",
+    "persistence.csv": "0a91c800ec3d62e71c2e4398611592459f26d2ec000112b6601553b956dc86d8",
+    "decomposition.csv": "4843e16488b5600ec26ccf82d83dc26d3f3e8726d6ad381bc142b321210b54a3"
+  }
+}

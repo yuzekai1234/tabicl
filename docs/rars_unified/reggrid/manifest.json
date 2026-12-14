@@ -1,0 +1,12 @@
+{
+  "draws": 1111320,
+  "files": {
+    "draws.csv": "aa8116a939d0332929053f5bd90062ed6367d405aae422c360e0cfaf878cd8b4",
+    "grid.csv": "db7411bbf1f5d1bbb433cae089c0a006853c6cd939c600281bf1628f8523b69d",
+    "oracle.csv": "18dcce26fd40b01238b8cf0da2e326e34666391ae6016f660504f962d3e9c2ad",
+    "tables.csv": "1184b3490789d90781fd4dc178a0b998e328d4ba90d8f84c71e72009fe930190"
+  },
+  "script": "7443858f9050ea6cbfd89f46d840cab6be93a01c0cdfe1ff9ce15b4c6565f55f",
+  "source": "ff80a89951fdce94d9998db67930b05148bd4e16c71e279692bfc5a38378f461",
+  "tables": 85428
+}

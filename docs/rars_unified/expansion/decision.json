@@ -1,0 +1,13 @@
+{
+  "applied_to": "development_only",
+  "files": {
+    "decision.csv": "4df4e57b9903f7e712486d53730d0a2d21a2f26da0ecca5e1b9833193bcc84dd",
+    "receipts.csv": "9978ee9111dbd8b1f6a4297dedf4638a7efb74e2a00d9709582c931a2928775d",
+    "stability.csv": "0d79a57e57fabcf6dfd296146665aca2c49d065b9f0b88a2d70558ec46302b43",
+    "summary.csv": "0aca64cd4680a3aa58fdf1ae2e78c17879f3468ea434333e85c92ed3be7330a9",
+    "tables.csv": "85de3693138b6068523e31f8b5110f9fc224acf61418ddcca4f8d5b0a8c6bc29"
+  },
+  "pairs": 396,
+  "reporter": "e278fb7c3b4a664d0b09085f08369560c2361659d57154a82a71d842db1b6190",
+  "selected": "locked"
+}

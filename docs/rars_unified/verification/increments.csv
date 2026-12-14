@@ -1,0 +1,9 @@
+task,suite,protocol,metric,first_wins,first_ties,first_losses,next_wins,next_ties,next_losses,total_wins,total_ties,total_losses,tables,both,weak,both_worse
+classification,tabarena,single,acc,37,0,1,33,1,4,37,0,1,38,33,34,1
+classification,tabarena,single,auc,28,0,2,28,0,2,28,0,2,30,28,28,2
+classification,tabarena,single,logloss,8,0,0,7,0,1,8,0,0,8,7,7,0
+classification,talent,single,acc,164,7,29,163,11,26,175,7,18,200,140,151,6
+regression,tabarena,paper,rmse,13,0,0,13,0,0,13,0,0,13,13,13,0
+regression,tabarena,single,rmse,13,0,0,13,0,0,13,0,0,13,13,13,0
+regression,talent,paper,rmse,94,0,6,91,0,9,96,0,4,100,87,87,2
+regression,talent,single,rmse,95,0,5,91,0,9,96,0,4,100,88,88,2

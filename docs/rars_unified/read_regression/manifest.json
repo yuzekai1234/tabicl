@@ -1,0 +1,34 @@
+{
+  "protocols": [
+    "single",
+    "paper"
+  ],
+  "splits": 490,
+  "trials": [
+    17,
+    71,
+    209
+  ],
+  "files": 2940,
+  "code": "0c49a71844a4127230edc47ed4e407a0749d87d0a47008832959928d1dbf6340",
+  "primary": "e012a5a1df7e5d463ebc7c0f322ef432044e6b3d40f6bafb14f6d9f73ea96a13",
+  "checkpoint": "0db9cb538f114e79026bf08f45f41ad8dd7ad2de2aaca9a5ca8cd3bd9748ae7a",
+  "reader": "b3e02ac162d480628ac84494bcbc239e2fbd7d0f568795cf23286d2d3a58d41d",
+  "main_reports": {
+    "uj_single": "e2f61c0268d66eb50c953a6ce2014c15c80c5e9c3788ed4a207657289d5a3192",
+    "uj_paper": "b2ac659bf41705552651c4d8c3e2e33663da6d81ee84a2e962702f7b54f787d6"
+  },
+  "artifacts": {
+    "receipts.csv": "9054c7968362b05ff0277c990ccb8966e80d87ed857731865677a99f5c8cad87",
+    "draws.csv": "58b42f0d7941607408a913504421a2ca91ac8ad7911be0402de04c6811798f38",
+    "splits.csv": "a956c8dd3f1590679f5c1b48a86479d72f0af10fb6f66b6e4e82d0111f978b9c",
+    "tables.csv": "be8cf01f0241c2406264a103f162412f8e470fa398b0e0f02e53bcdb88855d83",
+    "summary.csv": "1fdd4e4301abf518e136ebf75afb4ad4c703eaf4366254c52cd35a53eb9a94bc",
+    "resources.csv": "bdd5e6b00036a89fa105a9036018b6f826bf1e423593452945407648b8071b39",
+    "paired.csv": "bf7d31c335a4d56e9c731230e435af10caa36143a092127f3b323a5c2333d066",
+    "stability.csv": "908ba32ed85455b5210444023897d98a0fb3c726cb3c6d6e24510d7e21a0ded2",
+    "persistence.csv": "5aa6e52ee22b384e04cf87e80f4d9b4f56eff72255513ebae250120cb39b9856",
+    "increments.csv": "8adf2e1203df24919a42af5c4f30287c2803e13dea8ff1c605298a1f5987468e",
+    "by_table.csv": "0d21970031e36483bb2a98d4205b79e5e3fa7ca18f7c7adbef0f02ee3942f88d"
+  }
+}
