@@ -1,0 +1,46 @@
+{
+  "artifacts": {
+    "costs.csv": "76fb6f28283a4ad692f89a3a9e51c03f969d75f36d123c9581d6fa2831db7ad5",
+    "receipts.csv": "b8558414e39f8ca7f4c4fb21a7a3c8a7dba0dc124ac941753e0ec45279fbc128",
+    "stability.csv": "ac8ed3b7f18bae048262346168618d6b3658bbde0f45129b1648429b654ce7db",
+    "summary.csv": "b8a4210324bb67f6cee18d4019908eebdb2aae3193322a0d40549d9c64c79505",
+    "tables.csv": "3b7258fabe98068fc0d06cfff88ad37d51aea839149899f12bac89a83c928ee4",
+    "trials.csv": "e299ca90193f3bbf0de971abe49bfb843828210651bdcbce4e9ddeb2ba1f93f2"
+  },
+  "decisions": [
+    {
+      "arm": "matrix",
+      "favorable": 0,
+      "multiview_regression": false,
+      "repeat_classification": false
+    },
+    {
+      "arm": "length",
+      "favorable": 1,
+      "multiview_regression": false,
+      "repeat_classification": false
+    },
+    {
+      "arm": "bag",
+      "favorable": 1,
+      "multiview_regression": false,
+      "repeat_classification": false
+    },
+    {
+      "arm": "half",
+      "favorable": 2,
+      "multiview_regression": false,
+      "repeat_classification": false
+    },
+    {
+      "arm": "extrapolate",
+      "favorable": 2,
+      "multiview_regression": false,
+      "repeat_classification": false
+    }
+  ],
+  "draws": 912,
+  "receipts": 2844,
+  "script": "0e2ba0c8bf8b854e8335d4233154f12a3c6f3a2d70542d876c1890de305e2d47",
+  "worker": "ec306b078f5a8638ab4e27a3a1a36c57c9b71a9a6906c988daeea8bfd3497d29"
+}

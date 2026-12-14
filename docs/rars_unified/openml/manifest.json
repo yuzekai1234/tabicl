@@ -1,0 +1,284 @@
+{
+  "bootstrap": 10000,
+  "coverage": {
+    "code": "d1a6d3cda6d64b44cfb53eb69029fb694b3bce5f87aea113ae67bf02669b2175",
+    "failures": {
+      "clf_1060_0.npz": {
+        "logs": [
+          "0.log",
+          "3.log"
+        ],
+        "reason": "Target contains only one unique value"
+      },
+      "clf_1060_1.npz": {
+        "logs": [
+          "0.log",
+          "2.log",
+          "3.log"
+        ],
+        "reason": "Target contains only one unique value"
+      }
+    },
+    "records": {
+      "clf_1060_0.npz": {
+        "calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          21,
+          0
+        ],
+        "draws": [
+          {
+            "actual_fits": 5,
+            "constants": 0,
+            "references": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "trial": 17
+          },
+          {
+            "actual_fits": 5,
+            "constants": 0,
+            "references": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "trial": 71
+          },
+          {
+            "actual_fits": 4,
+            "constants": 1,
+            "references": [
+              0,
+              0,
+              0,
+              21,
+              0
+            ],
+            "trial": 209
+          }
+        ],
+        "sha": "1551049869fa727068c6c7e72333817b128e563c08b083b5b87befef151ad730"
+      },
+      "clf_1060_1.npz": {
+        "calls": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          21,
+          0,
+          0,
+          0,
+          21,
+          0,
+          0
+        ],
+        "draws": [
+          {
+            "actual_fits": 5,
+            "constants": 0,
+            "references": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "trial": 17
+          },
+          {
+            "actual_fits": 4,
+            "constants": 1,
+            "references": [
+              0,
+              0,
+              0,
+              21,
+              0
+            ],
+            "trial": 71
+          },
+          {
+            "actual_fits": 4,
+            "constants": 1,
+            "references": [
+              0,
+              0,
+              21,
+              0,
+              0
+            ],
+            "trial": 209
+          }
+        ],
+        "sha": "4dcab2b10b34a850aaf040893c3eb13421fd22f1f872b4d5dd2a776c39c7851c"
+      }
+    }
+  },
+  "extended": {
+    "clf_1060_0.npz": "1551049869fa727068c6c7e72333817b128e563c08b083b5b87befef151ad730",
+    "clf_1060_1.npz": "4dcab2b10b34a850aaf040893c3eb13421fd22f1f872b4d5dd2a776c39c7851c"
+  },
+  "extension_code": "d1a6d3cda6d64b44cfb53eb69029fb694b3bce5f87aea113ae67bf02669b2175",
+  "files": {
+    "draws": "626c2b6be7ed8d9fcdf6894b87271cd1c63ac2978f59ff30ef1e19960480d136",
+    "exceptions": "4f2567010ba2006560b6af92e12797ce3937d69a488b53c08adcd5f9091edcf5",
+    "external": "f3560a9a3cef42326951c26c8dea0c5ea443a12e556e8dda2a714aa23527332c",
+    "receipts": "0ab92cb6f16e160450d8b88b70b0065b7e8bdd8856f39ca77ba8ff1fc9ad08fa",
+    "resources": "67d3c3ed0f3a929045da67dc0de9f3fd31a7e593254270ec1310e497c262d0c0",
+    "summary": "9c47a0fa8b5a29850df29ef85573e069d42bf6c1b2b279ccc87641b435b7695b",
+    "tables": "4bb187cc18c602c80a76de19dfd9db574bff953bfa3643955729fd09498f591b"
+  },
+  "original": {
+    "clf_1037_0.npz": "f6fb7bc0fb118de7f63a1b676076a10a4b3fa3d5758a8a08f787ddb7e059ba38",
+    "clf_1037_1.npz": "d1099250617442de451a20a1a32a1f3945e63d6b989b99f1b92862441fe2f794",
+    "clf_1056_0.npz": "3ad4d5b6655833265bdc6260a98783de2afb0ff9b354f5c088fa2b112cd4a1ac",
+    "clf_1056_1.npz": "84256533e824cface755b88dc512a469df6971bb13052a90bd41a7571d836baf",
+    "clf_1064_0.npz": "d04b6b464865b738624429af901e7aefe9d04cd8d7c109db50356e87685312e4",
+    "clf_1064_1.npz": "e04500524f5f2c2950ca54911920a745d9608f4690b497988daaf91e30d66c6f",
+    "clf_1071_0.npz": "ba8f4d4721886339c73f1cd7fb7ac1f28abe9c212be644fb36436067840e52f3",
+    "clf_1071_1.npz": "fe1aeac21639955a3e78f8379348bfa4126014058efc142539e4d5ec6ca88059",
+    "clf_1115_0.npz": "924e0934c25d7aecf915dbac96f7ce82b9f9091c073ce49f2f321025dc23f7bd",
+    "clf_1115_1.npz": "68c7138b98159fe268f73dace17dbd9abbe38e87cd66c44b3d2e3a5b0fc18bef",
+    "clf_1463_0.npz": "a32e3b8cac01e4993e83311d191f0a0d255bf002705a0a8cc951e256febf1cea",
+    "clf_1463_1.npz": "dcf6c83fcf1a29e212595edc35a4278f6982c032c869b0f78883070b73ae40c6",
+    "clf_1465_0.npz": "cf3f771246d280c15681f7e36b4db742b7b7391c14bacebffc20b1c0dbc2a4a5",
+    "clf_1465_1.npz": "77c09bb86045d3c033b1a7207d1ba4b78d9e8ca61a75125d04a83777611c43a6",
+    "clf_1479_0.npz": "e07fccbf1b9f084cc1cd4168ff2e92c6883d0c9e0c3e66b1ef4ad0e405072ee4",
+    "clf_1479_1.npz": "1b3cc8d3a992947d59d8a31ca44dff245531af3750f307964ad5a3ec66b401d2",
+    "clf_1496_0.npz": "bc65f029fea59ef5adef275a11b832ff172af92453a8b09e9968b4c105d77b1b",
+    "clf_1496_1.npz": "f59fe0dec56232143845542c4798872ef4e7e2055ed0e0b3840e84da97ccf4b0",
+    "clf_1508_0.npz": "508322eac25fafc099db4006867abc5a7faaf74c6b608e94c534c1d76dfaa06b",
+    "clf_1508_1.npz": "9a93a0a3b9d5f815f87a4fd4c5ea04e955b98e4a8899596a80cfc18310415c4a",
+    "clf_1511_0.npz": "2e257b24fca788350fb542a29ded5f7f996840c65673a676e5fdd9a96fede1f4",
+    "clf_1511_1.npz": "ed79ceccecefcd1a84645104c9998b1da59bf79cfdd375ac2d62efdbc14bd4b2",
+    "clf_1527_0.npz": "5fdf9924ba77c46186579f50b75e7b7736cd71bc1f785a2f0fe557472e440b21",
+    "clf_1527_1.npz": "823683db08db347aae82357d7ba0c020792a724abb1b7a5b24c51987a7fcf54c",
+    "clf_185_0.npz": "ac8b4270e926d83c2ac7d285ec0335aa0156b472efd8f691f3095f9c997f5b3e",
+    "clf_185_1.npz": "9db9c1a1546946144481fcbbccf144a63691135b6f2e8f226a44c59e3a966f7c",
+    "clf_30_0.npz": "666859352d27129dd0df79a99f33f796a4d425ace64e8561c30fb7bfc28440cb",
+    "clf_30_1.npz": "ad72785d09810d2173539aaafc16378c0fe2956154f9aa52425adc79fdd8adf5",
+    "clf_312_0.npz": "d22d552433da62feca091f68fec1fd4ff86ae184c70e2540054702e74041ea1b",
+    "clf_312_1.npz": "1e0fb73e9b4c66ca190796bdb0ac87c38a8aacb3623295ee3fd0f61b65bbd2f3",
+    "clf_338_0.npz": "ccd0028cff7f2885f308798683e974914e7c94593cd4c17e2569c3f98fa83136",
+    "clf_338_1.npz": "b8788ab76c53a5063a7566ea247a80cb1fab6b8339947a281ceaa381853fd5b8",
+    "clf_340_0.npz": "528da40c8643f349166bd42faf6de31b51b443efe3d329900d7222228cdc958a",
+    "clf_340_1.npz": "952935e780ee6532843c4dd83196832560eeff7a85167ed895a21dea36087003",
+    "clf_35_0.npz": "60b3d03095fa62e31973b17bd494e46c47f67298324ab642c56267d16a099452",
+    "clf_35_1.npz": "fd370204193f35ed49b624f2bcf70388d98d50579703d4b4e6d37b9a77195ede",
+    "clf_375_0.npz": "9be6eba399b0db0edd0c1d0efe2a142298af9cf6ee2620fe875dbe4a623f3abf",
+    "clf_375_1.npz": "8d49d8ed1997d342b56c5a896c325e20bd5268fea654841ccb2e8a2b330852ad",
+    "clf_377_0.npz": "12426c843deed2aa61e1ec3db76105501f6e3e59fb27cb34084c16cac6906409",
+    "clf_377_1.npz": "126c95b4c75082dfb1db50eebb2d5586e53f3bdda92c79a643fc4a3bccd8e714",
+    "clf_40474_0.npz": "302970eeb408fd3fd86848bd57a9decc0cdfe518781b5d6b7a8bc73126501999",
+    "clf_40474_1.npz": "593c5521375b1c6bbc8a398420a77e451efe751d4e0ce74f760e29d595b35e99",
+    "clf_40497_0.npz": "0bd04393bcd9942335179ccca7132cc02e7bc36a632e8b6f0fab290f399e7c77",
+    "clf_40497_1.npz": "6e5b84ba37fac9a5d7b85fe11df3402281f3aee36a4f0186a752b5d9d9026699",
+    "clf_40646_0.npz": "a8b350e4f31a9303ce9a4c8c731c38de9714b0a50181ca51ca360b12112591ea",
+    "clf_40646_1.npz": "021e9b8f6d45956d67c128c46121e6d024276cc4a48de1876d52ebca6a496220",
+    "clf_40665_0.npz": "ee9d9f49de10b14f30cf7410ee780c5d2f805e7874c060bf009ae484c24950e2",
+    "clf_40665_1.npz": "cb773b1fabcb30ecd617539b15999e97b09d9e2fa83974606db98e4a301a9ef5",
+    "clf_40669_0.npz": "515be2d6d68c661ae4dd83811b32daa99d1f8d8c6f21284814e1382e83e2b583",
+    "clf_40669_1.npz": "8490ae48c991969a1fced9a5d5f7b34236ff7c8464d0457db5d3fd952a1e5305",
+    "clf_40677_0.npz": "c3a1b09b23f428f347012bebc2afcc612be3c78193004cb1f726afedd05038e3",
+    "clf_40677_1.npz": "8ae796ab31c5a5148e894ed5161bd4da11ac8e5a360950e978e5a2bde0266ab8",
+    "clf_40693_0.npz": "596e67a902fd5552db7f9b9720905dfbec28c485ed8e422f92c4d2f11d1b38b0",
+    "clf_40693_1.npz": "6b6a2ca900114eff9b76707e158a2b7c476a2cb7012917235b01c3106eab4a28",
+    "clf_40704_0.npz": "d63cbf44620503df61e153c0e14cbb716acc899e11f0eab4d577dfa3c20bcb97",
+    "clf_40704_1.npz": "77b61289386502d28377815a4f7e4eaa048f7ec0214fb56d7e80a77173358369",
+    "clf_40705_0.npz": "6a53407a261af16501e93fa20aaf1f5f1d77ef112db046ab5c0ef529a61a706a",
+    "clf_40705_1.npz": "61b91482a43075b2f42c0be5a22dc95e16073c1f5d8b2cc93e53f9437ee5550e",
+    "clf_40707_0.npz": "33e97e9a354c93197a9e639588bf4eeaef1815daf29169e69959572073aced20",
+    "clf_40707_1.npz": "49dcb8e1dd74da9ef68389fc15658fc715546c942c301ff92748d8d3f89f69b9",
+    "clf_40711_0.npz": "bdd06856531d376afe52dbd1734b6726048d6db0d8ecc96b0f234081190d0684",
+    "clf_40711_1.npz": "cf92a0613f3b0c85168beab5f5a58e6f29b32c48e3986e4b1eb62c50a7f892ea",
+    "clf_40997_0.npz": "7e8fcdeb82b72a091b25f218955d7982e5174041124a1887d4002386aa321a96",
+    "clf_40997_1.npz": "0c13fd67ce4839a0bfd8f1aab6604de8c34e6174c91b74175e99a6e9ae8f6831",
+    "clf_4153_0.npz": "7b6154fe2945a9b7e5636a19c0fde78cf3f55e4eb4a7941f0ce9588da8bf4aab",
+    "clf_4153_1.npz": "feb6c8d512e2b3bc35e15cd19834d55b16252abc2e60e6272b284011f5339d8b",
+    "clf_42172_0.npz": "115ed0250450ea49a76b304e235d429a9622223bbc9ffdd58ff23643df7d4d5a",
+    "clf_42172_1.npz": "c2e3a68ca795cfa24ada89fe2c425521ba204c50b0b526add0b189d00b286005",
+    "clf_42192_0.npz": "49c1cae92bb3f8675667ff84018cfbe0fcfe9b8e0cd6bfdef1e8a4bd869833d2",
+    "clf_42192_1.npz": "c6cbd23a753743dac26e85846cf602e3e004e79049a585beb0705e98d7abc447",
+    "clf_42532_0.npz": "a528a20d713d72baf395fc552644f6c80ba299a08cc6eccc802a33c797c1bf52",
+    "clf_42532_1.npz": "b214a4884e995060c2cccf3215b26db25ba5326c2a093ff0cc1eb76dc4b952c6",
+    "clf_42585_0.npz": "6def4f2f78170da54f5eea530fe056d3dda1da97e93b505c1a34f6543f82cd69",
+    "clf_42585_1.npz": "784645a2d88dc4c378698a1580732bb03fa22cd9bc58797d158be65785d42067",
+    "clf_42793_0.npz": "851f5df87238297ac7b3081609d66709a18d0009edbf5c420ab6d0ddc799fb57",
+    "clf_42793_1.npz": "a031b0ae47c9389032d6997eea776418d1b861e36314b4aeee9b7af9b74e97e5",
+    "clf_43892_0.npz": "35de2172f9621c0ec3c7301b50290246295c4f424341ae4c6e387a53d8f8733e",
+    "clf_43892_1.npz": "f823f649cc8279d2888cadb9387f49025aee51304430c6fc0f406bce09d23379",
+    "clf_44130_0.npz": "7eaff76ef72949063a035cdc41f47e129acb5965fb1d10dada62113b1680bd3f",
+    "clf_44130_1.npz": "43567b880394bd00330a9eadd18394c1d92725035801d680631a24a899125484",
+    "clf_44160_0.npz": "8885e0ce46babb02990d5d6f928ee9c8000bc4c172d50a2875805cf7a630e8cf",
+    "clf_44160_1.npz": "ff63b1e01ff89d7160edd4e91953032b00472b7c90a69f287510b6f9ebc3b95f",
+    "clf_45545_0.npz": "c11af65440dab766b532a3c1aae65c6655066a1e15d45b9fd71873f4eac6e91c",
+    "clf_45545_1.npz": "44950974d22d7aacc718fac44973e5cd69e34b55a995071ef7381f88d978f193",
+    "clf_459_0.npz": "d30b92ce6f7c406590fb6c1c35e702bff7e8a095e419d11ead8f46ee8e94095f",
+    "clf_459_1.npz": "1588980fc60a3358c1e272eca28e27505adf5acf4216fe19b366dd47036ace44",
+    "clf_465_0.npz": "f6cd1c191cf0a861139bf939647b807e80cde935b236a0d9a2fa330adf6be350",
+    "clf_465_1.npz": "c29c07d5d81b2ffd20babf70fd203839c4662d88ca26c9139f5a0c1378268fbc",
+    "clf_468_0.npz": "5dc5f356264fa4cdf97587c89852ccb408b4e5587877f7a9c15ae97bde5bb44c",
+    "clf_468_1.npz": "ae734cabf3ce49ebab7174790ba4e779a56c83c41f6cfa29de8322cfb8f683c9",
+    "clf_473_0.npz": "0162a9aef12bc33496dcbd01698b64b30950ce87d5e2351286776138f6ac29d8",
+    "clf_473_1.npz": "b65c271ab9d3687150382a5e5dd85dd1d42ea7b553600255231864878e3ffc8a",
+    "clf_49_0.npz": "c946fd4b00db50db0c21918305badcc14febbe75930b2caf66ee34af997b647e",
+    "clf_49_1.npz": "7e848e6d47866eef60d761cc36899c2c6c5957591e9b6b20738ccb2b1f2f126a",
+    "clf_51_0.npz": "909fd14f3b5a71c0465bcb46eac92ff30af198e8b622b37aa357b7027792c1e9",
+    "clf_51_1.npz": "2993befd24f44f3ffbe639207810f254f7fcaea2f1b524f85d4e02a9c6338d39",
+    "clf_53_0.npz": "dca5870ac90bcfb56c9613f65afe03aa67d70fcdf4424a5b7fd05bfa1544aca3",
+    "clf_53_1.npz": "3ee627ce2ae91bea1a1f3ad3493b2f7a182b9b4379839522bdbfb084c86f0b70",
+    "clf_56_0.npz": "579a847342fcd5ae48642769be00d0d588475cd2517bdf0923a95ba51d8169cd",
+    "clf_56_1.npz": "394c439aa5346166dc56df95f86a9c06ba35fa6e1a1c52d6412f8372d3e4bf95",
+    "clf_59_0.npz": "b15b05acd78a9eb7dd6ac01cc7a2491337d8e4384f378d0f85fc1c543ecdd273",
+    "clf_59_1.npz": "b8f98d792d670e934740ecee06b10f96e6a14aa429b5142174b11dce8b2600bd",
+    "clf_60_0.npz": "5bfe336de509c9411c8f2f4b763571b24b5280e83ac0a2b2765b7e5d0f19e086",
+    "clf_60_1.npz": "9454a577c3fcb5af77ff0b5c05a77d0fa8c0900dc1ad5e12dd2247668a72b7df",
+    "clf_679_0.npz": "d7a8e62bd77457917da20f3a154239ecef1512aa789d28e4b40dd07c6c36823f",
+    "clf_679_1.npz": "678221d7f2b3eb466a01320861753f56e98c05fde56e481915bd25dd7a790faa",
+    "clf_803_0.npz": "ac7308b8882d86607e2c21a2310b6f34bd5b78ec9d5490242d7c08095b806ebd",
+    "clf_803_1.npz": "177342234404192de960e09f70c3cce6fdf3472af99cffb420ee873fa3eae1fb",
+    "reg_198_0.npz": "da6d6fd295cb9415c9c794ba1ed69f565191fbebbb9cf425471adf3a0c075be0",
+    "reg_227_0.npz": "2a132b951e28f68bd9be63d85ea5b84186be57d2afd66b7f955c095ec876df6c",
+    "reg_23516_0.npz": "b45aebcb93ef8735eeb480531849ee8cf1ebf44088325b277f92b0d98d60b3f7",
+    "reg_308_0.npz": "bd71d7debde546e2cc488df9fbd0cacbaff735040f34f93bf65874102fc45e7d",
+    "reg_41187_0.npz": "e1f504d059d0e72d3bcbcf633391617fe9cf64210d5f99a4486694c8a2198094",
+    "reg_41928_0.npz": "93575de519ddeaff12496eaf9e673885ccc7dbe04fa483b9ed11297982ccaf5c",
+    "reg_41938_0.npz": "9ba0662fe2b78622ffde03dee63524436a0fea7146ab4cbfaaf61481f3b4e379",
+    "reg_41968_0.npz": "7f8995e66a338e45da306787120430f8f6b4a80ffbd2e0858652df9115969fc5",
+    "reg_41969_0.npz": "8b337f3c4f424e3ba336632559a83b3f5858fd08602fd0b323666aef4b87ac23",
+    "reg_42367_0.npz": "79762dd9dde1f8fe93e1ac450324da72b38bd5f5b5b8283bc5b18de6f452781f",
+    "reg_42369_0.npz": "ec16308308effa8d53b6f7664fb3a07573074939ba24c6d63134b846c5ed0ecd",
+    "reg_42545_0.npz": "5838ce6f3117a52ce5edd6b18ee5ddc4697b1e4f757373842a5722cb10c5913b",
+    "reg_43926_0.npz": "339af68adc518831e870e416696704a334c6db4d274d7a169605ff9af204441e",
+    "reg_44055_0.npz": "af84da75cebb1e5012514ea3d7e928aea06b87cac6d0402414d960e6245539ff",
+    "reg_44132_0.npz": "3c762faf8483361f3a9f411e3ff878ee4ea41907dd417b74a7207fd3512b8418",
+    "reg_503_0.npz": "fa59948e8cf2a43a96097250bf2a1bc62377a91f00e836c007eb68d2df477993",
+    "reg_543_0.npz": "66c032e25a38ac07710fa59e185874142490cb9a0741fd3153bda29a83f5c9ce"
+  },
+  "original_code": "47c8e6c7055cf77656299483926c7f072f0935f9d1f282b65990d7b1699e4f86",
+  "scan": "775dc04e5936c081708dd22c5a543bca84b463d8f3441e10064003c030fa1854"
+}

@@ -1,0 +1,31 @@
+{
+  "calibrations": 13680,
+  "code": "3383c012a2ad05c9e04e774853ec98f8cfb64c20cbdb8d72a7af2607faf0f684",
+  "decisions": {
+    "all": {
+      "qlocal": {
+        "output_only/detail": true,
+        "output_only/joint": true,
+        "output_only/location": true,
+        "vs_locked/detail": true,
+        "vs_locked/joint": true,
+        "vs_locked/location": false
+      },
+      "rlocal1": {
+        "output_only/detail": false,
+        "output_only/joint": false,
+        "output_only/location": false,
+        "vs_locked/detail": false,
+        "vs_locked/joint": false,
+        "vs_locked/location": false
+      }
+    }
+  },
+  "files": {
+    "costs.csv": "303dca5ab76d3618966cec585cc47c7e736d148929792d034b35b548fbb30405",
+    "stability.csv": "eea7da3713c6f33630f90d04043cb1e2c103d3c7bada228a700c3189b75572e5",
+    "summary.csv": "deecf981b355a9a2b5b4cc42d1e5945d9343249459d42f628f5f8ea769cc1268",
+    "tables.csv": "4c0c11455d436ec190b24049bf86af9f2692f0fcf5928a5fb2ac791eea0263cd",
+    "trials.csv": "61f69d0fd534a7474d5482c6bab5cee3519fd8ffda6394d266cd65d1e9f46b06"
+  }
+}

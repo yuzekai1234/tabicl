@@ -83,12 +83,26 @@ def study(args: argparse.Namespace, idx: int, data: dict, model: torch.nn.Module
     design = list(read(*parts, source.split(":")[0], "both"))
     score = recipe.calibrate(y, u, order, list(design))
     field = recipe.categorical(labels, y, score, order)
+    if args.args[2] == "covariance":
+        from study_rars_covariance import get_class
+
+        vote, variation = get_class(args.panel, idx, data["meta"], ids, parts[0]["T"][:, :, 1])
+    if args.args[2] == "blocks":
+        from _rars_block_injection import categorical as block_evidence
+        from study_rars_block_reads import discrete
+
+        repeated = discrete(args.panel, idx, data["meta"], ids)
+        measured = block_evidence(labels, y, u, score, field, design, repeated["values"])
+    if args.args[2] == "foldmatch":
+        from _rars_matched_folds import categorical as fold_queries
+
+        queries = fold_queries(labels, y, u, score, field, design)
     if args.args[2] in ("partial", "alignment"):
         from _rars_partial_reads import categorical as references
 
         target, refs = references(labels, y, u, score, field, design)
     moment = None
-    if args.args[2] in ("mirror", "midpoint"):
+    if args.args[2] in ("mirror", "midpoint", "condition"):
         from _rars_mirror_attention import categorical as moments
 
         posterior = (score.logits - recipe.prior(labels, y, score.logits.size(1))).softmax(1)
@@ -96,14 +110,34 @@ def study(args: argparse.Namespace, idx: int, data: dict, model: torch.nn.Module
     logits, record = {}, []
     for v in vs:
         shift = prior(v.y, ids, v.c)
-        if args.args[2] in ("cascade", "parity", "similarity", "boost", "readable", "bilinear", "transfer", "mirror", "midpoint"):
+        if args.args[2] in (
+            "cascade", "parity", "similarity", "boost", "readable", "bilinear", "transfer", "mirror", "midpoint",
+        ):
             d = recipe.update(v.h[0], field)
             endpoints = _routes(v, d, args.args[2], field.scores, field.order, record, moment)
             for name, value in endpoints.items():
                 logits.setdefault(name, []).append(value + shift)
             continue
         logits.setdefault("off", []).append(v.forward()+shift)
-        if args.args[2] == "alignment":
+        if args.args[2] == "covariance":
+            from _rars_forest_covariance import candidates as covariance
+
+            proposals = covariance(v.h[0], field, vote, variation, recipe.LAMBDA, record)
+        elif args.args[2] == "blocks":
+            from _rars_block_injection import candidates as block_updates
+
+            proposals = block_updates(v.h[0], field, measured, recipe.LAMBDA, record)
+        elif args.args[2] == "foldmatch":
+            from _rars_matched_folds import candidates as matched
+
+            proposals = matched(v.h[0], field, queries, recipe.LAMBDA, record)
+        elif args.args[2] == "condition":
+            from _rars_condition import candidates as condition
+
+            if moment is None:
+                raise ValueError("Missing condition anchors")
+            proposals = condition(recipe.update(v.h[0], field), field.order, *moment, record)
+        elif args.args[2] == "alignment":
             from _rars_alignment_gain import candidates as aligned
 
             proposals = aligned(v.h[0], field, target, refs, recipe.LAMBDA, record)

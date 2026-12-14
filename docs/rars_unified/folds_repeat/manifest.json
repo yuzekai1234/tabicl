@@ -1,0 +1,22 @@
+{
+  "advance": false,
+  "combined_auc": 9.848640139642484e-07,
+  "favorable": {
+    "matched": 2,
+    "vs_swapped": 4
+  },
+  "losses": 51,
+  "outputs": {
+    "costs.csv": "de273bb632be0762ce80c9f7783e7476b9a14db5f1482fba5a888fe7267ea659",
+    "receipts.csv": "c9a4de61fa96bb933c82e06f281482a0cd639b97a657e9d471af7829d11af4bb",
+    "stability.csv": "97766a03958a792ec0d8f8139bbf52aeebbed536a970eb680c44693b005d0c97",
+    "summary.csv": "8176186b6bbf5a6423689035e893305dc4ddfeb6e444f2805a7c7321640cf9ee",
+    "tables.csv": "b179301d8cbd480e970ebb5db992c1e741d080a508606d4647466ade350a8411"
+  },
+  "repeat_talent": 0.0063326083865276675,
+  "script": "066f4a36f45f2088d225a4833659519973605c00c90713431f4e068aec9ef5cc",
+  "trials": 1428,
+  "views": 1500,
+  "wins": 47,
+  "worker": "2c7b7cecee7e09101aafe44cbd3dd4429399ae72606bc23b46b97d328a632174"
+}

@@ -1,0 +1,25 @@
+{
+  "code": "1cd036ee50f085d2acb82929112ea28726d3fd8b5ce75c1f63b10eb6c57e3c7f",
+  "decisions": {
+    "all": {
+      "qdepth": {
+        "all": false,
+        "first": false,
+        "last": false
+      },
+      "rdepth1": {
+        "all": false,
+        "first": false,
+        "last": false
+      }
+    }
+  },
+  "files": {
+    "costs.csv": "c47830185a54d7922c520657c91e14a14687867f62ef4ef48d23e5909dc846b9",
+    "stability.csv": "7c1a9166d0857c754d56b770292b44ef13ade9808ab8c596061abe246fcd1a74",
+    "summary.csv": "2178b8a2b215082d2829a543f0bcef811fa9772dd7fea1cbd49576b790a2092d",
+    "tables.csv": "406652622f883434ee41020a8e408711e07183d06db3effc60a5ceb1e0535533",
+    "trials.csv": "f2b3a231a47cd25579db18fea3bd8a48af5b6c58808d71409fb803fd67397c3b"
+  },
+  "views": 948
+}

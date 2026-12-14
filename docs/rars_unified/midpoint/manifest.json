@@ -1,0 +1,19 @@
+{
+  "checked_trials": 912,
+  "confirmation": false,
+  "eligible_regression": false,
+  "files": {
+    "costs.csv": "c700e969479ad5c8322ac3b8ce7589107fbd5962602c95fc615dbae2094bc534",
+    "stability.csv": "dea087aec24fba034e49f05391ab9c9f828b76cfbf862a0f6a5f814e1e40f8bc",
+    "summary.csv": "abfaab721c5275dc79ea0181780b725e93c825a31322c27da9c63793324bd8ab",
+    "tables.csv": "95ee3d4e4aa5f2364778a9f112f0f963825158af8211bd81aec50583f44c2d6c"
+  },
+  "matched_prior": [
+    "base_pad",
+    "pad",
+    "uniform",
+    "early_pad",
+    "late_pad"
+  ],
+  "script": "0ec88936302c5cd129170bce45f71cfeecfad7f2a4ed656613c4897b85ff84d0"
+}

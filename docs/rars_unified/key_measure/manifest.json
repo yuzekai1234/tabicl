@@ -1,0 +1,37 @@
+{
+  "calibrations": 9120,
+  "code": "c722aac68ae85e51cddefa1ac05c0814f9ed7b9b1d25744dc353370ef48de6e5",
+  "decisions": {
+    "all": {
+      "qkbal": {
+        "pass/balanced": false,
+        "pass/early": false,
+        "pass/late_half": false,
+        "vs_locked/balanced": false,
+        "vs_locked/early": false,
+        "vs_locked/late_half": false,
+        "vs_zero/balanced": false,
+        "vs_zero/early": false,
+        "vs_zero/late_half": false
+      },
+      "rkbal1": {
+        "pass/balanced": false,
+        "pass/early": false,
+        "pass/late_half": false,
+        "vs_locked/balanced": false,
+        "vs_locked/early": false,
+        "vs_locked/late_half": false,
+        "vs_zero/balanced": false,
+        "vs_zero/early": false,
+        "vs_zero/late_half": false
+      }
+    }
+  },
+  "files": {
+    "costs.csv": "024fa618a74fb42ce9353e4a2cd16bec0ac0060cabea11e5d6ea4eee74422d55",
+    "stability.csv": "aea9e097b0b9db2cdd084629d24152fa788bfb3c70c17ce0470024facb9f325e",
+    "summary.csv": "069fa5c37067eb877787dd4609bcef74a42872623895a24dc6603cd62f9dd91e",
+    "tables.csv": "0e99e44942a7a4b2d439a52dd37157c614cbd2997302f9af5bda4d6e62f871ad",
+    "trials.csv": "a5570fcc40a2f9d69e1aed0daffa21a7f76c57709322bb3b104a6084a0b9418c"
+  }
+}

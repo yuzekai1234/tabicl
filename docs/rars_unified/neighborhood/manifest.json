@@ -1,0 +1,27 @@
+{
+  "calibrations": 5472,
+  "code": "2fb54f638d890dec81a3a21dc3b624e784336ac0f55efe883a61f619db91508c",
+  "decisions": {
+    "all": {
+      "qnear": {
+        "vs_locked/add": false,
+        "vs_locked/flat": false,
+        "vs_locked/replace": true,
+        "vs_locked/smooth": true
+      },
+      "rnear1": {
+        "vs_locked/add": false,
+        "vs_locked/flat": true,
+        "vs_locked/replace": false,
+        "vs_locked/smooth": true
+      }
+    }
+  },
+  "files": {
+    "costs.csv": "b871e9947686e80bbb9ec81ce5915adc6c6b5a774c92d64abc6a00f9afb7ff4f",
+    "stability.csv": "493054881d486e2b463741f63a2edf03f32455f602a4c8b483176bf7bb0a3083",
+    "summary.csv": "4ca2246c13b74184d83c5391b768cf39aa0454d66f291927e728afcaa32fad85",
+    "tables.csv": "80eb75211fcc99e4a3ab8e40e39061fa9bb63ace74c9be18788b96c64592dd91",
+    "trials.csv": "824988b90351d870196f985ec39f2e0f9d9a91d56d57587f38a20652e212db09"
+  }
+}

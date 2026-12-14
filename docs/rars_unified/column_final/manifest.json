@@ -1,0 +1,29 @@
+{
+  "draws": 4020,
+  "files": {
+    "choices_tables.csv": "f4d9bd7ad53961114835f6ad1448f07f5e5cb73b2d88f20fc9f5d1bc6f7cdbab",
+    "draws.csv": "29327f29ff35723f33a042756e574a0de3b4290745ab44fdfde631ba3240c7ea",
+    "oracle.csv": "9863a4782882163e0f4fdb48dfbc6a0ce4d5883993c6c81aea54b086883408cf",
+    "paired.csv": "6636e386454c730c89ec3609d8bcd9b19a87aec62b1ae9166ca90ca3ea347f64",
+    "receipts.csv": "b0552c9a2939755bac9a099909e2e88e9c22753a7ed8147a1acca3f4ae084f8b",
+    "stability.csv": "0e2d1e0d21ce6953762ec6b1fe08040f805d5dca55e5ad449e23332a9e4b9e45",
+    "summary.csv": "043dd0d0314b2717bde382028f2f42ceee8c6b3a54c65db918661827aeba49c8",
+    "tables.csv": "d8c7c65e9641a5a3db8eb75975a78a08eb73a89592289ecc4f2701deea41e028"
+  },
+  "grid": 675360,
+  "jobs": 1340,
+  "reporting": "9d09ef28550ee46c27300edebb15cd3c303299ecc0100d8cadc3ffc54763ba9c",
+  "tables": 238,
+  "validation": "3dd3f0bb21fa161aad13abb3214802b60b00955e4e066b279edc1676e8c60680",
+  "weights": {
+    "field_injected": 80,
+    "field_plain": 80,
+    "forecast_injected": 75,
+    "forecast_plain": 80,
+    "native_injected": 70,
+    "native_plain": 80,
+    "odds_injected": 75,
+    "odds_plain": 75
+  },
+  "worker": "fb3ea0059ef7691ffbb9f5425441422b34bfc3371f28b4efa01498117c7cc483"
+}

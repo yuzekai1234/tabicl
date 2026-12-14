@@ -1,0 +1,134 @@
+{
+  "checked_draws": 912,
+  "contrasts": {
+    "filter": [
+      "filter",
+      "old"
+    ],
+    "filter_queries": [
+      "filter",
+      "score_projection"
+    ],
+    "filter_write": [
+      "filter",
+      null
+    ],
+    "label_detail": [
+      "label_detail",
+      "query"
+    ],
+    "label_loss_free": [
+      "old",
+      "label_free"
+    ],
+    "label_loss_hold": [
+      "old",
+      "label_hold"
+    ],
+    "label_loss_hold_minus": [
+      "old",
+      "label_hold_minus"
+    ],
+    "label_loss_hold_plus": [
+      "old",
+      "label_hold_plus"
+    ],
+    "label_preserved": [
+      "label_hold",
+      "label_free"
+    ],
+    "label_preserved_minus": [
+      "label_hold_minus",
+      "label_free_minus"
+    ],
+    "label_preserved_plus": [
+      "label_hold_plus",
+      "label_free_plus"
+    ],
+    "label_projection": [
+      "label_projection",
+      "query"
+    ],
+    "label_remove_detail": [
+      "label_projection",
+      "old"
+    ],
+    "label_remove_moment": [
+      "label_detail",
+      "old"
+    ],
+    "query": [
+      "query",
+      null
+    ],
+    "score_detail": [
+      "score_detail",
+      "query"
+    ],
+    "score_loss_free": [
+      "old",
+      "score_free"
+    ],
+    "score_loss_hold": [
+      "old",
+      "score_hold"
+    ],
+    "score_loss_hold_minus": [
+      "old",
+      "score_hold_minus"
+    ],
+    "score_loss_hold_plus": [
+      "old",
+      "score_hold_plus"
+    ],
+    "score_preserved": [
+      "score_hold",
+      "score_free"
+    ],
+    "score_preserved_minus": [
+      "score_hold_minus",
+      "score_free_minus"
+    ],
+    "score_preserved_plus": [
+      "score_hold_plus",
+      "score_free_plus"
+    ],
+    "score_projection": [
+      "score_projection",
+      "query"
+    ],
+    "score_remove_detail": [
+      "score_projection",
+      "old"
+    ],
+    "score_remove_moment": [
+      "score_detail",
+      "old"
+    ],
+    "support": [
+      "old",
+      "query"
+    ],
+    "write": [
+      "old",
+      null
+    ]
+  },
+  "extend_classification": false,
+  "extend_regression": false,
+  "files": {
+    "receipts.csv": "7f2a6240d0d692adefbce94bb2100e635255684a036848eff9ee093a5ea8f438",
+    "stability.csv": "631c609af74c5783a9c0890ebd5bcdedfc23576dc306237a18d6445509dcddda",
+    "summary.csv": "7b2c468d6880539a5cdcc3f630170b9f1890d7fd2efe4f05fcac209db6a06705",
+    "tables.csv": "4ef0f451abe61d6f71379b9b78a50321fe9a66e8bff8a04030da5c160e43cb1a",
+    "trials.csv": "511560aca46dccca090de18ddf2e31dbc97fb7121c658fb7e494135d4f688cc5"
+  },
+  "receipts": 3792,
+  "replay": {
+    "identical": 237,
+    "retried": [
+      17
+    ]
+  },
+  "script": "0b109372bbbf76e9dd17ebb023bb44c842bae778fd6c26f764e11ddf08dc60af"
+}

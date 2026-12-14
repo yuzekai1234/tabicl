@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Read All, Reason Selectively · 配对结果</title>
+<style>
+:root{color-scheme:light dark;--paper:light-dark(#fafbfa,#141718);--ink:light-dark(#192627,#e2edeb);
+--muted:light-dark(#506161,#afbebd);--line:light-dark(#d7dfde,#384544);--soft:light-dark(#ecf2f1,#212d2f);
+--focus:light-dark(#126557,#7ddbcc);--gain:light-dark(#16816e,#6ad0bb);--loss:light-dark(#bc512e,#f29272);
+--shade:light-dark(#fff,#181d1f);--select:light-dark(#dceee8,#173b35)}
+*{box-sizing:border-box}body{background:var(--paper);color:var(--ink);margin:0;font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif;
+font-variant-numeric:tabular-nums}main{max-width:1510px;margin:auto;padding:24px clamp(14px,3vw,50px) 36px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,2vw,31px);font-weight:600;letter-spacing:-.035em}
+h2{font-weight:600;font-size:17px}h3{font-weight:500;font-size:14px}a{color:var(--focus);text-underline-offset:3px}
+button,input,select{font:inherit;color:inherit}button,select{cursor:pointer}button{background:none;border:0}
+select,input,.plain{background:var(--shade);border:1px solid var(--line);border-radius:6px;padding:7px 10px;width:100%;min-width:0}
+select:focus-visible,input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+small,.caption{font-size:12px;color:var(--muted)}
+.header,.section-top,.row,.tags{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.eyebrow{font-size:12px;color:var(--focus);letter-spacing:.12em;font-weight:600}
+.header{padding-bottom:17px;border-bottom:2px solid var(--ink)}
+.header p{color:var(--muted)}.badge{letter-spacing:.03em;border-left:2px solid var(--focus);padding-left:14px}
+.filters{display:grid;grid-template-columns:1.22fr 1fr 1.16fr 1.2fr 1.1fr 1.4fr auto;gap:12px;align-items:end;margin:17px 0}
+label{display:grid;gap:4px;font-size:12px;color:var(--muted)}label>*{font-size:14px;color:var(--ink)}
+label[hidden],[hidden]{display:none!important}.plain:hover,button:hover{background:var(--soft)}.plain{width:auto;white-space:nowrap}
+#banner{color:var(--loss);font-weight:600;padding:10px 0}.metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
+padding:15px 0;border-block:1px solid var(--line);gap:14px}
+.metrics>div{padding-left:16px;border-left:1px solid var(--line)}
+.metrics>div:first-child{border:0;padding:0}.metrics b{display:block;font-weight:550;font-size:clamp(18px,2vw,27px);letter-spacing:-.02em}
+.grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(375px,1fr);gap:24px;margin-top:20px}
+section,aside{min-width:0}.section-top{margin-bottom:9px}.scroll{overflow:auto;max-height:690px;border-bottom:1px solid var(--line)}
+table{width:100%;border-collapse:separate;border-spacing:0;text-align:right;font-size:13px}
+th,td{padding:8px 7px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-weight:500;background:var(--paper);color:var(--muted)}thead th{position:sticky;top:0;z-index:1}
+th:first-child,td:first-child{text-align:left}th button{display:inline-flex;gap:4px;align-items:center;padding:1px 0}
+#results td:first-child{min-width:148px;width:32%;white-space:normal;overflow-wrap:anywhere}
+#results tr[aria-selected="true"] td{background:var(--select)}
+#results td button{width:100%;padding:0;color:var(--focus);text-align:left;font-weight:500;overflow-wrap:anywhere}
+#results tbody tr:hover{background:var(--soft)}
+#results .net{font-weight:550}.line{display:grid;grid-template-columns:1fr 1fr;gap:1px;align-items:center;height:7px;
+background:linear-gradient(to right,transparent calc(50% - .5px),var(--muted) calc(50% - .5px),var(--muted) calc(50% + .5px),transparent calc(50% + .5px))}
+.line span{display:block;height:5px;min-width:0}.line .good{background:var(--gain);grid-column:2}
+.line .bad{background:var(--loss);grid-column:1;justify-self:end}.good-val{color:var(--focus)}.bad-val{color:var(--loss)}
+.inside{border-left:1px solid var(--line);padding-left:22px}.inside h2{overflow-wrap:anywhere}
+#meta{margin:3px 0 10px;overflow-wrap:anywhere}#context{padding:0 0 9px;color:var(--muted)}
+.inside td,.inside th{padding:4px 5px}.inside .tablewrap{overflow:auto}.inside tbody tr.active{background:var(--soft)}
+.inside h3{margin:14px 0 6px;font-weight:600}.pathrow{display:grid;grid-template-columns:minmax(91px,auto) minmax(48px,1fr) minmax(83px,auto);gap:8px;align-items:center;font-size:13px;padding:2px 0}
+.pathrow span:last-child{text-align:right}.pathrow .line{height:16px}.pathrow .line span{height:10px}
+.doses{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.doses>div{padding:6px;background:var(--soft)}
+.doses b{display:block;font-size:15px;font-weight:500}.section-top button{text-decoration:underline;text-underline-offset:3px;color:var(--focus)}
+.caption{margin:6px 0}.dot{display:inline-block;width:9px;height:9px;margin-right:4px}
+details{border-block:1px solid var(--line);margin:22px 0 14px;padding:12px 0}
+summary{cursor:pointer;font-weight:500}details p{margin-top:9px;max-width:94ch}
+footer{display:flex;gap:15px;flex-wrap:wrap;align-items:center;font-size:13px}
+@media(min-width:1181px){.filters:has(#donorlabel[hidden]){grid-template-columns:1.3fr 1fr 1.13fr 1.2fr 1.6fr auto}}
+@media(max-width:1180px){.filters{grid-template-columns:repeat(4,minmax(0,1fr))}.grid{grid-template-columns:minmax(0,1fr) minmax(325px,.64fr);gap:15px}.inside{padding-left:14px}}
+@media(max-width:920px){.grid{grid-template-columns:100%}.inside{border:0;padding:0}.scroll{max-height:390px}
+.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.metrics>div{padding-left:0;border:0}.badge{border:0;padding:0}}
+@media(max-width:620px){main{padding-top:15px}.metrics,.filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.metrics b{font-size:19px}.doses b{font-size:13px}select,input,.plain{padding:8px 5px;font-size:15px}
+.inside td,.inside th{font-size:12px}.scroll{max-height:310px}}
+@media print{.filters,footer,details{display:none}.grid{display:block}.scroll{max-height:none;overflow:visible}.inside{border:none;padding:0}thead th{position:static}}
+</style>
+</head>
+<body>
+<main>
+<header class="header">
+<div><div class="eyebrow">READ ALL, REASON SELECTIVELY</div><h1>冻结 TabICLv2 的逐表配对结果</h1></div>
+<div class="badge"><p>分类 238 表 · 回归 113 表</p><p>深层保留 25% 真实训练行 · 每划分 3 次抽样</p></div>
+</header>
+<div id="banner" role="alert" hidden></div>
+<div class="filters" aria-label="对照范围">
+<label>任务与视图<select id="panel"><option value="classification">分类</option><option value="paper">回归 · 多视图</option><option value="single">回归 · 单视图</option></select></label>
+<label>基准<select id="suite"><option value="tabarena">TabArena</option><option value="talent">TALENT</option></select></label>
+<label>指标<select id="metric"></select></label>
+<label id="donorlabel">相同融合系数<select id="donor"><option value="w0">关闭时的 w₀</option><option value="w1">开启时的 w₁</option></select></label>
+<label>表组<select id="band"><option value="all">全部</option><option value="long">长表 ≥ 16,384</option><option value="small">小表 ≤ 1,500</option>
+<option value="middle">中等规模</option><option value="coded">超过 10 类</option><option value="negative">写回负收益</option><option value="positive">写回正收益</option></select></label>
+<label>表名<input id="search" type="search" placeholder="按名称筛选" autocomplete="off"></label>
+<button type="button" id="reset" class="plain">重置</button>
+</div>
+<div id="context"></div>
+<div id="metrics" class="metrics" aria-live="polite"></div>
+<div id="paired" class="grid">
+<section>
+<div class="section-top"><h2 id="scope"></h2><span class="caption" id="status"></span></div>
+<div class="scroll">
+<table id="results" aria-label="逐表正式结果"><thead><tr id="heading"></tr></thead><tbody id="list"></tbody></table>
+</div>
+<p class="caption" id="scale"></p>
+<p class="caption">表内先按抽样、划分平均，再给每张表同等权重。矩阵节省按各表计算量之和求比例。分类不混合 AUC 和多类对数损失。</p>
+</section>
+<aside class="inside" aria-label="结果详情">
+<div class="section-top"><h2 id="subject"></h2><button id="all" type="button">显示整个表组</button></div>
+<div class="caption" id="meta"></div>
+<div class="tablewrap"><table id="compare" aria-label="关键配方"><thead><tr><th>配方</th><th id="unit"></th><th>相对全量</th><th>矩阵节省</th></tr></thead><tbody></tbody></table></div>
+<h3>写回如何改变信息传递</h3>
+<div class="caption" id="pathnote"></div>
+<div id="paths" aria-live="polite"></div>
+<h3>固定深层行，扩大浅层可读范围</h3>
+<div class="doses" id="doses"></div>
+<div class="caption">三档统一两折交叉拟合，和主配方分开。各档为部署得分，下方为矩阵节省。</div>
+</aside>
+</div>
+<details open>
+<summary>比较条件与局限</summary>
+<p>关闭与开启写回使用同一批有序训练行、视图、类别映射、证据和融合系数。分类固定浅层权重 0.60。分类的仅写回包含选行后的先验修正。回归主对照对两边使用 w₀。改用 w₁ 时也同时锁定两边。回归部署让模型自行产生 w₁，部署与 w₀ 关闭端的总差包含权重变化。</p>
+<p>准确率与其变化分别用百分比和百分点。RMSE 先在同一张表上除以对应全量 RMSE，再取跨表中位数。写回净收益按表计算误差相对关闭端的降幅，再取平均。两者不能直接相减。个别表的 RMSE 接近零，对均值影响大。R² 和 AUC 的改善取增加量，对数损失取下降量。</p>
+<p>Q/K 移植把写回时每层每头的匹配分配交给原生分支，阻断则固定为关闭时的分配。整条 V 的替换可能和接收状态不兼容。直接入口均摊对三个开关的六种添加顺序取平均，三项相加得到完整增益。诊断需要额外前向，表中节省只算该配方的一次部署。树构建、遍历及解方程等另计。</p>
+<p>负收益组依赖已观察到的评分，仅用于定位问题。相同基准已用于多轮研究。完整表的配对区间、训练内选择、偏差和未采用方案见配套报告。</p>
+</details>
+<footer id="sources"></footer>
+<noscript>此页面需浏览器启用 JavaScript，所有数据均在本页中。</noscript>
+</main>
+<script type="application/json" id="records">__RARS_DATA__</script>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const DB = JSON.parse(el("records").textContent);
+const metricLabel = {acc:"准确率 ↑",auc:"二分类 AUC ↑",logloss:"多类 Log Loss ↓",rmse:"RMSE 比值 ↓",r2:"R² ↑"};
+const columns = [["name","数据集"],["n","训练行"],["before","关闭"],["after","开启"],["gain","净收益"],["gap","部署 vs 全量"],["save","节省"]];
+const state = {sort:"gain", reverse:true, selected:null};
+const sum = a => a.reduce((x,y)=>x+y,0);
+const mean = a => sum(a)/a.length;
+const median = a => {const b = [...a].sort((x,y)=>x-y); return (b[(b.length-1)>>1]+b[b.length>>1])/2;};
+const label = id=>el(id).selectedOptions[0].text;
+function node(tag,value="",klass=""){
+  const e=document.createElement(tag);
+  if(klass)e.className=klass;
+  e.textContent=value;
+  return e;
+}
+function place(tag,id,value="",klass=""){const e=node(tag,value,klass);el(id).append(e);return e;}
+function button(text,action){
+  const b=node("button",text);b.type="button";b.addEventListener("click",action);return b;
+}
+function scope(){
+  const p=el("panel").value,m=el("metric").value,s=el("suite").value;
+  const d=p==="classification"?"60":el("donor").value;
+  const real=d!=="60";
+  const digits=m==="acc"?3:m==="rmse"?5:6;
+  return {p,m,s,d,real,digits,unit:m==="acc"?"点":m==="rmse"?"%":"",tol:m==="rmse"?0:1e-12};
+}
+function options(){
+  const real=el("panel").value!=="classification",selected=el("metric").value;
+  const names=real?["rmse","r2"]:el("suite").value==="tabarena"?["acc","auc","logloss"]:["acc"];
+  el("metric").replaceChildren(...names.map(x=>new Option(metricLabel[x],x)));
+  el("metric").value=names.includes(selected)?selected:names[0];
+  el("donorlabel").hidden=!real;
+  const wide=el("band").querySelector('option[value="coded"]');
+  wide.disabled=real||el("suite").value==="tabarena";
+  if(wide.disabled&&el("band").value==="coded")el("band").value="all";
+}
+function fmt(x,n){return Math.abs(x)>=1e5?x.toExponential(3):x.toFixed(n);}
+function num(x){return x.toLocaleString("zh-CN",{maximumFractionDigits:1});}
+function signed(x,n){
+  if(Math.abs(x)<1.e-13)return (0).toFixed(n);
+  const y=Math.abs(x);return (x<0?"−":"+")+(y<.5*10**(-n)?y.toExponential(1):fmt(y,n));
+}
+function magnitude(item,value,m){
+  if(m==="rmse")return value/item.scores.full;
+  return value*(m==="acc"?100:1);
+}
+function save(items,key){
+  return 100*(1-sum(items.map(r=>r.work[key]))/sum(items.map(r=>r.work.full)));
+}
+function aggregate(items,key,c){
+  const value=items.map(r=>magnitude(r,r.scores[key],c.m));
+  return c.m==="rmse"?median(value):mean(value);
+}
+function combined(items,key,c){
+  const value=items.map(r=>magnitude(r,r.contrasts[c.d][key],c.m));
+  return c.m==="rmse"?median(value):mean(value);
+}
+function gainWord(x,c){
+  const n=c.m==="acc"||c.m==="rmse"?4:6;return signed(x,n)+c.unit;
+}
+function effect(x,c){return x>c.tol?"good-val":x< -c.tol?"bad-val":"";}
+function delta(x,y,m){return (x-y)*(m==="rmse"?-100:m==="logloss"?-1:1);}
+function band(item,c){
+  const b=el("band").value,z=item.contrasts[c.d].on;
+  return b==="all"||b==="negative"&&z< -c.tol||b==="positive"&&z>c.tol||
+    b==="small"&&item.n<=1500||b==="long"&&item.n>=16384||b==="middle"&&item.n>1500&&item.n<16384||
+    b==="coded"&&item.c>10;
+}
+function rows(c){
+  const keyword=el("search").value.trim().toLowerCase();
+  return DB.items.filter(r=>r.panel===c.p&&r.suite===c.s&&r.metric===c.m&&band(r,c)&&
+    r.name.toLowerCase().includes(keyword));
+}
+function bar(x,max){
+  const line=node("div","","line");line.setAttribute("aria-hidden","true");
+  const mark=node("span","",x<0?"bad":"good");
+  mark.style.width=(max>0?100*Math.abs(x)/max:0)+"%";line.append(mark);return line;
+}
+function stat(title,value,sub,klass=""){
+  const box=place("div","metrics");box.append(node("small",title),node("b",value,klass),node("small",sub));
+}
+function summary(items,c){
+  const changes=items.map(r=>r.contrasts[c.d].on);
+  const w=changes.filter(x=>x>c.tol).length,l=changes.filter(x=>x< -c.tol).length;
+  const unit=c.m==="acc"?"%":"";
+  const score=x=>fmt(x,c.digits)+unit;
+  const compare=aggregate(items,"full",c),active=aggregate(items,"deployment",c),net=mean(changes);
+  const relative=delta(active,compare,c.m);
+  stat("实际部署",score(active),"全量 "+score(compare));
+  stat("同融合 · 写回关闭",score(combined(items,"before",c)),"开启 "+score(combined(items,"after",c)));
+  stat("写回净收益 · 表均",gainWord(net,c),"中位数 "+gainWord(median(changes),c),effect(net,c));
+  stat("写回胜 / 平 / 负",w+" / "+(items.length-w-l)+" / "+l,items.length+" 张表");
+  stat("矩阵 FLOPs 节省",fmt(save(items,"deployment"),2)+"%","部署相对全量 "+gainWord(relative,c));
+}
+function detail(items,c){
+  const one=items.find(r=>r.name===state.selected),list=one?[one]:items;
+  el("all").hidden=!one;
+  el("subject").textContent=one?one.name:"表组汇总 · "+list.length+" 张";
+  const intro=one?"训练 "+num(one.n)+" · 入选 "+num(one.k)+" · 查询 "+num(one.q)+" · "+num(one.d)+" 列 · "+
+    (one.c?one.c+" 类 · ":"")+num(one.views)+" 视图":label("suite")+" · "+label("panel")+" · "+label("band");
+  const rmse=c.m==="rmse";
+  el("meta").textContent=intro+(rmse&&one?" · 原始 RMSE 全量 "+one.scores.full.toPrecision(6)+"，部署 "+one.scores.deployment.toPrecision(6):"");
+  const full=aggregate(list,"full",c),unit=c.m==="acc"?"%":"";
+  el("unit").textContent=(rmse&&!one?"中位 ":"")+(rmse?"RMSE / Full":metricLabel[c.m].replace("多类 ","").replace("二分类 ",""));
+  const pane=el("compare").tBodies[0];pane.replaceChildren();
+  const visible=[["full","全量"]];
+  if(!c.real&&list.some(r=>r.c>10))visible.push(["aligned","全量 · 同码"]);
+  visible.push(["cut","同行截断"],["reader","浅层读出"],["write","仅写回"]);
+  if(!c.real)visible.push(["baseline","前版 forest"]);
+  visible.push(["prior_work",c.real?"原回归方案":"前版 frame"],["isometric","纯等距部署"],["deployment","统一部署"]);
+  for(const [key,title] of visible){
+    const current=aggregate(list,key,c),difference=delta(current,full,c.m);
+    const tr=node("tr","","deployment"===key?"active":"");
+    tr.append(node("td",title),node("td",fmt(current,c.digits)+unit),
+      node("td",key==="full"?"—":gainWord(difference,c),effect(difference,c)),
+      node("td",fmt(save(list,key),2)+"%"));pane.append(tr);
+  }
+  const routes=[["on","自然开启"],["take_a","移植 Q/K"],["block_a","阻断 Q/K"],["take_v","移植 V"],["block_v","阻断 V"],
+    ["phi_a","均摊 Q/K"],["phi_v","均摊 V"],["phi_r","均摊残差 R"]];
+  const available=routes.filter(([key])=>key in list[0].contrasts[c.d]);
+  const gains=available.map(([key])=>mean(list.map(r=>r.contrasts[c.d][key])));
+  const maximum=Math.max(...gains.map(Math.abs));
+  el("paths").replaceChildren();
+  el("pathnote").textContent="固定 "+(c.d==="60"?"0.60":label("donor"))+"。相对关闭的改善，右正左负。";
+  available.forEach(([,title],i)=>{
+    const e=place("div","paths","","pathrow");
+    e.append(node("span",title),bar(gains[i],maximum),node("span",gainWord(gains[i],c)));
+  });
+  el("doses").replaceChildren();
+  for(const key of ["p25","p50","p100"]){
+    const t=place("div","doses");
+    t.append(node("small","浅层 "+key.slice(1)+"%"),node("b",fmt(aggregate(list,key,c),c.digits)+unit),
+      node("small","节省 "+fmt(save(list,key),1)+"%"));
+  }
+}
+function table(items,c){
+  const values=items.map(r=>{
+    const path=r.contrasts[c.d];
+    return {name:r.name,n:r.n,before:magnitude(r,path.before,c.m),after:magnitude(r,path.after,c.m),
+      gain:path.on,gap:delta(magnitude(r,r.scores.deployment,c.m),magnitude(r,r.scores.full,c.m),c.m),
+      save:save([r],"deployment")};
+  });
+  const top=Math.max(...values.map(v=>Math.abs(v.gain)));
+  const compare=(a,b)=>state.sort==="name"?a.name.localeCompare(b.name):a[state.sort]-b[state.sort];
+  values.sort((a,b)=>(state.reverse?-1:1)*compare(a,b)||a.name.localeCompare(b.name));
+  el("heading").replaceChildren();el("list").replaceChildren();
+  for(const [key,title] of columns){
+    const current=state.sort===key,th=place("th","heading");
+    if(current)th.setAttribute("aria-sort",state.reverse?"descending":"ascending");
+    th.append(button(title+(current?(state.reverse?" ↓":" ↑"):""),()=>{
+      state.reverse=current?!state.reverse:key!=="name";state.sort=key;
+      table(items,c);el("list").parentElement.parentElement.scrollTop=0;
+    }));
+  }
+  const unit=c.m==="acc"?"%":"";
+  for(const item of values){
+    const tr=place("tr","list"),key=node("td");
+    tr.setAttribute("aria-selected",String(item.name===state.selected));
+    const select=button(item.name,()=>{
+      state.selected=state.selected===item.name?null:item.name;
+      for(const row of el("list").rows)row.setAttribute("aria-selected",String(row.cells[0].textContent===state.selected));
+      detail(items,c);
+      if(state.selected&&window.matchMedia("(max-width:920px)").matches)el("subject").scrollIntoView({block:"nearest"});
+    });
+    select.setAttribute("aria-label","查看 "+item.name);
+    key.append(select);
+    const net=node("td",gainWord(item.gain,c),"net "+effect(item.gain,c));
+    net.append(bar(item.gain,top));
+    tr.append(key,node("td",num(item.n)),node("td",fmt(item.before,c.digits)+unit),
+      node("td",fmt(item.after,c.digits)+unit),net,node("td",gainWord(item.gap,c),effect(item.gap,c)),
+      node("td",fmt(item.save,2)+"%"));
+  }
+  el("scale").textContent="净收益以 0 为中心，轴端 ±"+fmt(top,c.digits)+c.unit+"。右侧为改善，左侧为退步。选择表名查看分解。";
+}
+function update(){
+  const c=scope(),items=rows(c);
+  el("context").textContent=label("suite")+" · "+label("metric")+" · 固定 "+(c.d==="60"?"浅层权重 0.60":label("donor"))+
+    (c.m==="rmse"?" · 得分为 RMSE / Full，表组取中位数。净收益为 RMSE 相对降幅的均值。":" · 对照中的正变化均表示改善。");
+  el("scope").textContent=label("band")+" · "+items.length+" 张表";
+  el("status").textContent=c.s==="tabarena"?"每表 30 个划分":"每表 1 个划分";
+  el("metrics").replaceChildren();el("paired").hidden=!items.length;
+  if(items.length){
+    summary(items,c);table(items,c);detail(items,c);
+    el("list").parentElement.parentElement.scrollTop=0;
+  }else{
+    place("span","metrics","没有符合条件的表。");
+  }
+  const prefix=c.p==="classification"?"c":c.p==="paper"?"p":"s";
+  const links=[["主报告","../rars_unified.md"],["正式逐表",c.p+"/tables.csv"],
+    ["配对核验","verification/verified.csv"],["浅层读取","read_"+(c.real?"regression":"classification")+"/tables.csv"]];
+  if(!(DB.preview&&c.real))links.push(["注意力干预",prefix+"paths/effects.csv"]);
+  links.push(["来源校验","review_manifest.json"]);
+  el("sources").replaceChildren();
+  for(const [text,path] of links)place("a","sources",text).href=path;
+}
+function refresh(){
+  state.selected=null;options();update();
+}
+for(const key of ["panel","suite","metric","donor","band"])el(key).addEventListener("change",refresh);
+el("search").addEventListener("input",refresh);
+el("reset").addEventListener("click",()=>{
+  state.reverse=true;state.sort="gain";el("search").value="";
+  for(const id of ["panel","suite","band","donor"])el(id).selectedIndex=0;
+  options();el("metric").selectedIndex=0;refresh();
+});
+el("all").addEventListener("click",()=>{
+  state.selected=null;const c=scope(),items=rows(c);detail(items,c);
+  for(const r of el("list").rows)r.setAttribute("aria-selected","false");
+});
+if(DB.preview){el("banner").hidden=false;el("banner").textContent="布局预检 · 未接入回归干预。禁止用作正式结果。";}
+refresh();
+</script>
+</body>
+</html>

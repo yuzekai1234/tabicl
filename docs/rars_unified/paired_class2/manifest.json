@@ -1,0 +1,32 @@
+{
+  "code": "75c8be47f62d5761b1559dab27ab424d21c09f5966fca07e89bf60c0c6f78cd2",
+  "decisions": {
+    "all": {
+      "full": false,
+      "paired": false,
+      "refit": false,
+      "response": false
+    },
+    "first": {
+      "full": false,
+      "paired": true,
+      "refit": false,
+      "response": false
+    },
+    "repeat": {
+      "full": false,
+      "paired": false,
+      "refit": false,
+      "response": false
+    }
+  },
+  "draws": 1428,
+  "files": {
+    "costs.csv": "109f79d9ff43ae6b78f948d67b1d4ea678a12eebf05da1e46f424ec04480ee29",
+    "stability.csv": "145a0e425beb68e71141f8b4eb5ab898458359095a811572493033b9ac2a2427",
+    "summary.csv": "81dc6c3fd869ee15c601f6c4d034bbb8d47d3a80108d6e8a7bf1803164c2dff6",
+    "tables.csv": "8e0bccc817ed05daf45c66e94ee2289ec26169461efe5114665f5ca5f0d5f2e4",
+    "trials.csv": "680676bd29b0e6cac8161d1fb69b842e0c4727fe89c491e2b4089b1d2af7a40c"
+  },
+  "measurements": "b5a69c1a0b0a144fdbcc404f2f9ff30713cb41a3b7f7f5746e0f610fd533348d"
+}

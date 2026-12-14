@@ -1,0 +1,23 @@
+{
+  "artifacts": {
+    "calibration.csv": "f183f5dc0234cd47afd0a9b263eb933decfb3c19942c3a524b5a713ede9d8f01",
+    "costs.csv": "c46a94d5b39be4a250e17a9caaa8f2b3841f47f3506c57865c1e7c466897701c",
+    "receipts.csv": "8fb3582ccb0e5489bea3fdb0f60b7f4352276320aa4147af2fd849d031687017",
+    "scores.csv": "5943f33da84185a90110a2148bd95190d11e8b38e336082e6b5efd6d5c3ceca3",
+    "stability.csv": "f545840d95df93561c19b363c1cc7872bab5bd37477b14ade603e57c134a1836",
+    "summary.csv": "e5b96dde7bae0f449283c3eb3d2a05f96acce33bb093b579ac6518e132ededb5",
+    "tables.csv": "758bac9ede1e179592069699983f067c31d54ea320b9fc281b7404b37c01860f"
+  },
+  "decision": {
+    "equal": false,
+    "frozen": true,
+    "full": false,
+    "read_equal": false,
+    "read_frozen": true,
+    "read_full": true
+  },
+  "protocol": "paper",
+  "reporter": "dfc1d8d2e6d521ef2f0431687fe331c8e47b260eeba581e2b545b727f5665a48",
+  "tag": "rprf2",
+  "worker": "d4564413b975e32ba2cce7a1a5c68ac6eccbb74118f7ed316021e5a0a38c3655"
+}

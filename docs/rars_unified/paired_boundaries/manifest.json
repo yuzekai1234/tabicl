@@ -1,0 +1,12 @@
+{
+  "checks": 20556,
+  "files": {
+    "draws.csv": "562229e25a347c4278c2fd27086bdb84215ed40b740c221ff42c0067297dc3c1",
+    "paired.csv": "79c227c9516f654deb91b0383377603db3b063ca241462ccfed9695af39792b9",
+    "splits.csv": "ea72bede46e7508fe71a421d6fcd4cea148fabc0964c4e01aabd0fa1e9d8625e",
+    "tables.csv": "d10d531cb66a19d9daf591d12570da791362977403b53d07f4dc720c8413e1f4"
+  },
+  "masks": "cbbbe583e16ce0435b3ad98f00ff3ee824c55151194cd10ff6ec5c3be53bee46",
+  "reference": "17d576cfc9733e46a82995395e141f4eeb3de2b43785e335159bbe43080d6897",
+  "study": "0df79fb2d47e968f3b94aade717df6e1083b123a9b909e11d0dd71df32b7b24e"
+}

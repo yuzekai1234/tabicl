@@ -1,0 +1,58 @@
+{
+  "advance": {
+    "classification": "main",
+    "regression": "mixed"
+  },
+  "calibrations": 12768,
+  "code": "e9896a63a14d65a78708df8b8bed9ed664ed5ce7cfd830e89732b365ebf284d0",
+  "decisions": {
+    "all": {
+      "qsplk": {
+        "vs_locked/fixed": true,
+        "vs_locked/main": true,
+        "vs_locked/mixed": false,
+        "vs_locked/replace": false,
+        "vs_locked/uniform": false
+      },
+      "rsplk1": {
+        "vs_locked/fixed": true,
+        "vs_locked/main": true,
+        "vs_locked/mixed": true,
+        "vs_locked/replace": false,
+        "vs_locked/uniform": false
+      },
+      "rsplk2": {
+        "vs_locked/fixed": true,
+        "vs_locked/main": true,
+        "vs_locked/mixed": true,
+        "vs_locked/replace": false,
+        "vs_locked/uniform": false
+      }
+    },
+    "first": {
+      "qsplk": {
+        "vs_locked/fixed": false,
+        "vs_locked/main": true,
+        "vs_locked/mixed": true,
+        "vs_locked/replace": false,
+        "vs_locked/uniform": false
+      }
+    },
+    "repeat": {
+      "qsplk": {
+        "vs_locked/fixed": true,
+        "vs_locked/main": true,
+        "vs_locked/mixed": false,
+        "vs_locked/replace": false,
+        "vs_locked/uniform": false
+      }
+    }
+  },
+  "files": {
+    "costs.csv": "bafbee54f20a462459409210a2d629c841250c481b022179ab04a3a4a791034e",
+    "stability.csv": "c8fccc5d241e222d0f203f8f8655b97d08d7a0bc858a688e7438b15c6dd17977",
+    "summary.csv": "28ee3c3eb15d4b68d633b32980f95b6abf9d24b9886b4f4f5d0abdbd07330f74",
+    "tables.csv": "1f45dcf91ef2ef45c4d6c010b65906ff434172aba136c170fbf452ee2754ec4d",
+    "trials.csv": "7633e7665df0c2cd9fd17d123bf2ad3fe0de6ba5dac0d9903ff93ab594130b7e"
+  }
+}

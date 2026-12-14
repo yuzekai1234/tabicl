@@ -1,0 +1,20 @@
+{
+  "code": "75c8be47f62d5761b1559dab27ab424d21c09f5966fca07e89bf60c0c6f78cd2",
+  "decisions": {
+    "all": {
+      "full": false,
+      "paired": true,
+      "refit": false,
+      "response": false
+    }
+  },
+  "draws": 714,
+  "files": {
+    "costs.csv": "7d7116292d952553a47d0ab6fd6e60cab7e9e5d69b0ace48a42006d5cbcfcc62",
+    "stability.csv": "80be862e0baf44c239a393dae68ca1bc1be6a882b637c363569bce0d9dcb5eb4",
+    "summary.csv": "339f1ef8f65c5d2517bbc9f00ef6a8dcc22e84673848c3387b90122309267542",
+    "tables.csv": "452d8d0e2369f67c7f8e40c8ef08cb22489a6aef610da5faa19b161b2f6b0d90",
+    "trials.csv": "dc2c547af6b1699265b36d0f712c6191cc6070b5708db32667bef711e94f95f5"
+  },
+  "measurements": "b5a69c1a0b0a144fdbcc404f2f9ff30713cb41a3b7f7f5746e0f610fd533348d"
+}

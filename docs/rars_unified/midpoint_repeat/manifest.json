@@ -1,0 +1,37 @@
+{
+  "artifacts": {
+    "costs.csv": "8f8e2912f8830edfcb13e1a5adeb0a640daa31e0992e96dccec4c020be40e0fa",
+    "stability.csv": "c2ebaff1f0433f897d0a2f6b659393be86124099607d9a1d65670c0206f5bd0e",
+    "summary.csv": "50c22d44884494e8bb718cdda64ce34b7b948697036934327636e7596bd6fb40",
+    "tables.csv": "7a6a0ab2064c00565c7d8556859e21a7bf2eaa13486b8829c6cd65531c893e06"
+  },
+  "eligible": false,
+  "error_auc": {
+    "gain": -2.3147034750703453e-06,
+    "losses": 16,
+    "positive": 2,
+    "wins": 14
+  },
+  "error_talent": {
+    "gain": 0.01501101123401451,
+    "losses": 67,
+    "positive": 3,
+    "wins": 69
+  },
+  "improved_error": 1,
+  "improved_vs_uniform": 2,
+  "script": "b808461cf0dd1cdd0b81f466a07cd28e9fb4be068fd509bd037c013fb0554dbb",
+  "trials": 1428,
+  "vs_uniform_auc": {
+    "gain": -0.0001045226559271084,
+    "losses": 22,
+    "positive": 1,
+    "wins": 8
+  },
+  "vs_uniform_talent": {
+    "gain": 0.00011591146527532458,
+    "losses": 61,
+    "positive": 2,
+    "wins": 73
+  }
+}

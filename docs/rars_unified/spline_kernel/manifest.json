@@ -1,0 +1,33 @@
+{
+  "advance": {
+    "classification": null,
+    "regression": null
+  },
+  "calibrations": 6384,
+  "code": "e9896a63a14d65a78708df8b8bed9ed664ed5ce7cfd830e89732b365ebf284d0",
+  "decisions": {
+    "all": {
+      "qsplk": {
+        "vs_locked/fixed": false,
+        "vs_locked/main": true,
+        "vs_locked/mixed": true,
+        "vs_locked/replace": false,
+        "vs_locked/uniform": false
+      },
+      "rsplk1": {
+        "vs_locked/fixed": true,
+        "vs_locked/main": true,
+        "vs_locked/mixed": true,
+        "vs_locked/replace": false,
+        "vs_locked/uniform": false
+      }
+    }
+  },
+  "files": {
+    "costs.csv": "b369bfc000bb405aef95b3d52c6144d09d962b320fa5c6c3054908e2f1f0967a",
+    "stability.csv": "6de5bc3f15edf23deb8150a7382a867fca583377afcf3e5b63fdbd2bdc6bcd4f",
+    "summary.csv": "95138ffd2edcf7f841ebc640606f9a4ee93309579e1784fe527d859f1d319eba",
+    "tables.csv": "eb50fc9baacadc397865e08142132abced6f734dcbcc610ddcc3d82cd67dc544",
+    "trials.csv": "8e057c105994a00211ba1935a7b263875343bfad47eba2fab46b70cda7b61b06"
+  }
+}

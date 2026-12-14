@@ -1,0 +1,18 @@
+{
+  "artifacts": {
+    "receipts.csv": "9f49d4d7c33713ae5985d970b1330be4e04b2ea493ac1bd0feb674902eaa07c9",
+    "stability.csv": "c5ae34e8865c677fe6d4aad59bc3a9f2147e949d537fc9b4a8ab679aaddd261d",
+    "summary.csv": "b64050dc9d00b6ec918422ecad5cc4a0d9d75d7f5c6cecc5cacd547e7f4f0963",
+    "tables.csv": "3ec0457fe7f859019dc25e7a185c895e7c2d95020a283da75aa157a947b0b702",
+    "trials.csv": "4bc98b03c82b043a7fc4f3b0048cb643a256737022070af2d93277e8fcfebb5d"
+  },
+  "draws": 912,
+  "favorable": {
+    "matched": 3,
+    "vs_swapped": 3
+  },
+  "multiview_regression": false,
+  "receipts": 948,
+  "repeat_classification": true,
+  "script": "ce2361ec47242daaaf8082719a9d140cc131e1ebeb1efb7869e495e543ef2c9f"
+}

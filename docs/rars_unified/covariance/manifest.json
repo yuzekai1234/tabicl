@@ -1,0 +1,38 @@
+{
+  "artifacts": {
+    "receipts.csv": "602bebc38df9c3c7adc2eec31a4b13f4e08d386f26f0927810d029890d8d7e71",
+    "stability.csv": "fbbcc152d2009e4f7b7b5b43ac13b6b53eeee1b802a48d87f48cf6f77ed58a8e",
+    "summary.csv": "9df724ca9084ee7a9dc4d2b016447d386c738e140404bce4c6b09650a915e92f",
+    "tables.csv": "81ec75bbdafddd8c985343b369b002565434e6a1242512cc2ff73c77c2dfe807",
+    "trials.csv": "c029a98d678b69fa1dc3a2d181825668435efd50f574b6c316c154a8f6720287"
+  },
+  "decisions": [
+    {
+      "arm": "cov",
+      "favorable": 1,
+      "multiview_regression": false,
+      "repeat_classification": false
+    },
+    {
+      "arm": "raw_var",
+      "favorable": 0,
+      "multiview_regression": false,
+      "repeat_classification": false
+    },
+    {
+      "arm": "se",
+      "favorable": 1,
+      "multiview_regression": false,
+      "repeat_classification": false
+    },
+    {
+      "arm": "separate",
+      "favorable": 2,
+      "multiview_regression": false,
+      "repeat_classification": false
+    }
+  ],
+  "draws": 912,
+  "receipts": 2844,
+  "script": "c054613812c82ea7062259fe2bc294258fe498e08506298d9aec7316e0d27b81"
+}

@@ -18,15 +18,17 @@ import pandas as pd
 import torch
 
 from report_rars_cascade import SPLIT, SRC, TRIAL, _classroom
+from report_rars_unified_catalog import classification_run
 from study_rars_reg_bank import ROOT, result_path, schedule
 
 
 # ---- Each family has a replayed reference arm and a small number of specific paired contrasts
 CLASS = ("mpair", "qpress", "qsec", "qsrc", "qlaw", "qrad", "qpart", "qvar",
-         "qlift", "qmirror", "qalign", "qmid")
+         "qlift", "qmirror", "qalign", "qmid", "qcondition", "qfoldmatch", "qcov")
 REAL = (
     "rloc1", "rloc2", "rpool1", "rpool2", "rshr1", "rshr2", "rpress01", "rpress02", "rsec01", "rsrc01",
     "rpart1", "rvar1", "rlift1", "rmirror1", "ralign1", "rdisp1", "rdisp2", "rexp1", "rexp2", "rmid1",
+    "rcondition1", "rfoldmatch1", "rcov1",
 )
 META = ("suite", "dataset", "trial", "holdout", "seed", "n", "q", "k", "c", "assigned", "key")
 KEYS = ["family", "study", "protocol", "suite", "dataset", "metric", "contrast", "arm"]
@@ -38,7 +40,7 @@ def _categorical(panel: str, times: int) -> list[dict]:
         suffix = ("b" if i >= 3 else "") + str(i % 3+1)
         frozen = _classroom("fca"+suffix)
         press = _classroom("qpress"+suffix) if panel == "qvar" else None
-        for idx, row in _classroom(panel+suffix).items():
+        for idx, row in _classroom(classification_run(panel, suffix)).items():
             ref = frozen[idx]
             if not all(row[k] == ref[k] for k in META) or (row["trial"], row["holdout"]) != (TRIAL[i], SPLIT[i]):
                 raise ValueError(("Inconsistent receipts", panel, i, idx))

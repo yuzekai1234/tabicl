@@ -153,6 +153,14 @@ python scripts/plot_rars_unified.py --out ufig5 --panels mechanism matching form
 
 路径示例为 `results/rars_value/uj_paper/results/unified/uj_paper/draws.csv`。分类开发可用 `results/rars_write/dev180/results/write/uroute1/part_0.jsonl` 对照[命令表](rars_unified/development/classification_runs.csv)。需要恢复日志时按清单校验后只解开相应压缩包。历史分类最早的基线另存于 `results/rars/bundle.tar.gz`。
 
+### 阶段性归档
+
+[文件清单](rars_unified/archives.csv)列本阶段已核对的 391 份压缩包（1,328,437,981 字节），按本地相对路径、独立部署相对路径与 SHA-256 逐份对应。Git 内保留论文数据和必要复核表，完整逐次档案在工作树忽略目录与服务器。归档包括预检和旧版本，不能把归档数视为独立试验数。另有[离线逐表检阅](rars_unified/review.html)及其[数据核验记录](rars_unified/review_manifest.json)。
+
+- [分类局部核](rars_near_official.md)使用 uj_near_official、uncfdata、uj_near_boundaries。原始主方法和补充互相独立地保留。
+- [样条核](rars_spline_kernel.md)使用 uj_splk、uj_splk_repeat 和 uj_spline_check。后者是回归 20 表核对集。分类样条正式补充未纳入。
+- [独立推理接口](rars_inference.md)的归档为 uj_runtime1。最后一次合并范围的 A800 测试在新增补充脚本之前，553 通过、6 跳过。后续单独核验包括分类局部核 5 项、样条单候选 4 项、样条回归 3 项、样条分类 5 项、键质量 9 项、组内外分配 7 项，均通过。本次交付时按停止扩展的要求未重新执行整个测试集。已完成和未纳入的作业分别见[补充比较](rars_unified_followup.md)。
+
 ### 未纳入结论的异常
 
 - 一次回归开发任务 `rm03` 申请 GPU 2 时，自动审批按原来的 4–7 卡限制拒绝了启动。后续按 4–7 卡分配重提，成功结果来自获准的作业。没有把拒绝记录当成试验。

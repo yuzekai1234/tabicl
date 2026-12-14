@@ -1,0 +1,15 @@
+{
+  "files": {
+    "draws.csv": "20f0a1e18af25dc0cd091205c2198e22129bd2be1ba3d60f4d1f9b59428e15cf",
+    "gates.csv": "16c179d1f445202435bf90dea1f21f8f9d92a00fda950616d08ac3d5c16d5a9a",
+    "paired.csv": "af201a1a542a8d68a715b6709f53cf9270c25129a950171b3a7ecc5246e29972",
+    "receipts.csv": "0c5ca3873ad0c131cc7254828dfa08b760a998003684b8758ee681ff966cac1b",
+    "stability.csv": "89279326024e0d39c5ea43e737d4822a4f3029e7c157ec2196318048a1cb82ea",
+    "summary.csv": "3bc596c0acf7357f2a84376959dfbf44ec343a229aae4c9fd7fd18b3f5330c28",
+    "tables.csv": "eaf194bf5fe9cbbbffe166565037a73367dee32580029dd8d2b3003287ee04bc"
+  },
+  "heads": 4056,
+  "reporting": "7c715d6af03507a896d5a0a317366d3eb3aa1eccff5fdb45057ee53c328ce936",
+  "rows": 80400,
+  "worker": "2e4e0cebc0054b2b7c019eee635f88e22a74cd104c8acd67f1758edf923e9392"
+}

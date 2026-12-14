@@ -1,0 +1,18 @@
+{
+  "advance": true,
+  "code": "e4e02079a618958a695a6d3ec29335d15bb2dbc59bf6627cd7124a50a8c98047",
+  "decisions": {
+    "all": true,
+    "first": true,
+    "repeat": true
+  },
+  "exact_checks": 15708,
+  "files": {
+    "receipts.csv": "c9787e53361a9471a1a7a1d2da2db3a660906c7ac3a0b29747647cbb3a5bcbda",
+    "stability.csv": "7d3ce6bea9832c1152707cf3ce988f15091b41423f5f0df544a8a49d15845117",
+    "summary.csv": "1a6604d26bb6318a3d1800fa44577cb0784fd34d56d4cf6866b732c5f71468b0",
+    "tables.csv": "78aa093ad22dca6fc190e89de40bed4cbccb892c9932c25943734029fd336200",
+    "trials.csv": "fbcc12a765b4654d8e44f04132809c4ae1b1e351b0aa6b434ad276b5481124d2"
+  },
+  "receipts": 1428
+}

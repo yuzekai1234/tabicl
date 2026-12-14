@@ -1,0 +1,22 @@
+{
+  "artifacts": {
+    "calibration.csv": "62d3e66990be7561eaeea70b11fbeab77f673a168d559316b1821f1052054095",
+    "costs.csv": "373029974cd9873698bd209300aaae60964e5612b0c080c09af318f35d787fbc",
+    "receipts.csv": "62082a9a4420b5107b2a0ca1148761c6aefba1a6ae10b25984cf49a61b31a638",
+    "scores.csv": "035211833e801c65c0a724038d296d2a612cd159fd2fdc6e9fd8b9a604430bf1",
+    "stability.csv": "a5d1142ec16b7ba577ff65a45bd6588b0f444247a9f35ac81fe73bf43099dc18",
+    "summary.csv": "1933c2a9f46744f2ad6ee7b9fb72fa4c5703c12e91d4b726c84ec822ed3b243b",
+    "tables.csv": "b16cda25de8b529d7f445f3fc00c89a799bf4fc2af3d0458a5e215ef3efcbdb8"
+  },
+  "decision": {
+    "budget": false,
+    "screen": false,
+    "slope": false,
+    "standard": false,
+    "transport": false
+  },
+  "protocol": "single",
+  "reporter": "63eb082f06e1c04801e59b81ada415c7bcfea374595ab220bd9378b265a5dceb",
+  "tag": "rtrn1",
+  "worker": "dd4908aee520e9f75378eb507db6f869d047a9266e63dfbb20bd84f66fd26c34"
+}

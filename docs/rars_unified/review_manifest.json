@@ -1,0 +1,22 @@
+{
+  "classification": 238,
+  "measurements": 728,
+  "preview": false,
+  "regression": 113,
+  "review": "2f6a166a20130952bddc7231cda4f5d8501a4e6d2508ffb2982630dcae1ec846",
+  "script": "e01fc00d2bd1f7b2c918e9bf6a0cd88b26195ea8e5b6b1244a6253f0fccd34dd",
+  "size": 884206,
+  "sources": {
+    "classification/tables.csv": "a81db47082e1bf0773a5aa27ade028cc1951db0a611107cc787b1bed45708595",
+    "cpaths/effects.csv": "09e58d1904188c39d629b460715c21c89b39bb7f9e1c7e204bda6f3d0d695657",
+    "paper/tables.csv": "83e14d57c0f92bd607b9725845ca9dd01f9be90987803fbcab8e6eb8f0244991",
+    "ppaths/effects.csv": "dc85d6cc5a3d98b14c539472710eab6af47fa94a01b70c42236aabe44b980191",
+    "read_classification/tables.csv": "022c80a5d814f3bc1d0e51cdfb2614d31395dc2556b22451c92096f6317b3bdf",
+    "read_regression/tables.csv": "be8cf01f0241c2406264a103f162412f8e470fa398b0e0f02e53bcdb88855d83",
+    "single/tables.csv": "d515440ecdbe1bb71681330021ef63c6efbc2aea30a54f0906529cc98821ed29",
+    "spaths/effects.csv": "3ec3ebaa1c546eafbd561e5a36e81c59f5302bd5ae4ac011c96d04a157e3e367",
+    "verification/verified.csv": "43cc819429bba317032ab7d3e690cbad566a20a08915c3bd2ccc77dad3195f72"
+  },
+  "template": "4f42c012bf4adf6a2f77a40327c732ecf09c619f3578ec2499d921141083d6a4",
+  "verified": 12
+}

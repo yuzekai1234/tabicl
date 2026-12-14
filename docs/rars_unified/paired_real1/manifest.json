@@ -1,0 +1,23 @@
+{
+  "artifacts": {
+    "calibration.csv": "6a4bf2265e558a95abc6d15e3f170bc7acb1e7d5c87133319914ab50111e944a",
+    "costs.csv": "104e6b0a607ed615cd01d96214d899be10d1eb93dd0f23b3fd95cafc7914c6cf",
+    "receipts.csv": "269ca8e258df584cbb1ea294f70b37db9e622289a04abde4de019a392304ac7c",
+    "scores.csv": "019d5fedcdfe458a25e9145b95e4ad09a8dce10059c681827d512018b7ac0da7",
+    "stability.csv": "5765022b0e847cdb8ee239e342b30b9dcdcad76f6c1ab32e5cadaa1d53c939aa",
+    "summary.csv": "d1b942fb4cad87bd0d1b1bb3d7c72ad048695a1a588f3b6a90a5737e8d9392a4",
+    "tables.csv": "143c2f97f78f805996197964360dc30d45698c8c04a2baf4f038498144892abd"
+  },
+  "decision": {
+    "equal": false,
+    "frozen": true,
+    "full": false,
+    "read_equal": true,
+    "read_frozen": true,
+    "read_full": true
+  },
+  "protocol": "single",
+  "reporter": "dfc1d8d2e6d521ef2f0431687fe331c8e47b260eeba581e2b545b727f5665a48",
+  "tag": "rprf1",
+  "worker": "d4564413b975e32ba2cce7a1a5c68ac6eccbb74118f7ed316021e5a0a38c3655"
+}

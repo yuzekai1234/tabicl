@@ -1,0 +1,37 @@
+{
+  "arms": [
+    "off",
+    "a",
+    "v",
+    "av",
+    "r",
+    "ar",
+    "vr",
+    "on",
+    "take_a",
+    "block_a",
+    "take_v",
+    "block_v"
+  ],
+  "artifacts": {
+    "associations.csv": "bcbf40b29ed207c7e90c151480762d823f8b92bdf50c87ee215439a11d580da7",
+    "attention.csv": "574cec1d7cf8976b76b70d3cae1674262f5cd2356035943d8f838fca133c2991",
+    "draws.csv": "469ecc3cd515953ca187fa9faea293a164a8eb23b53d663b65cd95c502cb82d9",
+    "effects.csv": "09e58d1904188c39d629b460715c21c89b39bb7f9e1c7e204bda6f3d0d695657",
+    "layer_summary.csv": "900f3d6699f11f408a4015c904942ed78b9d988adc44009b76723467c710672e",
+    "layers.csv": "3a96637c3fab476564d07c35e85cd986e0c509dd20649b3a7e825eec42eb8fd4",
+    "per_draw.csv": "f3a63985e0e415e8b3e1165e46a24c1970c3d82e1c4ba5955c33cab14fc41820",
+    "query_assoc.csv": "de2f84ed5c1041249d902115e20dc0f6a07ba21f769f0d51afc4f5e99edef4e3",
+    "receipts.csv": "70a4d5ac1ea36d067fd6836d9d266bb1c3efffea02eedd90f83454b1de62c2d1",
+    "splits.csv": "c02e1cfa9b6a41534f23d024c5eb1d9baa2feaabd44652de3d30adb048fc216d",
+    "stability.csv": "eefda8657df34948ab84aab4f3043c2acd20ff00206daf691d65388927c11142",
+    "summary.csv": "3453bc7f27bae77ddc73b9848a0a826756b08951f56950225812ba43462edd46",
+    "tables.csv": "fcac4e8e21214cc7bc05616a93fd8cac0f421d662bbea4a6f67a6273019b0fe5"
+  },
+  "bootstrap": 10000,
+  "bootstrap_seed": 20527,
+  "code": "50d39d787dbae21dcab3be960959c20dd6e18daa90c6771bb23a3f210eff1a0a",
+  "draws": 4020,
+  "panel": "classification",
+  "reporter": "3a78d276dd4d8edba7bdffa373e7ee44454911b81149f8c34a1fcc06791bdc62"
+}

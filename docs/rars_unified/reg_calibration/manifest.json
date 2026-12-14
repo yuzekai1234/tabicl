@@ -1,0 +1,22 @@
+{
+  "artifacts": {
+    "calibration.csv": "96a529edca0d9f2db59c9e187d14eb73d6063ae7b63abefde8e5546548fe0d5a",
+    "costs.csv": "6982db160ec36c0610492590b8edf1c452d780e7ad6af6d4a7133e0e442b8708",
+    "receipts.csv": "14275e025ce341bce2546e10cf7cbc1861949de7496caf0539558324becb0184",
+    "scores.csv": "b22a19d5eeebbca086b6914e732707187129cb46b5d9b6f80f7f54e2e4c00dd5",
+    "stability.csv": "8e4c80f14908605d26c40136a9ed31666c31514a07acaac7999c446dae8ab6e5",
+    "summary.csv": "bc6fdd45231a1543a2947ee444a455a713f83330324eb81ab237e75ffdbee446",
+    "tables.csv": "debc0f17d1a9985b2bf62c02e3ef31d8239a7aad8e75f7f55e2c52898c32f0a7"
+  },
+  "decision": {
+    "contrast": false,
+    "equal": false,
+    "pool": false,
+    "total": false,
+    "trace": false
+  },
+  "protocol": "single",
+  "reporter": "01f033c7a6d335045786dbde8b71f2170362b6bd85881f615059e797f66324ea",
+  "tag": "rpop1",
+  "worker": "b496547d41192236e974847e9a46e380c7b0039d8e014ba989ad73aa9f6f7b8e"
+}

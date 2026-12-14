@@ -41,15 +41,21 @@ FOLLOWUP = (
     "fca fpq fcab fpqb gform mpair qsim qboost "
     "qread qrot qscale qpress qbil qsec qsrc qlaw "
     "qpressb qrad qpart qvar qvarb qlift qmirror qgrid "
-    "qalign qmirrorb qmid"
+    "qalign qmirrorb qmid qcondition qmidb qfoldmatch qcov"
 ).split()
 REAL_FOLLOWUP = (
     "rca01 rparity01 rgram01 rloc1 rloc2 rsim01 rboost01 rread01 "
     "rphase01 rscale02 rpress01 rpool1 rpool2 rbil01 rsec01 rsrc01 "
     "rpress02 rshr1 rshr2 rpart1 rvar1 rlift1 rmirror1 ralign1 "
-    "rdisp1 rdisp2 rexp1 rexp2 rmid1"
+    "rdisp1 rdisp2 rexp1 rexp2 rmid1 rcondition1 rfoldmatch1 rcov1"
 ).split()
 WRITE = ROOT.parent / "write"
+
+
+def classification_run(prefix: str, suffix: str) -> str:
+    """Use the clean full retry for draw three. The failed original remains in its own directory."""
+    name = prefix+suffix
+    return "qconditionr3" if name == "qcondition3" and (WRITE / "qconditionr3").is_dir() else name
 
 
 def _classification(followup: bool) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -58,7 +64,7 @@ def _classification(followup: bool) -> tuple[pd.DataFrame, pd.DataFrame]:
     for code, prefix in enumerate(panels, offset):
         units = []
         for number in (1, 2, 3):
-            run = prefix+str(number)
+            run = classification_run(prefix, str(number))
             folder = WRITE / run
             frame = pd.read_csv(folder / "summary.csv", float_precision="round_trip")
             receipts = sorted(folder.glob("part_*.jsonl"))

@@ -74,18 +74,51 @@ def _evaluate(engine: Frozen, task: Task, trial: int, protocol: str, mode: str) 
     ids, read, basis, coeff = recover(table, key, task, trial)
     confidence = recipe.confidence(table.y[ids], read)
     model = engine.model.icl_predictor
+    if mode == "covariance":
+        from study_rars_covariance import get_real
+
+        vote, variation = get_real(task, trial, key, ids, basis)
+    if mode == "blocks":
+        from study_rars_block_reads import continuous
+
+        repeated = continuous(task, trial, key, ids, len(basis), len(table.y))
+        if repeated["names"] != list(read.weights):
+            raise ValueError("Different continuous coordinates")
     states, record = {}, []
     for view in views(table, ids, requested(task, protocol)):
         ctx = engine.encode(view)
         field = recipe.continuous(view.mean, view.scale, read, confidence)
-        if mode in ("cascade", "parity", "similarity", "boost", "readable", "bilinear", "transfer", "mirror", "midpoint"):
+        if mode in (
+            "cascade", "parity", "similarity", "boost", "readable", "bilinear", "transfer", "mirror", "midpoint",
+        ):
             d = recipe.update(ctx.hidden[0], field, lam=recipe.REAL_LAMBDA)
             for name, stats in _routes(ctx, model, d[None], mode, field.scores, field.order, record).items():
                 states.setdefault(name, []).append(stats)
             del ctx
             continue
         states.setdefault("off", []).append(ctx.statistics())
-        if mode in ("partial", "alignment"):
+        if mode == "covariance":
+            from _rars_forest_covariance import candidates as covariance
+
+            proposals = covariance(
+                ctx.hidden[0], field, (vote-view.mean)/view.scale, variation/view.scale, recipe.REAL_LAMBDA, record,
+            )
+        elif mode == "blocks":
+            from _rars_block_injection import candidates as block_updates, continuous as block_evidence
+
+            measured = block_evidence(view.mean, view.scale, field, coeff, basis, repeated["values"][0])
+            proposals = block_updates(ctx.hidden[0], field, measured, recipe.REAL_LAMBDA, record)
+        elif mode == "foldmatch":
+            from _rars_matched_folds import candidates as matched, continuous as fold_queries
+
+            query = fold_queries(view.mean, view.scale, field, basis, coeff)
+            proposals = matched(ctx.hidden[0], field, query, recipe.REAL_LAMBDA, record)
+        elif mode == "condition":
+            from _rars_condition import candidates as condition
+
+            d = recipe.update(ctx.hidden[0], field, lam=recipe.REAL_LAMBDA)
+            proposals = condition(d, field.order, view.y.reshape(-1, 1), field.scores[:, :1], record)
+        elif mode in ("partial", "alignment"):
             from _rars_partial_reads import continuous as references
             from _rars_partial_signal import candidates as partial_candidates
 

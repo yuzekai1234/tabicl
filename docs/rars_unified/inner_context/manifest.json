@@ -1,0 +1,27 @@
+{
+  "calibrations": 5472,
+  "code": "5f0b0482ffd074431c11301ae969b1e4a32054a04cb447b4c5d2b025ba194ed8",
+  "decisions": {
+    "all": {
+      "qinner": {
+        "joint": false,
+        "native": false,
+        "scale": false,
+        "written": false
+      },
+      "rinner1": {
+        "joint": false,
+        "native": false,
+        "scale": false,
+        "written": false
+      }
+    }
+  },
+  "files": {
+    "costs.csv": "abd2e9c74b95506680e6daa2cf89dd9d9aa3f4f93ee76f7d7161598240dcf14a",
+    "stability.csv": "278a9884927e6a1e745e8737d86b90653440542a15c9dc069cb334b104eed2b0",
+    "summary.csv": "ea00d8af89e6fd08f1dd41d15f5f1421d8200ba246d0baca9e7e01e0d0f14611",
+    "tables.csv": "eea88fd75159b7c21eb2b333196e007132f250dfd91b76d5e98413a06783a7d7",
+    "trials.csv": "32b8ecb3ece3f8e6a3aa9a3f4f75def2fa3dfed8d296e5208861e14cc66d6a6f"
+  }
+}

@@ -43,6 +43,15 @@ TABLE = [*GROUP, "dataset"]
 ROUTE = ("on", "take_a", "block_a", "take_v", "block_v", "a", "v", "r")
 
 
+def _checked_values(scores: dict) -> tuple[dict, str]:
+    # A trapezoidal integral on a perfect ranking can exceed 1 by one binary64 ULP.
+    # Leave the immutable original scores and ALL natural endpoints untouched.
+    rounded = [name for name, values in scores.items()
+               if name not in cat.ANCHORS and values["auc"] == np.nextafter(1., 2.)]
+    checked = {name: dict(values, auc=1.) if name in rounded else values for name, values in scores.items()}
+    return _values(checked, CLASS_ARMS), "|".join(sorted(rounded))
+
+
 def _classes(preflight: bool) -> tuple[list, list]:
     ref = _read(cat.PRIMARY / "report" / "draws.csv").set_index(["idx", "trial"], verify_integrity=True)
     if len(ref) != 4020:
@@ -65,7 +74,7 @@ def _classes(preflight: bool) -> tuple[list, list]:
                     or parent.dataset != batch["meta"]["dataset"] or row["views"] != (2 if parent.c > 10 else 1)
                     or set(row["hashes"]) != set(CLASS_ARMS)):
                 raise ValueError(("Draw mismatch", idx, trial))
-            got = _values(row["metrics"], CLASS_ARMS)
+            got, rounded = _checked_values(row["metrics"])
             for name, key in cat.ANCHORS.items():
                 if (row["hashes"][name] != parent[key+"_score_hash"] or
                         any(got[name+"_"+m] != parent[key+"_"+m] for m in METRICS)):
@@ -73,7 +82,8 @@ def _classes(preflight: bool) -> tuple[list, list]:
             common = dict(suite=parent.suite, dataset=parent.dataset, split=parent.split, trial=trial,
                           n=int(parent.n), q=int(parent.q), k=int(parent.k), views=row["views"], c=int(parent.c))
             records.append(dict(**common, idx=idx, seed=row["seed"], support=row["assigned"], evidence=row["field"],
-                                sha=sha, main=batch["main_sha"], code=code, obs=row["diagnostic"]))
+                                sha=sha, main=batch["main_sha"], code=code, obs=row["diagnostic"],
+                                rounded_auc=rounded))
             if preflight:
                 continue
             for donor, prefix in (("only", "only_"), ("60", "")):

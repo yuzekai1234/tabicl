@@ -133,3 +133,17 @@ def test_rars_formal_tables_and_associations(real: bool) -> None:
     saved = observations(records, effects, "w0" if real else "60")
     assert len(saved["layers"]) == sum(sizes)*24
     assert np.allclose(saved["associations"].rho_queries, .1)
+
+
+def test_diagnostic_auc_roundoff() -> None:
+    from report_rars_formal_paths import CLASS_ARMS, _checked_values
+
+    original = {tag: dict(acc=.97, auc=1., logloss=.01) for tag in CLASS_ARMS}
+    ulp = np.nextafter(1., 2.)
+    edge = dict(original, only_r=dict(original["only_r"], auc=ulp))
+    values, rounded = _checked_values(edge)
+    assert values["only_r_auc"] == 1. and rounded == "only_r" and edge["only_r"]["auc"] == ulp
+    for key, val in (("only_r", np.nextafter(ulp, 2.)), ("only_r", -1.e-16), ("only_r", np.nan),
+                     ("on", ulp), ("only_on", ulp), ("direct", ulp), ("off", ulp)):
+        with pytest.raises(ValueError):
+            _checked_values({**original, key: dict(original[key], auc=val)})

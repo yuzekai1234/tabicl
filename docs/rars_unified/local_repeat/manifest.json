@@ -1,0 +1,51 @@
+{
+  "calibrations": 24390,
+  "code": "3383c012a2ad05c9e04e774853ec98f8cfb64c20cbdb8d72a7af2607faf0f684",
+  "decisions": {
+    "all": {
+      "qlocal": {
+        "output_only/detail": true,
+        "output_only/joint": false,
+        "output_only/location": true,
+        "vs_locked/detail": true,
+        "vs_locked/joint": false,
+        "vs_locked/location": true
+      },
+      "rlocal1": {
+        "output_only/detail": false,
+        "output_only/joint": false,
+        "output_only/location": false,
+        "vs_locked/detail": false,
+        "vs_locked/joint": false,
+        "vs_locked/location": false
+      }
+    },
+    "first": {
+      "qlocal": {
+        "output_only/detail": true,
+        "output_only/joint": true,
+        "output_only/location": true,
+        "vs_locked/detail": true,
+        "vs_locked/joint": true,
+        "vs_locked/location": false
+      }
+    },
+    "repeat": {
+      "qlocal": {
+        "output_only/detail": false,
+        "output_only/joint": false,
+        "output_only/location": false,
+        "vs_locked/detail": false,
+        "vs_locked/joint": false,
+        "vs_locked/location": false
+      }
+    }
+  },
+  "files": {
+    "costs.csv": "442782fed7d4a8754914e649da545bdf25d23eaf9198003169810b3b5f39449c",
+    "stability.csv": "f5609732822fcfad4d36b53df2bc820a80d33eb1a14936b227af1ad95804f9d9",
+    "summary.csv": "4a7dd67fe76c4281681e9292b13b12b35a5b33edec369b177f10e9cb5aedef0d",
+    "tables.csv": "d15b8ba925e7ed3dfee48df1d1470515fb88be2f2aff1b80ed3eebee7d439f79",
+    "trials.csv": "6ae528708646738600ff163da3c822fddaf9b3aefb07b30a9be726b7c6369776"
+  }
+}

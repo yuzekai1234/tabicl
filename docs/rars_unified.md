@@ -2,6 +2,10 @@
 
 [锁定约定](rars_unified_protocol.md) · [分类](rars_unified_classification.md) · [回归](rars_unified_regression.md) · [注意力干预](rars_unified_mediation.md) · [读取比例](rars_unified_read.md) · [复现](rars_unified_reproduce.md) · [逐项核验](rars_unified/verification/verified.csv)
 
+[逐表交互检阅](rars_unified/review.html) · [冻结预测接口](rars_inference.md) · [后续候选和交付边界](rars_unified_followup.md) · [特征重叠敏感性](rars_unified_boundaries.md)
+
+本阶段以锁定的双任务正式复测为主。分类局部核已完成[额外的全基准对照](rars_near_official.md)，回归样条核[未通过验证](rars_spline_check.md)，均未替换主方案。其他未完的补充作业不计入下表。
+
 **建议论文以冻结 TabICLv2 的单遍联合逆映射为主方案，保留强输出融合。** 固定已有强融合时，提前写入相同证据仍能改善两项任务。最有说服力的证据是同一上下文的严格开关、改变未入选行可见范围和交换真实注意力轨迹三种互补实验。分类的简化候选是纯等距写入。它在多项分类指标上与联合式相当，在回归中差距较大。
 
 ## 1 离 Full 还有多远

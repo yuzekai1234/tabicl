@@ -1,0 +1,25 @@
+{
+  "code": "e0cff11cb71def199fc74358762ba57db1f259c05461ae3967f5f26f6c9291e2",
+  "decisions": {
+    "all": {
+      "qself": {
+        "paired": false,
+        "queries": false,
+        "support": false
+      },
+      "rself1": {
+        "paired": false,
+        "queries": false,
+        "support": false
+      }
+    }
+  },
+  "files": {
+    "costs.csv": "6cf296b761e4c0cc423af8e258eb8dc5a32f58f971c3e10e1304fe54de7b6365",
+    "stability.csv": "3e2b939091fb6319e19ad2c18d36881f4815482b6561d54285dafc9db8d2db25",
+    "summary.csv": "5071ac4fbab4622bd5cc4913e47c053b35e2558e97680cf9859d995f42306e6c",
+    "tables.csv": "6c8f1ac11a159d53615850d4603d9b2e4558ea387c9cbbeca42c2f35ce3f9479",
+    "trials.csv": "ddf12c2fbd95bd597a63471adf1b5efdc4b0499af3fd190beae56ccfb84f6219"
+  },
+  "views": 948
+}

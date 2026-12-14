@@ -1,0 +1,29 @@
+{
+  "code": "de9121169c81c0eae14fa16b35dde6c14db58bff8b9e717c998594dc64806261",
+  "decisions": {
+    "all": {
+      "qlen": {
+        "both": false,
+        "first_at_k": false,
+        "full_at_k": false,
+        "inverse": false,
+        "skill": false
+      },
+      "rlen1": {
+        "both": false,
+        "first_at_k": false,
+        "full_at_k": false,
+        "inverse": false,
+        "skill": false
+      }
+    }
+  },
+  "files": {
+    "costs.csv": "728bfb3e60325ed7609f8733f8800fa1ced41ad39195f6e369aa9ed03447696c",
+    "stability.csv": "06cea9cc6a9cb70d2d2bbe87abe4fd9a30a228f04e203319d6d1f2690fff1bed",
+    "summary.csv": "665db9bb7440e718de5d6c194e0db54b981a5a823558ae328f0779a143289028",
+    "tables.csv": "7aa51f0bc62144a5e9558976a9a3e781dff0af25229e87cd3ca964bae5760a05",
+    "trials.csv": "f85fd6c3e09bda9e41dcc421d5a57cba1b9908ec4749ece36e91cd174b6cfb9d"
+  },
+  "views": 948
+}

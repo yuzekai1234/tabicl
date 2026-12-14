@@ -1,0 +1,25 @@
+{
+  "calibrations": 7296,
+  "code": "eb08dfc0dfbf1f88ccdbf9bce5997076be3ecea91f5bfaa4730575178716cf89",
+  "decisions": {
+    "all": {
+      "qcondk": {
+        "vs_locked/conditional": false,
+        "vs_locked/explained": false,
+        "vs_locked/prior": false
+      },
+      "rcondk1": {
+        "vs_locked/conditional": false,
+        "vs_locked/explained": false,
+        "vs_locked/prior": false
+      }
+    }
+  },
+  "files": {
+    "costs.csv": "4ee0d400b4f7960fdc7367c85d400285c05fd046c6cbed2515d228aa4553e16f",
+    "stability.csv": "d73e1c6a56da17f20c87b5ded1cf73c03a13befeff465284dede8b55075f275c",
+    "summary.csv": "a247b60780894401f8ea2fec2f65bb8ccbe8640ac6b2ec218f372365df0de7a5",
+    "tables.csv": "732b5b510fda781cd7214df12fe97098f60e26d0cdde1c123a1b7279f5c510fe",
+    "trials.csv": "ca09a3a2a138680647d45743ee5eac48a6184e1dfd0dfc140af177455de64839"
+  }
+}

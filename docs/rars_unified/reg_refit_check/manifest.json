@@ -1,0 +1,22 @@
+{
+  "advance": false,
+  "artifacts": {
+    "paired.csv": "4ec4adc9d68d31880a60fb8afff2267db12e433ad5a776c5af77684f903d2e6e",
+    "receipts.csv": "6206cbe3a130c11a0c01fbfef7d63637d3fea6a9e63e102e12a3dd90cc7a0441",
+    "stability.csv": "fed29f43882358bc5cfd58dc6148ba2f509dd39b6c315ca11e4a4d39e46bce16",
+    "summary.csv": "05be702ceeeafe8cd0d69a3c802727a12984e1c3bf700c68a7aab595f9143f23",
+    "tables.csv": "823f320850185c4d98f8f21eb73a630c9c66a47906b9085d2542a8a794fb9eb7",
+    "trials.csv": "8e89d7c9ac18ccd83f136a12a301679e5d952346ab476c503bfdc07918a10c18"
+  },
+  "labels": [
+    "frozen",
+    "read_full",
+    "read_frozen"
+  ],
+  "panel": "check",
+  "primary": "read_frozen",
+  "records": 3160,
+  "reporter": "8f573ae21ad9998a50980d23fab94b03dea74e3989b7a4e720cb304081bd0804",
+  "verified": 360,
+  "worker": "2ea1ed8a5a528163d9831e6cea179bdd713acb224fd781cf2d74662a16e4e283"
+}
