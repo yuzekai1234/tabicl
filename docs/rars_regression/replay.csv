@@ -1,0 +1,17 @@
+suite,name,split,protocol,trial,n,q,d,views,identical,max_abs,scaled_max
+tabarena,diamonds,r0f0,single,17,35960,17980,9,1,True,0,0
+tabarena,diamonds,r0f0,paper,17,35960,17980,9,8,True,0,0
+tabarena,wine_quality,r0f0,single,17,4331,2166,12,1,True,0,0
+tabarena,wine_quality,r0f0,paper,17,4331,2166,12,8,True,0,0
+tabarena,QSAR-TID-11,r0f0,single,17,3828,1914,1024,1,True,0,0
+tabarena,QSAR-TID-11,r0f0,paper,17,3828,1914,1024,8,True,0,0
+tabarena,QSAR_fish_toxicity,r0f0,single,17,604,303,6,1,True,0,0
+tabarena,QSAR_fish_toxicity,r0f0,paper,17,604,303,6,8,True,0,0
+talent,BNG(mv),test,single,17,50388,15747,10,1,True,0,0
+talent,BNG(mv),test,paper,17,50388,15747,10,20,True,0,0
+talent,topo_2_1,test,single,17,5686,1777,266,1,True,0,0
+talent,topo_2_1,test,paper,17,5686,1777,266,32,True,0,0
+talent,Bias_correction_r,test,single,17,4944,1545,21,1,True,0,0
+talent,Bias_correction_r,test,paper,17,4944,1545,21,32,True,0,0
+talent,boston,test,single,17,323,102,13,1,True,0,0
+talent,boston,test,paper,17,323,102,13,26,True,0,0

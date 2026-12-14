@@ -1,2 +1,3 @@
 run_rars_*.sh text eol=lf
 *rars*.py text eol=lf
+_rars_reg_card.html text eol=lf

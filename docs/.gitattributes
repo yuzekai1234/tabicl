@@ -1,0 +1,5 @@
+rars_regression*.csv text eol=lf
+rars_regression.html text eol=lf
+rars_regression/*.csv text eol=lf
+rars_regression/*.json text eol=lf
+figures/rars_regression*.svg text eol=lf

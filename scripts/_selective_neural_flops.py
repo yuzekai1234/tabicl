@@ -1,4 +1,4 @@
-"""Shape ledger for one native, uncached classification view.
+"""Shape ledger for one native, uncached classification or regression view.
 
 Use via study_selective_flops.py. Count one multiply-accumulate as two
 FLOPs. Count linear maps, score products and attention mixing. No estimate
@@ -75,7 +75,7 @@ class AttentionSpec:
 
 @dataclass(frozen=True)
 class NeuralSpec:
-    """Native classification modules in the order used by tiled_rows and read_context."""
+    """Native prediction modules in the order used by tiled_rows and read_context."""
 
     grouping: str
     group_size: int
@@ -92,8 +92,8 @@ class NeuralSpec:
     def read(cls, model: TabICL) -> NeuralSpec:
         """Inspect actual weights, including the two directions of induced attention."""
         col, row, icl = model.col_embedder, model.row_interactor, model.icl_predictor
-        if model.training or col.affine or not col.target_aware or not model.max_classes:
-            raise ValueError("Need target-aware, non-affine classification in eval mode")
+        if model.training or col.affine or not col.target_aware:
+            raise ValueError("Need target-aware, non-affine columns in eval mode")
         a = AttentionSpec.from_block
         policy = "same" if col.feature_group is True else col.feature_group or "raw"
         if policy not in ("same", "raw", "valid"):

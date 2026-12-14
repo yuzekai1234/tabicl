@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>RARS · 回归实验检阅</title>
+<style>
+:root {
+    --ink:#132c3b; --muted:#536574; --quiet:#667481; --line:#dbe3e7; --teal:#00685f; --tint:#e8f5f1;
+    --rust:#a64121; --paper:#fff; --page:#f4f7f8; --rule:#cdd9df; --blue:#315e9f;
+    font:15px/1.55 system-ui,"Microsoft YaHei","PingFang SC",sans-serif; color:var(--ink);
+    background:var(--page); font-variant-numeric:tabular-nums;
+}
+* {box-sizing:border-box}
+body,h1,h2,h3,p {margin:0}
+main,header,footer {max-width:1360px;margin:0 auto;padding:0 38px}
+header,footer,.flex,.segmented,.selector,.barline,.section-head,.toolbar,.tabs {display:flex;align-items:center;gap:12px}
+header {justify-content:space-between;padding-top:24px;padding-bottom:24px}
+header nav {display:flex;gap:18px}
+a {color:var(--teal);text-underline-offset:4px}
+a:hover {text-decoration-thickness:2px}
+.brand {font-size:21px;letter-spacing:2px;font-weight:800}
+.brandline {font-size:13px;letter-spacing:.04em;color:var(--muted);padding-left:13px;border-left:1px solid var(--rule)}
+nav,footer,.caption,.secondary {font-size:13px;color:var(--muted)}
+h1 {font-weight:720;font-size:clamp(24px,3vw,35px);letter-spacing:-.03em;line-height:1.3}
+h2 {font-size:19px;line-height:1.5}
+h3 {font-size:15px}
+main {display:grid;gap:19px}
+.intro {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:10px}
+.intro p {color:var(--muted);margin-top:8px}
+.selector,.toolbar,.tabs {flex-wrap:wrap}
+.selector {gap:8px}
+button,input,select {font:inherit;font-size:14px;color:var(--ink);min-height:37px;padding:7px 11px;border-radius:7px;
+    border:1px solid var(--rule);background:var(--paper)}
+button,select {cursor:pointer}
+button:hover {background:#eaf0f3}
+:focus-visible {outline:3px solid #2173a6;outline-offset:2px}
+.segmented {gap:0;padding:3px;background:#e5ecef;border-radius:8px}
+.segmented button,.tabs button {border:0;background:transparent;min-height:33px}
+.segmented button[aria-pressed=true] {color:white;background:var(--ink)}
+.scoreboard,.detail,.directory {background:var(--paper);border-radius:13px;border:1px solid var(--line);min-width:0}
+.scoreboard {overflow:hidden}
+.section-head {justify-content:space-between;flex-wrap:wrap}
+.metrics {display:grid;grid-template-columns:1fr 1fr 1fr;padding:21px 0 19px}
+.metric {padding:0 26px;min-width:0}
+.metric + .metric {border-left:1px solid var(--line)}
+.large {font-weight:670;font-size:30px;letter-spacing:-.025em;line-height:1.5}
+.lead,.good {color:var(--teal)}
+.loss {color:var(--rust)}
+.metric span {font-size:14px;font-weight:450;margin-left:7px;letter-spacing:0;color:var(--muted)}
+.scroll {overflow-x:auto;max-width:100%}
+table {width:100%;border-spacing:0;border-collapse:collapse;font-size:14px;text-align:right;white-space:nowrap}
+th,td {padding:10px 12px;border-bottom:1px solid #e7edef}
+thead th {font-size:13px;color:var(--muted);font-weight:530;background:#f4f7f9}
+tbody th {font-weight:500}
+th:first-child {text-align:left}
+th:first-child,td:first-child {padding-left:18px}
+th:last-child,td:last-child {padding-right:18px}
+tbody tr:last-child>* {border-bottom:0}
+tr.emphasis {background:var(--tint);color:#005e54}
+.emphasis>* {font-weight:670}
+.mark {display:inline-block;background:var(--series);width:9px;height:9px;margin-right:9px;border-radius:2px}
+.aggregate th:first-child {padding-left:26px}
+.aggregate th:last-child,.aggregate td:last-child {padding-right:26px}
+.barline {justify-content:end;gap:9px}
+.track {width:85px;height:8px;background:#dae5e9;border-radius:2px;overflow:hidden}
+.fill {width:var(--scale);background:var(--series);height:100%}
+.endnum {min-width:63px}
+.foot {padding:14px 24px;border-top:1px solid var(--line);background:#fbfcfc}
+.grid {display:grid;grid-template-columns:minmax(314px, .83fr) minmax(576px,1.7fr);gap:17px;align-items:start}
+.directory,.detail {overflow:hidden}
+.pad {padding:19px 21px}
+.directory .pad {padding-bottom:14px}
+.toolbar {margin-top:13px;gap:8px}
+input {min-width:90px;flex:1;width:110px}
+input[type=search] {padding-right:3px}
+#choices {max-height:467px;overflow:auto;scrollbar-gutter:stable}
+.listhead,.table-pick {display:grid;grid-template-columns:minmax(0,1fr) 75px 74px;text-align:right;gap:4px;align-items:center}
+.listhead {padding:8px 34px 8px 21px;font-size:12px;color:var(--muted);background:#f4f7f9}
+.listhead span:first-child,.table-pick span:first-child {text-align:left;overflow-wrap:anywhere}
+.table-pick {width:100%;border-radius:0;border:0;border-top:1px solid #e9eff1;padding:10px 16px 10px 21px;min-height:43px;font-size:13px}
+.table-pick[aria-pressed=true] {color:var(--teal);font-weight:680;background:var(--tint);box-shadow:inset 4px 0 var(--teal)}
+.table-pick:focus-visible {outline-offset:-3px}
+.table-pick span:first-child {hyphens:auto}
+.kicker {color:var(--teal);font-size:13px;font-weight:550}
+#dataset {overflow-wrap:anywhere;font-size:22px;margin:3px 0}
+#meta {display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--muted)}
+.tabs {gap:4px;padding:0 18px 13px}
+.tabs button {color:var(--muted);font-size:13px;padding:6px 10px}
+.tabs button:hover {background:var(--page)}
+.tabs button[aria-pressed=true] {background:var(--tint);color:var(--teal);font-weight:650}
+#details .pad {display:grid;gap:9px}
+#details h3 {margin-bottom:1px}
+.labelrow {display:flex;gap:5px 16px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.labelrow b {font-weight:600;color:var(--ink)}
+.slim {font-size:13px}
+.slim th,.slim td {padding-top:8px;padding-bottom:8px}
+.guide {color:var(--muted);font-size:14px;padding:4px 0 8px}
+summary {cursor:pointer;color:var(--ink);font-weight:600}
+.guide p {margin:10px 0}
+footer {justify-content:space-between;align-items:flex-start;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:16px;padding-bottom:32px}
+footer nav {display:flex;gap:12px;flex-wrap:wrap}
+.swipe {display:none}
+.sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+[hidden] {display:none!important}
+@media(max-width:1020px){
+    .grid {grid-template-columns:minmax(0,1fr)}
+    #choices {max-height:234px}
+    .selector {margin-top:5px}
+    .metric {padding:0 17px}
+    .large {font-size:26px}
+    main,header,footer {padding-left:21px;padding-right:21px}
+}
+@media(max-width:680px){
+    :root {font-size:14px}
+    .swipe {display:block;font-size:12px;color:var(--muted);padding:0 13px 8px}
+    header {padding-top:15px;padding-bottom:10px}
+    main,header,footer {padding-left:11px;padding-right:11px}
+    .brandline {display:none}
+    .intro {padding-top:3px}
+    main {gap:13px}
+    input,button,select,.tabs button,.segmented button {min-height:42px}
+    .tabs button {font-size:14px}
+    .metrics {grid-template-columns:1fr;padding:6px 14px}
+    .metric {display:grid;grid-template-columns:1fr auto;align-items:center;padding:10px 0;gap:1px 4px}
+    .metric .caption:last-child {grid-column:1/-1}
+    .metric + .metric {border-left:0;border-top:1px solid var(--line)}
+    .large {font-size:23px}
+    .large span {font-size:12px}
+    .pad,.directory .pad,.foot {padding:13px}
+    .tabs {padding-left:9px;padding-right:9px}
+    .selector {align-items:center;gap:7px}
+    th,td {padding:10px 9px}
+    .aggregate th:first-child,.slim th:first-child,th:first-child {padding-left:13px}
+    .scroll th:first-child {position:sticky;left:0;background:var(--paper)}
+    .scroll thead th:first-child {background:#f4f7f9}
+    .scroll .emphasis th:first-child {background:var(--tint)}
+    #dataset {font-size:18px}
+    input {font-size:16px}
+    .table-pick {min-height:44px}
+}
+@media print {
+    :root {background:white}
+    header nav, .directory, .guide, footer nav, .tabs button[aria-pressed=false] {display:none}
+    .grid {display:block}
+    .scroll {overflow:visible}
+    table {font-size:10px}
+    th,td {padding:5px}
+}
+</style>
+</head>
+<body>
+<header>
+    <div class="flex"><div class="brand">RARS</div><div class="brandline">Read All, Reason Selectively</div></div>
+    <nav><a href="rars_regression.md">研究说明</a><a href="rars_regression_tables.csv" download>逐表 CSV</a></nav>
+</header>
+<main>
+    <div class="intro">
+        <div><h1>冻结 TabICLv2 的回归表现</h1><p id="caption" aria-live="polite"></p></div>
+        <div class="selector" aria-label="结果范围">
+            <label><span class="sr">基准套件</span><select id="suite"></select></label>
+            <div class="segmented" id="modes" role="group" aria-label="视图设置"></div>
+            <label><span class="sr">数据集分组</span><select id="scope"></select></label>
+        </div>
+    </div>
+    <section class="scoreboard" aria-label="套件汇总">
+        <div class="metrics" id="metrics"></div>
+        <div class="swipe">左右滑动表格可查看其余指标</div>
+        <div class="scroll" id="aggregate"></div>
+        <div class="foot caption" id="interpret"></div>
+    </section>
+    <section class="grid" aria-label="逐表比较">
+        <aside class="directory">
+            <div class="pad">
+                <div class="section-head"><h2>逐表核查</h2><div class="caption" id="count" aria-live="polite"></div></div>
+                <div class="toolbar">
+                    <input type="search" placeholder="搜索表名" id="search" aria-label="仅在下方列表搜索">
+                    <select id="order" aria-label="列表排序">
+                        <option value="n">训练行数 ↓</option>
+                        <option value="bad">落后 Full 最多</option>
+                        <option value="best">领先 Full 最多</option>
+                        <option value="help">改善截断最多</option>
+                        <option value="cost">计算降幅 ↓</option>
+                        <option value="name">名称 A–Z</option>
+                    </select>
+                </div>
+            </div>
+            <div class="listhead"><span>数据集</span><span>训练行</span><span>误差比</span></div>
+            <div id="choices"></div>
+            <div class="foot caption">误差比为 RARS / Full 的逐表 RMSE。搜索只过滤下方明细，不改变上方汇总。</div>
+        </aside>
+        <article class="detail" id="detail">
+            <div class="pad">
+                <div class="kicker" id="group"></div>
+                <h2 id="dataset"></h2>
+                <div id="meta"></div>
+            </div>
+            <div class="tabs" id="tabs" role="group" aria-label="明细内容"></div>
+            <div id="details" aria-live="polite"></div>
+        </article>
+        <p id="empty" class="pad" hidden>未找到相符的数据集。请缩短搜索词或切换上方分组。</p>
+    </section>
+    <details class="guide">
+        <summary>如何解读误差、统计区间与计算量</summary>
+        <p>每次抽样按训练标签分层取 ⌈N/4⌉ 行。直接截断和 RARS 的入选行、顺序、预处理与主干视图逐次一致。抽样先各自预测、评分与计费，再在划分内平均。TabArena 再对每张表的 30 折取平均。每张表权重相同。</p>
+        <p>原单位 RMSE 越小越好。套件误差比为逐表 RMSE 比的中位数，R² 为逐表平均值。四法差距是相对当表最佳值的可改善比例 100 × (1 − 最佳 RMSE / 本法 RMSE)。控制臂不参加主排名。</p>
+        <p>有界差以两种方法中较大的 RMSE 为分母，负值表示 RARS 更好。区间按数据集配对重采样 10,000 次。表之间可能同源，区间为描述性结果。区间跨零不证明等效。</p>
+        <p>一次完整查询无缓存。矩阵乘加计 2 FLOPs，包含浅层读写和 Localized 检索。总降幅先对每表均摊成本求和再算比例。平均降幅先在表内算比例。树路由、求解、排序和访存不在矩阵口径内。扩展口径和敏感性分析见<a href="rars_regression/costs.csv">计算明细</a>。这些数字不能推算端到端时延。</p>
+        <p>多视图使用原生列置换与变换，TabArena 请求 8 个视图，TALENT 请求 32 个。窄表可用组合较少，按实际视图数预测与计费。Localized 为冻结版的回归适配，每个查询独立检索 32 行。</p>
+    </details>
+</main>
+<footer>
+    <div>冻结版本 13bb650　·　离线数据　·　FP32</div>
+    <nav><a href="rars_regression_analysis.md">分项分析</a><a href="rars_regression_protocol.md">实验协议</a><a href="rars_regression_summary.csv" download>汇总 CSV</a>
+    <a href="rars_regression/paired.csv" download>配对比较</a><a href="rars_regression_reproduce.md">复现手册</a></nav>
+</footer>
+<noscript>请启用 JavaScript 以使用筛选，也可直接打开逐表 CSV。</noscript>
+<script type="application/json" id="data"><!--RARS_DATA--></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const data = {};
+for (const [key, block] of Object.entries(JSON.parse($("data").textContent))) {
+    data[key] = block.rows.map(row => Object.fromEntries(block.cols.map((col,i) => [col,row[i]])));
+}
+const suites = {tabarena:"TabArena", talent:"TALENT", check:"TALENT 确认集", dev:"OpenML 开发集", tune:"TALENT 调整集"};
+const modes = {paper:"多视图", single:"单视图"};
+const scopes = {all:"全部表", long:"长表 · N ≥ 16,384", short:"短表 · N < 16,384", outside_tune:"未用于调整", untouched:"未使用验证集", screened:"另排疑似近亲", check:"确认组", tune:"调整组"};
+const kinds = {tune:"调整组", check:"确认组", untouched:"未用验证集", external:"外部套件"};
+const methods = {full:"Full", subset:"直接截断", ours:"RARS", localized:"Localized"};
+const colors = {full:"#315e9f", subset:"#ba5f25", ours:"#007c70", localized:"#85709f"};
+const fmt = (x, p=4) => x===null || x===undefined ? "—" : typeof x==="number" ? x.toFixed(p) : String(x);
+const format = (v,n=5) => v==null ? "—" : (Math.abs(v)>=1e6 || (v!==0 && Math.abs(v)<.001)) ?
+    Number(v).toExponential(n-1) : Number(Number(v).toPrecision(n)).toString();
+const percent = (x, digits=1) => x==null ? "—" : fmt(x,digits) + "%";
+const sign = (x,n=2) => (x>0?"+":"") + fmt(x,n).replace("-","−");
+const num = x => Math.round(x).toLocaleString("en-US");
+const html = x => String(x).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+const relative = (a,b) => b===0 ? (a===0 ? 1 : Infinity) : a/b;
+const bounded = (a,b) => a===0 && b===0 ? 0 : (a-b)/Math.max(a,b)*100;
+const set = (id,value) => {$(id).textContent=value};
+const active = (id,key) => $(id).querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(b.value===key)));
+const buttons = (id,labels,chosen,click) => {
+    const tags = Object.entries(labels).map(([key,label])=>{
+        const b=document.createElement("button");
+        b.type="button"; b.value=key; b.textContent=label;
+        b.setAttribute("aria-pressed",String(key===chosen));
+        b.addEventListener("click",()=>click(key));
+        return b;
+    });
+    $(id).replaceChildren(...tags);
+};
+function select(id, labels, chosen) {
+    $(id).replaceChildren(...Object.entries(labels).map(([k,v])=>new Option(v,k,false,k===chosen)));
+}
+const sub = (obj,values) => Object.fromEntries(Object.entries(obj).filter(([k])=>values.includes(k)));
+const state = {suite:data.tables[0].suite, mode:"paper", scope:"all", name:"", tab:"scores"};
+let subset = [];
+const view = r => r.suite===state.suite && r.protocol===state.mode;
+const match = r => view(r) && r.dataset===state.name;
+const one = key => (data[key]||[]).find(match);
+const sample = r => {
+    switch (state.scope) {
+        case "all": return true;
+        case "long": return r.long;
+        case "short": return !r.long;
+        case "outside_tune": return r.exposure!=="tune";
+        case "screened": return r.screened;
+        default: return r.exposure===state.scope;
+    }
+};
+function table(head, rows, klass="", label="回归结果") {
+    return '<table aria-label="'+html(label)+'" class="'+klass+'"><thead><tr>'+
+        head.map(v=>'<th scope="col">'+html(v)+'</th>').join("")+'</tr></thead><tbody>'+
+        rows.map(([em,values])=>'<tr'+(em?' class="emphasis"':'')+'><th scope="row">'+values[0]+'</th>'+
+            values.slice(1).map(x=>'<td>'+x+'</td>').join("")+'</tr>').join("")+'</tbody></table>';
+}
+const legend = k => '<span aria-hidden="true" class="mark" style="--series:'+colors[k]+'"></span>'+methods[k];
+const bar = (k,proportion,value) => '<div class="barline"><div class="track" aria-hidden="true"><div class="fill" style="--scale:'+
+    (100*proportion)+'%;--series:'+colors[k]+'"></div></div><span class="endnum">'+value+'</span></div>';
+const box = (title, value, note, lead=false) => '<div class="metric"><p class="caption">'+title+'</p><div class="large'+
+    (lead?" lead":"")+'">'+value+'</div><p class="caption">'+note+'</p></div>';
+const difference = pair => "有界差 "+sign(pair.signed_pct)+"%　["+sign(pair.signed_low)+", "+sign(pair.signed_high)+"]";
+const winloss = pair => pair.wins+'<span>胜　'+pair.ties+' 平　'+pair.losses+' 负</span>';
+function overview() {
+    const g = r => view(r) && r.scope===state.scope;
+    const summary = Object.fromEntries(data.summary.filter(g).map(r=>[r.method,r]));
+    const pairs = Object.fromEntries(data.paired.filter(g).map(r=>[r.vs,r]));
+    const ours=summary.ours;
+    if (!ours || ours.tables!==subset.length) throw Error("分组数量与核查清单不一致");
+    const label = state.suite==="check" || state.suite==="dev" || state.suite==="tune" ? "验证" : "测试";
+    set("caption",suites[state.suite]+" · "+ours.tables+" 张表，"+num(ours.splits)+" 个"+label+"划分。每次保留 25% 训练行，三次独立抽样。");
+    $("metrics").innerHTML =
+        box("RARS 与同一批行的直接截断",winloss(pairs.subset),difference(pairs.subset),true)+
+        box("RARS 与 Full",winloss(pairs.full),difference(pairs.full))+
+        box("RARS 总矩阵 FLOPs 降幅",percent(ours.total_save_pct,2),"相对 Full 的逐表平均降幅 "+percent(ours.avg_save_pct,2),true);
+    const max=Math.max(...Object.values(summary).filter(x=>Object.hasOwn(methods,x.method)).map(x=>x.matrix_sum));
+    const rows=Object.keys(methods).map(k=>{
+        const v=summary[k];
+        return [k==="ours",[legend(k),fmt(v.median_ratio),fmt(v.r2),fmt(v.rank,2),percent(v.improvability,2),
+            v.within_5pct+" / "+v.tables,fmt(v.actual_views,1),
+            bar(k,v.matrix_sum/max,percent(100-v.total_save_pct))]];
+    });
+    $("aggregate").innerHTML=table(["方法","误差比中位数 ↓","平均 R² ↑","平均排名 ↓","四法差距 ↓","≤ 1.05 × Full","平均视图","总计算量 / Full ↓"],rows,"aggregate","套件四法比较");
+    const single=data.summary.find(t=>t.suite===state.suite && t.scope===state.scope && t.method==="full" && t.protocol==="single");
+    let noteMode="每个模型只用一个视图。";
+    if(state.mode==="paper"){
+        noteMode="降幅相对多视图 Full 计算。";
+        if(single)noteMode+="与单视图 Full 比，RARS 的总矩阵 FLOPs 为其 "+fmt(ours.matrix_sum/single.matrix_sum,2)+" 倍。";
+    }
+    set("interpret","误差比按各表 RMSE 除以 Full 计算。负的有界差表示 RARS 误差更低，方括号为 95% 配对区间。"+noteMode);
+}
+function changeGroup(reset=false) {
+    const available=data.summary.filter(r=>r.suite===state.suite && r.method==="ours");
+    const keys=available.map(r=>r.protocol);
+    if(!keys.includes(state.mode))state.mode=keys[0];
+    buttons("modes",sub(modes,keys),state.mode,key=>{
+        state.mode=key; active("modes",key); changeScope(false);
+    });
+    const choices=sub(scopes,available.filter(view).map(r=>r.scope));
+    if(reset||!Object.hasOwn(choices,state.scope))state.scope="all";
+    select("scope",choices,state.scope);
+    changeScope(reset);
+}
+function changeScope(reset=true) {
+    if(reset){$("search").value=""; state.name="";}
+    subset=data.tables.filter(r=>view(r) && sample(r));
+    overview(); directory(true);
+}
+function directory(pickFirst=false) {
+    const phrase=$("search").value.toLowerCase().trim();
+    const compare={
+        n:(a,b)=>b.n-a.n, bad:(a,b)=>b.ours_gap_full-a.ours_gap_full,
+        best:(a,b)=>a.ours_gap_full-b.ours_gap_full, help:(a,b)=>a.ours_gap_subset-b.ours_gap_subset,
+        cost:(a,b)=>b.ours_save_pct-a.ours_save_pct, name:(a,b)=>a.dataset.localeCompare(b.dataset)
+    }[$("order").value];
+    const list=subset.filter(r=>r.dataset.toLowerCase().includes(phrase)).sort(compare);
+    if(!list.some(r=>r.dataset===state.name)) state.name=list[0]?.dataset||"";
+    set("count",list.length+" / "+subset.length+" 张");
+    const directory=$("choices");
+    directory.replaceChildren(...list.map(r=>{
+        const b=document.createElement("button");
+        b.type="button"; b.value=r.dataset; b.className="table-pick";
+        b.setAttribute("aria-pressed",String(r.dataset===state.name));
+        const cls=r.ours_gap_full<0?"good":r.ours_vs_full>1.05?"loss":"";
+        b.innerHTML="<span>"+html(r.dataset)+"</span><span>"+num(r.n)+'</span><span class="'+cls+'">'+fmt(r.ours_vs_full,4)+'</span>';
+        b.addEventListener("click",()=>{state.name=r.dataset;active("choices",r.dataset);details()});
+        return b;
+    }));
+    if(pickFirst)directory.scrollTop=0;
+    const selected=directory.querySelector("[aria-pressed=true]");
+    if(selected && state.name!==list[0].dataset) {
+        const y=selected.getBoundingClientRect().top-directory.getBoundingClientRect().top;
+        if(y<0 || y+selected.offsetHeight>directory.clientHeight)directory.scrollTop+=y;
+    }
+    $("detail").hidden=!list.length; $("empty").hidden=!!list.length;
+    if(list.length)details();
+}
+const note = text => '<div class="foot caption">'+text+'</div>';
+const sheet = (head,rows,name) => '<div class="scroll">'+table(head,rows,"slim",name)+'</div>';
+const brief = (title,text) => '<div class="pad"><h3>'+title+'</h3><p class="caption">'+text+'</p></div>';
+const delta = (a,b) => {
+    const x=bounded(a,b);
+    return '<span class="'+(x<0?"good":x>0?"loss":"")+'">'+sign(x)+'%</span>';
+};
+const flops = n => format(n/1e12,4);
+function prediction(r) {
+    const scores=Object.keys(methods).map(key=>[key==="ours",[
+        legend(key),format(r[key+"_rmse"],6),format(r[key+"_mae"]),fmt(r[key+"_r2"]),
+        num(r[key+"_k"]),fmt(r[key+"_views"],1),flops(r[key+"_flops"]),percent(r[key+"_save_pct"])
+    ]]);
+    let extra="";
+    const v=one("unseen");
+    if(v){
+        extra=brief("排除训练中出现过的完整特征",
+            "重复查询占 "+percent(v.repeat_pct,2)+"。每个划分平均保留 "+num(v.fresh_q)+" 个查询，最少 "+num(v.min_new)+" 个。"+
+            "复用固定预测，误差按剩余查询重新计算。");
+        extra+=sheet(["查询范围",...Object.values(methods)],
+            [[false,["全部 RMSE",...Object.keys(methods).map(k=>format(r[k+"_rmse"],6))]],
+             [false,["未见 RMSE",...Object.keys(methods).map(k=>format(v[k+"_rmse"],6))]]],"未见查询");
+    }
+    return sheet(["方法","RMSE ↓","MAE ↓","R² ↑","深层行","视图","TFLOPs","降幅"],scores,"逐表回归精度与计算量")+
+        note("RARS 的有界 RMSE 差　相对 Full "+delta(r.ours_rmse,r.full_rmse)+"　相对截断 "+
+             delta(r.ours_rmse,r.subset_rmse)+"。Localized 的深层行按每个查询计。")+
+        extra+note("TFLOPs = 10¹² 次矩阵浮点运算。训练行数和视图数在划分与试验间取平均。");
+}
+function mechanism(r){
+    const row=one("controls");
+    const labels={subset:"直接截断",prior:"未选集拟合，入选集校准",reader:"全表浅层读出",write_only:"只写入",no_refit:"不做全表重拟合",
+        late_only:"只融合",matched:"不写入，固定同一权重",blend25:"固定融合 25%",blend50:"固定融合 50%",blend75:"固定融合 75%",ours:"RARS"};
+    return sheet(["对照","RMSE ↓","R² ↑","RARS − 对照","TFLOPs"],Object.entries(labels).map(([k,text])=>
+        [k==="ours",[text,format(row[k+"_rmse"],6),fmt(row[k+"_r2"]),delta(r.ours_rmse,row[k+"_rmse"]),flops(row[k+"_matrix"])]]),"写入与融合对照")+
+        note("差值使用有界 RMSE 差。固定权重对照需要同时获得写入前后的预测，额外支付一遍 ICL 与解码。其他固定融合比例为浅层读出的权重。");
+}
+function stages(r) {
+    const ledger=Object.fromEntries(data.stages.filter(match).map(t=>[t.method,t]));
+    const fields={col:"列编码",row:"行编码",icl:"12 层 ICL",decoder:"解码",search:"Localized 检索",
+        reader:"浅层矩阵",write:"写入",matrix:"矩阵合计",extended:"再计求解和分解",stress:"再加树工作量假设"};
+    const rows=Object.entries(fields).map(([key,label])=>[key==="matrix",[label,
+        ...Object.keys(methods).map(m=>ledger[m][key]===0?"—":flops(ledger[m][key]))]]);
+    rows.push([false,["每层配对数（百万）",...Object.keys(methods).map(k=>format(ledger[k].pairs_views/1e6,4))]]);
+    const full=ledger.full, ours=ledger.ours;
+    return sheet(["阶段",...Object.values(methods)],rows,"逐表计算量分解")+
+        brief("单次完整预测，单位 TFLOPs","Full 的 ICL 占矩阵总量 "+percent(100*full.icl/full.matrix)+
+            "。RARS 保留 "+percent(100*ours.pairs_views/full.pairs_views)+" 的注意力配对，浅层矩阵与写入另用 Full 的 "+
+            percent(100*(ours.reader+ours.write)/full.matrix,3)+"。")+
+        note("配对数按各视图求和。最后两档成本依次累加，树工作量按每代理单位 32 次运算假设，仅供敏感性分析。短横线表示该阶段无开销。");
+}
+function trials(r) {
+    const v=data.seeds.filter(match).sort((x,y)=>Number(x.trial)-Number(y.trial));
+    return sheet(["试验号","Full","直接截断","RARS","相对 Full","相对截断"],
+        v.map(t=>[false,[t.trial,format(t.full,6),format(t.subset,6),format(t.ours,6),delta(t.ours,t.full),delta(t.ours,t.subset)]]),"三个独立抽样")+
+        brief("相同的有序入选行",v.filter(t=>t.beats_subset).length+" / 3 次优于截断，"+v.filter(t=>t.beats_full).length+
+            " / 3 次优于 Full。每次显示该表各折的平均 RMSE，负的差值表示 RARS 更好。")+
+        note("试验号与表名、划分标识共同确定抽样种子。三个试验各自评分，不集成预测。");
+}
+function budget(r){
+    const list=data.budgets.filter(x=>x.suite===r.suite && x.dataset===r.dataset);
+    return sheet(["保留比例","深层行","截断 RMSE","RARS RMSE","相对 Full","RARS 降幅"],
+        list.map(x=>[x.experiment==="main",[(x.selection==="uniform"?"均匀 ":"分层 ")+x.keep_pct+"%",num(x.k),
+        format(x.subset_rmse,6),format(x.ours_rmse,6),delta(x.ours_rmse,x.full_rmse),percent(x.ours_save_pct,2)]]),"单视图预算变化")+
+        brief("单视图对照", "Full 的 RMSE 为 "+format(list[0].full_rmse,6)+"。每个预算共用该预算内的有序入选行，预处理也只在入选行上拟合。"+
+            "不同预算之间不强制嵌套。")+
+        note("此项实验只改变行数或抽样规则。上方选择多视图时，这里仍展示单视图结果。");
+}
+function readers(r){
+    const t=one("readers");
+    const rows=[["main","RARS"],["no_tree","仅去掉树模型"],["blocks","分块秩核"]]
+        .filter(([k])=>t[k+"_rmse"]!=null)
+        .map(([k,label])=>[k==="main",[label,format(t[k+"_rmse"],6),fmt(t[k+"_r2"]),flops(t[k+"_matrix"]),
+            flops(t[k+"_extended"]+(t[k+"_l1"]||0)),delta(r.ours_rmse,t[k+"_rmse"])]]);
+    const names={global:"全局",order:"有序插值",local:"近邻",kernel:"分块核",tree:"树"};
+    const family=Object.entries(names).map(([k,v])=>'<span>'+v+' <b>'+percent(t["mass_"+k]*100)+'</b></span>').join("");
+    return sheet(["读取器","RMSE ↓","R² ↑","矩阵","扩展 + L1","主方案 − 对照"],rows,"改变读取器")+
+        note("成本单位为 TFLOPs。扩展口径加入线性求解与分解，分块秩核另计 L1 距离。主方案的树拟合和路由仍单列。仅去树对照只测单视图。")+
+        '<div class="pad"><h3>主方案浅层组合权重</h3><div class="labelrow">'+family+'</div>'+
+        '<p class="caption">平均写入强度 '+fmt(t.gain,3)+'，输出融合中浅层读出的平均权重 '+percent(100*t.weight)+
+        '。权重描述训练表内的组合，不代表每类来源对误差的因果贡献。</p></div>';
+}
+function access(r){
+    const t=one("access");
+    const rows=[25,50,100].map(p=>{
+        const k="read"+p+"_";
+        return [p===100,[p+"%",num(t[k+"visible"]),format(t[k+"rmse"],6),fmt(t[k+"r2"]),
+            delta(t[k+"rmse"],t.read25_rmse),flops(t[k+"matrix"]),percent(t[k+"save_pct"])]];
+    });
+    return sheet(["浅层可读","实际行数","RMSE ↓","R² ↑","相对读 25%","TFLOPs","降幅"],rows,"固定深层行的浅层读取对照")+
+        note("三档共用有序的 "+num(r.ours_k)+" 条深层训练行。选行使用全部训练标签，之后限制浅层可用的特征和标签。"+
+             "为使最小预算可行，三档统一另用两次折外拟合。读 100% 的一行也属于这个对照。")+
+        brief("从入选集扩展到全表", "与读 25% 相比，读 100% 的有界 RMSE 差为 "+
+            delta(t.read100_rmse,t.read25_rmse)+"。同一入选集直接截断的 RMSE 为 "+format(t.subset_rmse,6)+
+            "，原始 RARS 为 "+format(t.main_rmse,6)+"。")+
+        sheet(["浅层可读","仅浅层读出","只写入","只融合","写入并融合"],[25,50,100].map(p=>{
+            const k="read"+p+"_";
+            return [p===100,[p+"%",...["reader_rmse","write_only_rmse","late_only_rmse","rmse"].map(s=>format(t[k+s],6))]];
+        }),"按浅层读取量拆分各环节的 RMSE");
+}
+function losses(r){
+    const names={subset:"直接截断",full:"Full",reader:"浅层读出",late_only:"只融合",matched:"固定 α 关闭写入",
+                 write_only:"只写入",no_refit:"省去重拟合"};
+    const source=Object.fromEntries(data.losses.filter(match).map(t=>[t.vs,t]));
+    const share=t=>t.harm===0?"—":percent(100*t.top_harm/t.harm);
+    const rows=Object.entries(names).map(([key,label])=>{
+        const t=source[key];
+        return [key==="subset",[label,percent(100*t.frac_gain),format(t.gain,4),format(t.harm,4),
+              format(t.r2_delta,4),share(t)]];
+    });
+    const base=source.subset;
+    const variance=base.baseline_variance>0?
+        "截断为 "+format(base.baseline_variance,4)+"，RARS 为 "+format(base.ours_variance,4)+"。":
+        "截断为 0，RARS 为 "+format(base.ours_variance,4)+"。";
+    const count=r.splits===1?"损失最大的 "+num(base.top)+" 条查询":"每折损失最大的约 1% 查询";
+    return sheet(["RARS 相对参照","改善行占比","正贡献 G","负贡献 H","ΔR² ↑","尾部占 H"],rows,"按查询拆解误差")+
+        note("各查询的平方误差先对三次抽样取均值，再除以该划分的测试标签方差。正贡献是误差降低的部分，负贡献是增加的部分。"+
+             "两项都按全部查询取均值，G − H 等于 RARS 相对参照的 R² 增量。")+
+        brief("局部损失",count+"在负贡献中的比例见最后一列。每折取查询数的 1% 向上取整。分子和分母各自在表内平均。所有查询均保留在主结果中。")+
+        brief("抽样之间的预测波动",variance+"这是三次独立预测的方差，按测试标签方差归一化，先平均查询再平均划分。分数越小，换一批行造成的波动越小。");
+}
+function details() {
+    const r=one("tables");
+    set("dataset",r.dataset);
+    const label = r.suite==="talent" ? " · "+kinds[r.exposure]+(r.screened?" · 已排近亲组":"") : "";
+    set("group",suites[r.suite]+" / "+modes[r.protocol]+label);
+    const info=["训练 "+num(r.n)+" 行","查询 "+num(r.q)+" 行","原始特征 "+num(r.d),"入选 "+num(r.ours_k)+" 行",r.splits+" 个划分"];
+    $("meta").innerHTML=info.map(v=>"<span>"+v+"</span>").join("");
+    const options={scores:"四法比较",stages:"计算分项",components:"写入与融合",trials:"独立抽样"};
+    if(data.budgets)options.budget="预算变化";
+    if(data.readers)options.readers="读取器";
+    if(data.access)options.access="读取范围";
+    if(data.losses)options.losses="误差分解";
+    if(!(state.tab in options))state.tab="scores";
+    function draw(){
+        const render={scores:prediction,stages,components:mechanism,trials,budget,readers,access,losses}[state.tab];
+        $("details").innerHTML=render(r);
+    }
+    buttons("tabs",options,state.tab,tab=>{state.tab=tab;active("tabs",tab);draw()});
+    draw();
+}
+select("suite",sub(suites,data.tables.map(r=>r.suite)),state.suite);
+$("suite").addEventListener("change",e=>{state.suite=e.target.value;changeGroup(true)});
+$("scope").addEventListener("change",e=>{state.scope=e.target.value;changeScope()});
+$("search").addEventListener("input",()=>directory(true));
+$("order").addEventListener("change",()=>{state.name="";directory(true)});
+changeGroup(true);
+</script>
+</body>
+</html>

@@ -1,0 +1,144 @@
+{
+  "runs": {
+    "main": {
+      "name": "paper_v2",
+      "sha256": "551c7b3675b37cdc068dc276ff6ff93ea4e3307cd235efaeb38425bbaf45ddec",
+      "archives": 3920,
+      "scored_rows": 34300
+    },
+    "eighth": {
+      "name": "eighth_v2",
+      "sha256": "123eea3f431f45d6b36efb084707423d9b04bb4df901398920b9a2b59b6eeb86",
+      "archives": 1960,
+      "scored_rows": 17150
+    },
+    "half": {
+      "name": "half_v2",
+      "sha256": "2a8316b3d140c7b5ec6097f4737660152cfd59a4f1f5fcced6982fd1eda64bb8",
+      "archives": 1960,
+      "scored_rows": 17150
+    },
+    "uniform": {
+      "name": "uniform_v2",
+      "sha256": "a31d9101efc7046aefdd99c67f9066295cc968ec0f54178311cde1fdc6facd81",
+      "archives": 1960,
+      "scored_rows": 17150
+    },
+    "read25": {
+      "name": "read25_v2",
+      "sha256": "4f5df85566562766ee239502ce60ee05123f7a5a465ce23f067e21670a85f866",
+      "archives": 3920,
+      "scored_rows": 34300
+    },
+    "read50": {
+      "name": "read50_v2",
+      "sha256": "c8706ece4df6962ee4c520cfac4dad5e5e6aef3767127e1c4eaa76afce1318f3",
+      "archives": 3920,
+      "scored_rows": 34300
+    },
+    "read100": {
+      "name": "read100_v2",
+      "sha256": "7a49af42b91c1a7f81c8e9a786b7c2d43c734795c681a39d43447484f3f63fa7",
+      "archives": 3920,
+      "scored_rows": 34300
+    },
+    "no_tree": {
+      "name": "no_tree_v2",
+      "sha256": "acac64406eee74a8016572407fdd437ebdf9dcdaa98b6e4e243e10c114aaf898",
+      "archives": 1960,
+      "scored_rows": 17150
+    },
+    "blocks": {
+      "name": "blocks_v2",
+      "sha256": "2f7e1884820c576725a236a5f53c495dca7f5821e1fc0bf3784fd30fca92ad46",
+      "archives": 3920,
+      "scored_rows": 34300
+    },
+    "check": {
+      "name": "check_v2",
+      "sha256": "5568ab9a0770aa9d3024ff29ed60ee410b1d019c1230ec8ab9b818cb6ef99e79",
+      "archives": 160,
+      "scored_rows": 1400
+    },
+    "dev": {
+      "name": "dev_lock1",
+      "sha256": "6e45ff4d2c3f4ecea876f41da43eeec94018c696240d7697ca071f2c9ccb5a5a",
+      "archives": 264,
+      "scored_rows": 2310
+    }
+  },
+  "code": {
+    "_rars_reg_card.html": "636ba576ba10157c55fbe839f8e7c563189c0f088a5167c05ca4d758f03e2231",
+    "_rars_reg_data.py": "205aa6e77446f35e6ecbb16e731412e51c645c31089e868d84d3106e0a5ebc36",
+    "_rars_reg_figures.py": "bd335ef9d73d2b1973d322e4ca485492fd0dd4fb3472ca40d33efa24a7831647",
+    "_rars_reg_kernels.py": "3f739240c359fa331eb0f507a187741ff82e9ff7e802f2d9ad5a69f42b370631",
+    "_rars_reg_model.py": "1f701edeeaff848ba16aae5a4cd6484c5572041165e3c4f707b725c144fd7ecf",
+    "_rars_reg_reader.py": "8589aa278785dae3aff594a4967d2bbcc2b481098421ba62a5291412c0231b8b",
+    "_rars_reg_review.py": "e2d5a98eb004b574a854da70b9ac6d0daa119e4e194d7ed0ab6360e3b2638c6f",
+    "_rars_reg_run.py": "dda19ad2240814cfee76cdfd17da68d940bd6cca0140f39bfb3b56ee1c189f34",
+    "_rars_reg_sources.py": "f97cb4f7bcb7db2c2568043de20fc6a65ce132de7b48d6d72ed0ce6000a2ca85",
+    "_rars_reg_tables.py": "ca277566a29e25d242f16f27ae203fb34cffe1abf0ccc1d838373d3094f30d70",
+    "analyze_rars_regression.py": "7aaae2e70d0d520eb1662b2b592bbc7b6f72db02a29aad08d7901abab0692ed1",
+    "audit_rars_regression.py": "e09e2243e2f0bebcc32e370bbc9978971886fc71039944ee42395404cf23f722",
+    "check_rars_reg_overlap.py": "4cd7db83ac47f8df30396be76f0767e3989d116db2a23a7b9adcbac822c68455",
+    "check_rars_reg_precision.py": "24b9077381b3d8a59bb6d0fb7551d7ef098a1b7303bb6fb040a084a385d99acd",
+    "compare_rars_regression.py": "5e741b3790bab1aa51f060c0513ecea10587ed1241c635853dba0f0f1d69190a",
+    "publish_rars_regression.py": "f89616d1ee9866855cef822c9f9dbcbdc8817997bd93e67f56ebcc83d15bf136",
+    "replay_rars_regression.py": "b5a8a54b6aa1c2034a28ab9c725600ff21402a3f1e9b975258c518b1a9175806",
+    "report_rars_reg_reader.py": "5e3a7a7d7d3be0d88c98ccce6b6ff729214a48a4083632198ad0ee3e772c29a0",
+    "report_rars_regression.py": "9c4c7b7e9a1de7376beff1f19d5d70fcef758b8b22b86dc9c560d2f3c1df48b3",
+    "run_rars_reference.py": "45bda6affd81e561893aeec8120f1890257ed28b5ced640ee5070a9e1c103b89",
+    "run_rars_regression.sh": "5ebb5643e8ca435f557a89ab994a7141c78c2f512ccf9dd7c9717341d4ab512d",
+    "study_rars_reg_access.py": "3fb492acafacc1437488a83655720aea27ba2c360f80718df659a7c0f0d619ab",
+    "study_rars_reg_reader.py": "192cd0d1e8ef3900f59d6ed61cc91d6a35b4af057b61b5d0e3cac6d9766307d3",
+    "study_rars_regression.py": "b92e403411e5a19fed761c5aca0d7e07edcb09cc257f569b34966531fd813d89"
+  },
+  "environment": {
+    "python": "3.10.22",
+    "torch": "2.13.0+cu129",
+    "numpy": "2.2.6",
+    "pandas": "2.3.3",
+    "sklearn": "1.7.2",
+    "cuda": "12.9",
+    "gpu": "NVIDIA A800-SXM4-80GB"
+  },
+  "checkpoint": "0db9cb538f114e79026bf08f45f41ad8dd7ad2de2aaca9a5ca8cd3bd9748ae7a",
+  "predictions": {
+    "reference": "2344b36c5a35b92b234f0914d57a34b9a64c9e7340e1d4f2ef276ffb8fa79b40",
+    "main": "ac3f56f05658b2547f68134d9d4ae3d00664ff765a77d406dc79ebe9cf035479",
+    "budget": "fcec5b996aee90a088a77ac1eba04d8b1fe1ef246f5e82f71f5e6cfe630b3506",
+    "access": "b3e02ac162d480628ac84494bcbc239e2fbd7d0f568795cf23286d2d3a58d41d",
+    "reader": "1131084abb3086ef70ea53f89b923f4a7b8f988c3701364d091dbc60cd35e18a"
+  },
+  "evidence": {
+    "rars_regression_evidence.zip": "7f7c0159e61a11e0c5f20df889bb3b609d6f7a4f759fcaf637cb6a22ee14f7a5"
+  },
+  "docs": {
+    "figures/rars_regression_budgets.svg": "fd05c8cac42926e23b6f087027a0923cbeee60d859ee166af51e2bf6e37c06d7",
+    "figures/rars_regression_effects.svg": "a426bd5902d71566838b0285284db9007543635e029a7f0e0306543438bed8e3",
+    "rars_regression/access.csv": "f1abe15e1f4048451a35923d79a7b1356ba43ee79bef5c5cb82880395dcb3db9",
+    "rars_regression/access_pairs.csv": "482be2e2cfbfc31524c0b6c975f533ddf351b95010ded235124bbcfe5f95ce50",
+    "rars_regression/blend_bounds.csv": "08fc41ecdd2651307ccc2453ce7a1ae27292a543acb7df2e2beefc53aee0e76b",
+    "rars_regression/budgets.csv": "65068608a144498a7abb7102ed6ba7cd76b57f50a09774627e3064e9b46dab19",
+    "rars_regression/controls.csv": "916d0187f03c670a50a1f8d568eee85266e72c7ac1ddffee120285a526b4550f",
+    "rars_regression/costs.csv": "23ab775e13cb36fb496be9ab3ca67aa6d1be8d6cf8ab240c362a851eded76118",
+    "rars_regression/losses.csv": "f10a34423e07d66c63b873183d608471ad678bae94a49c7034de62c5830c06cc",
+    "rars_regression/mechanism.csv": "99d849e9a841c5e02f0bff045cceb296b9cfa845a3b23955500f1aa6531d44be",
+    "rars_regression/metrics.csv": "f66d15e0ebb9fe6e319aa5539e7e6571d5038cdae2323f46ba044c518fdeaedf",
+    "rars_regression/native.csv": "46a05316cfbb720e35a61347d327c6e4f04acc72704bf69d04c9a2f2fdf54cda",
+    "rars_regression/other_summary.csv": "9fa2d7e27db4267db84977e144367a598163c0efbb9ba8e4f0b673a7696b264b",
+    "rars_regression/overlap.csv": "2ca15f1eec25fcf3116c1e9da539c538c4c53df125a529746c3ca5205e7f00b3",
+    "rars_regression/paired.csv": "99b4d293abd1ef293c10227b863739ba0feb77bcc4ad324c0827a09fbf449581",
+    "rars_regression/reader_pairs.csv": "0c5c5cd3161463385fd86d883da2668b20735561793fff57a7b21468264d9d30",
+    "rars_regression/readers.csv": "85423daa1c7c1b2fd88a6a7aec990caca7a13c6303019ccbc8da52d280cb23e0",
+    "rars_regression/replay.csv": "0efa35ceecef04d5d0990bac13cc0170c437e6ba8ceee173d77a339826a63208",
+    "rars_regression/seed_summary.csv": "517ee3c1a6d8c99960d1edff44a02d7a6bf2582ea329e1c7aea0bfcfbcab9781",
+    "rars_regression/seeds.csv": "3e257e94fe701b411f27977d8166b911964a5f4e6e6f0041da796f7e755c9c49",
+    "rars_regression/stages.csv": "6da6ed89897f547677701a20e65f59689f6cf3330370ef0f0f441315c5bee289",
+    "rars_regression/unseen.csv": "e0470b954b8e1d6378056ff2355f0228c70ee03e75d8e5a4d180d9b76a767f98",
+    "rars_regression/view_tradeoffs.csv": "6190c3f2a9d4624dacff557ea510daf52040004bfd9d93ae0a4974f727b32b2b",
+    "rars_regression.html": "bf4bfe856d45e08fb9d0970102d0a61a6d0720280475f485a2603532f1632ce2",
+    "rars_regression_summary.csv": "15e572b2d240f596c90ded5fefb3be1c820e699c54312ab4b0f2f52f863dbb4f",
+    "rars_regression_tables.csv": "88cbc19f353b577a4e6ffa593f19c18af824b76e63bc4c3f9bc4397e9720c873"
+  }
+}

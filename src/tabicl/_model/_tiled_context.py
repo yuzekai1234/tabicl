@@ -80,7 +80,7 @@ def tiled_rows(
     Parameters
     ----------
     model : TabICL
-        Frozen native-class model with target-aware non-affine column embeddings.
+        Frozen classification or regression model with target-aware non-affine column embeddings.
     x : Tensor of shape (batch, support + queries, features)
         Preprocessed features for independent contexts.
     y : Tensor of shape (batch, support)
@@ -106,7 +106,7 @@ def tiled_rows(
     """
     col, row = model.col_embedder, model.row_interactor
     reuse = bool(column_cache)
-    if (model.training or not col.target_aware or col.affine or not model.max_classes or precision not in PRECISIONS
+    if (model.training or not col.target_aware or col.affine or precision not in PRECISIONS
             or x.ndim != 3 or y.ndim != 2 or x.size(0) != y.size(0) or y.size(1) > x.size(1)
             or reuse != (y.size(1) == 0) or min(cell_limit, *x.shape) <= 0):
         raise ValueError("Expected native target-aware contexts without affine column scaling")
@@ -125,7 +125,8 @@ def tiled_rows(
     cls = row.num_cls
     tile = max(1, cell_limit // (batch * length))
     with torch.autocast(x.device.type, enabled=precision == "amp"):
-        target = None if reuse else col.y_encoder(y.float()).unsqueeze(1)
+        labels = y.float() if model.max_classes else y.float().unsqueeze(-1)
+        target = None if reuse else col.y_encoder(labels).unsqueeze(1)
     # The row block overwrites the reserved CLS slots. Computing column
     # embeddings for those dummy columns would have no effect on a real row.
     output = None

@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="528" viewBox="0 0 1120 528" role="img" aria-labelledby="title info" xml:lang="zh-CN">
+<title id="title">保留比例与计算量的关系</title><desc id="info">单视图，按训练标签分层。纵轴只计逐表 RMSE 落后 Full 的部分。</desc>
+<style>text{font-family:Arial,"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}</style>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="30.00" y="40.00" font-size="24" text-anchor="start" fill="#132c3b" font-weight="700">保留比例与计算量的关系</text>
+<text x="30.00" y="69.00" font-size="15" text-anchor="start" fill="#495f6e" font-weight="400">单视图，按训练标签分层。纵轴只计逐表 RMSE 落后 Full 的部分。</text>
+<circle cx="732.00" cy="37.00" r="5.00" fill="#006e64"/>
+<text x="745.00" y="42.00" font-size="15" text-anchor="start" fill="#132c3b" font-weight="400">RARS</text>
+<rect x="831.00" y="32.00" width="10.00" height="10.00" fill="#b45119"/>
+<text x="849.00" y="42.00" font-size="15" text-anchor="start" fill="#132c3b" font-weight="400">直接截断</text>
+<circle cx="970.00" cy="37.00" r="4.00" fill="#132c3b"/>
+<text x="982.00" y="42.00" font-size="15" text-anchor="start" fill="#132c3b" font-weight="400">Full</text>
+<text x="30.00" y="98.00" font-size="14" text-anchor="start" fill="#495f6e" font-weight="400">相对 Full 的平均落后量（%，越低越好）</text>
+<text x="72.00" y="133.00" font-size="18" text-anchor="start" fill="#132c3b" font-weight="700">TabArena</text>
+<line x1="72.00" y1="397.00" x2="524.00" y2="397.00" stroke="#d7e0e4" stroke-width="1.0"/>
+<text x="62.00" y="402.00" font-size="14" text-anchor="end" fill="#495f6e" font-weight="400">0</text>
+<line x1="72.00" y1="352.60" x2="524.00" y2="352.60" stroke="#d7e0e4" stroke-width="1.0"/>
+<text x="62.00" y="357.60" font-size="14" text-anchor="end" fill="#495f6e" font-weight="400">5</text>
+<line x1="72.00" y1="308.20" x2="524.00" y2="308.20" stroke="#d7e0e4" stroke-width="1.0"/>
+<text x="62.00" y="313.20" font-size="14" text-anchor="end" fill="#495f6e" font-weight="400">10</text>
+<line x1="72.00" y1="263.80" x2="524.00" y2="263.80" stroke="#d7e0e4" stroke-width="1.0"/>
+<text x="62.00" y="268.80" font-size="14" text-anchor="end" fill="#495f6e" font-weight="400">15</text>
+<line x1="72.00" y1="219.40" x2="524.00" y2="219.40" stroke="#d7e0e4" stroke-width="1.0"/>
+<text x="62.00" y="224.40" font-size="14" text-anchor="end" fill="#495f6e" font-weight="400">20</text>
+<line x1="72.00" y1="175.00" x2="524.00" y2="175.00" stroke="#d7e0e4" stroke-width="1.0"/>
+<text x="62.00" y="180.00" font-size="14" text-anchor="end" fill="#495f6e" font-weight="400">25</text>
+<line x1="72.00" y1="397.00" x2="72.00" y2="402.00" stroke="#495f6e" stroke-width="1.0"/>
+<text x="72.00" y="421.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">5</text>
+<line x1="173.36" y1="397.00" x2="173.36" y2="402.00" stroke="#495f6e" stroke-width="1.0"/>
+<text x="173.36" y="421.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">10</text>
+<line x1="274.72" y1="397.00" x2="274.72" y2="402.00" stroke="#495f6e" stroke-width="1.0"/>
+<text x="274.72" y="421.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">20</text>
+<line x1="376.07" y1="397.00" x2="376.07" y2="402.00" stroke="#495f6e" stroke-width="1.0"/>
+<text x="376.07" y="421.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">40</text>
+<line x1="510.06" y1="397.00" x2="510.06" y2="402.00" stroke="#495f6e" stroke-width="1.0"/>
+<text x="510.06" y="421.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">100</text>
+<line x1="197.62" y1="217.74" x2="270.43" y2="271.22" stroke="#b45119" stroke-width="2.5"/>
+<line x1="270.43" y1="271.22" x2="374.69" y2="325.05" stroke="#b45119" stroke-width="2.5"/>
+<rect x="192.12" y="212.24" width="11.00" height="11.00" fill="#b45119"/>
+<rect x="264.93" y="265.72" width="11.00" height="11.00" fill="#b45119"/>
+<rect x="369.19" y="319.55" width="11.00" height="11.00" fill="#b45119"/>
+<text x="202.33" y="161.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">12.5%</text>
+<text x="273.44" y="161.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">25%</text>
+<text x="376.23" y="161.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">50%</text>
+<line x1="202.33" y1="347.59" x2="273.44" y2="355.28" stroke="#006e64" stroke-width="2.5"/>
+<line x1="273.44" y1="355.28" x2="376.23" y2="364.98" stroke="#006e64" stroke-width="2.5"/>
+<circle cx="202.33" cy="347.59" r="5.50" fill="#006e64"/>
+<circle cx="273.44" cy="355.28" r="5.50" fill="#006e64"/>
+<circle cx="376.23" cy="364.98" r="5.50" fill="#006e64"/>
+<circle cx="510.06" cy="397.00" r="4.50" fill="#132c3b"/>
+<text x="617.00" y="133.00" font-size="18" text-anchor="start" fill="#132c3b" font-weight="700">TALENT</text>
+<line x1="617.00" y1="397.00" x2="1069.00" y2="397.00" stroke="#d7e0e4" stroke-width="1.0"/>
+<text x="607.00" y="402.00" font-size="14" text-anchor="end" fill="#495f6e" font-weight="400">0</text>
+<line x1="617.00" y1="352.60" x2="1069.00" y2="352.60" stroke="#d7e0e4" stroke-width="1.0"/>
+<text x="607.00" y="357.60" font-size="14" text-anchor="end" fill="#495f6e" font-weight="400">5</text>
+<line x1="617.00" y1="308.20" x2="1069.00" y2="308.20" stroke="#d7e0e4" stroke-width="1.0"/>
+<text x="607.00" y="313.20" font-size="14" text-anchor="end" fill="#495f6e" font-weight="400">10</text>
+<line x1="617.00" y1="263.80" x2="1069.00" y2="263.80" stroke="#d7e0e4" stroke-width="1.0"/>
+<text x="607.00" y="268.80" font-size="14" text-anchor="end" fill="#495f6e" font-weight="400">15</text>
+<line x1="617.00" y1="219.40" x2="1069.00" y2="219.40" stroke="#d7e0e4" stroke-width="1.0"/>
+<text x="607.00" y="224.40" font-size="14" text-anchor="end" fill="#495f6e" font-weight="400">20</text>
+<line x1="617.00" y1="175.00" x2="1069.00" y2="175.00" stroke="#d7e0e4" stroke-width="1.0"/>
+<text x="607.00" y="180.00" font-size="14" text-anchor="end" fill="#495f6e" font-weight="400">25</text>
+<line x1="617.00" y1="397.00" x2="617.00" y2="402.00" stroke="#495f6e" stroke-width="1.0"/>
+<text x="617.00" y="421.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">5</text>
+<line x1="718.36" y1="397.00" x2="718.36" y2="402.00" stroke="#495f6e" stroke-width="1.0"/>
+<text x="718.36" y="421.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">10</text>
+<line x1="819.72" y1="397.00" x2="819.72" y2="402.00" stroke="#495f6e" stroke-width="1.0"/>
+<text x="819.72" y="421.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">20</text>
+<line x1="921.07" y1="397.00" x2="921.07" y2="402.00" stroke="#495f6e" stroke-width="1.0"/>
+<text x="921.07" y="421.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">40</text>
+<line x1="1055.06" y1="397.00" x2="1055.06" y2="402.00" stroke="#495f6e" stroke-width="1.0"/>
+<text x="1055.06" y="421.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">100</text>
+<line x1="691.85" y1="227.70" x2="782.11" y2="284.93" stroke="#b45119" stroke-width="2.5"/>
+<line x1="782.11" y1="284.93" x2="904.33" y2="334.42" stroke="#b45119" stroke-width="2.5"/>
+<rect x="686.35" y="222.20" width="11.00" height="11.00" fill="#b45119"/>
+<rect x="776.61" y="279.43" width="11.00" height="11.00" fill="#b45119"/>
+<rect x="898.83" y="328.92" width="11.00" height="11.00" fill="#b45119"/>
+<text x="698.60" y="161.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">12.5%</text>
+<text x="786.05" y="161.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">25%</text>
+<text x="906.19" y="161.00" font-size="14" text-anchor="middle" fill="#495f6e" font-weight="400">50%</text>
+<line x1="698.60" y1="350.19" x2="786.05" y2="361.95" stroke="#006e64" stroke-width="2.5"/>
+<line x1="786.05" y1="361.95" x2="906.19" y2="369.94" stroke="#006e64" stroke-width="2.5"/>
+<circle cx="698.60" cy="350.19" r="5.50" fill="#006e64"/>
+<circle cx="786.05" cy="361.95" r="5.50" fill="#006e64"/>
+<circle cx="906.19" cy="369.94" r="5.50" fill="#006e64"/>
+<circle cx="1055.06" cy="397.00" r="4.50" fill="#132c3b"/>
+<text x="560.00" y="461.00" font-size="15" text-anchor="middle" fill="#495f6e" font-weight="400">占 Full 总矩阵 FLOPs 的比例（%，对数轴）</text>
+<text x="30.00" y="504.00" font-size="14" text-anchor="start" fill="#495f6e" font-weight="400">图上方数字为训练行保留比例。各预算在自己的入选行上配对比较。超越 Full 的表记零，不抵销其他表的损失。</text>
+</svg>
