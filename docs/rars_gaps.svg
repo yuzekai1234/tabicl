@@ -1,0 +1,1005 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 520">
+<rect width="1160" height="520" fill="#fff"/>
+<style>text{font:13px sans-serif;fill:#475569}.suite{font:bold 18px sans-serif;fill:#132e47}</style>
+<text class="suite" x="54" y="32">Accuracy relative to full TabICLv2 (pp)</text>
+<circle cx="540" cy="27" r="4" fill="#9daab9"/><text x="550" y="32">Previous RARS</text>
+<circle cx="700" cy="27" r="4" fill="#176cbb"/><text x="710" y="32">New · binary</text>
+<circle cx="850" cy="27" r="4" fill="#049783"/><text x="860" y="32">New · 3–10</text>
+<circle cx="990" cy="27" r="4" fill="#d34c32"/><text x="1000" y="32">New · >10 classes</text>
+<text class="suite" x="55" y="78">TabArena · 38</text>
+<path d="M55 427.4375h480" stroke="#e0e6ed"/>
+<text text-anchor="end" x="46" y="431.4375">-15</text>
+<path d="M55 374.625h480" stroke="#e0e6ed"/>
+<text text-anchor="end" x="46" y="378.625">-10</text>
+<path d="M55 321.8125h480" stroke="#e0e6ed"/>
+<text text-anchor="end" x="46" y="325.8125">-5</text>
+<path d="M55 269.0h480" stroke="#506075"/>
+<text text-anchor="end" x="46" y="273.0">0</text>
+<path d="M55 216.1875h480" stroke="#e0e6ed"/>
+<text text-anchor="end" x="46" y="220.1875">5</text>
+<path d="M55 163.375h480" stroke="#e0e6ed"/>
+<text text-anchor="end" x="46" y="167.375">10</text>
+<path d="M55 110.5625h480" stroke="#e0e6ed"/>
+<text text-anchor="end" x="46" y="114.5625">15</text>
+<text text-anchor="middle" x="108.15022299307002" y="459">500</text>
+<text text-anchor="middle" x="215.18311034026334" y="459">2k</text>
+<text text-anchor="middle" x="322.21599768745665" y="459">8k</text>
+<text text-anchor="middle" x="429.24888503464996" y="459">32k</text>
+<text text-anchor="middle" x="517.2222222222222" y="459">100k</text>
+<path d="M377.56354476368654 100v338" stroke="#96a4b2" stroke-dasharray="4 5"/>
+<text x="382.56354476368654" y="114">N ≥ 16,384</text>
+<g><title>APSFailure | -0.08 → -0.04 pp</title>
+<path d="M464.73 269.85V269.38" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="464.73" cy="269.85" r="2.4" fill="#9daab9"/>
+<circle cx="464.73" cy="269.38" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Amazon_employee_access | -0.08 → -0.03 pp</title>
+<path d="M399.78 269.84V269.36" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="399.78" cy="269.84" r="2.4" fill="#9daab9"/>
+<circle cx="399.78" cy="269.36" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Bank_Customer_Churn | -0.41 → -0.36 pp</title>
+<path d="M308.14 273.28V272.80" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="308.14" cy="273.28" r="2.4" fill="#9daab9"/>
+<circle cx="308.14" cy="272.80" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Bioresponse | -0.92 → +0.36 pp</title>
+<path d="M232.43 278.71V265.21" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="232.43" cy="278.71" r="2.4" fill="#9daab9"/>
+<circle cx="232.43" cy="265.21" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Diabetes130US | -0.01 → -0.01 pp</title>
+<path d="M460.04 269.07V269.09" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="460.04" cy="269.07" r="2.4" fill="#9daab9"/>
+<circle cx="460.04" cy="269.09" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>E-CommereShippingData | +0.00 → -0.27 pp</title>
+<path d="M315.49 268.98V271.80" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="315.49" cy="268.98" r="2.4" fill="#9daab9"/>
+<circle cx="315.49" cy="271.80" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Fitness_Club | -0.31 → -0.47 pp</title>
+<path d="M161.67 272.29V274.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="161.67" cy="272.29" r="2.4" fill="#9daab9"/>
+<circle cx="161.67" cy="274.00" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>GiveMeSomeCredit | +0.01 → +0.02 pp</title>
+<path d="M517.22 268.94V268.75" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="517.22" cy="268.94" r="2.4" fill="#9daab9"/>
+<circle cx="517.22" cy="268.75" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>HR_Analytics_Job_Change_of_Data_Scientists | -0.12 → -0.20 pp</title>
+<path d="M358.33 270.28V271.14" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="358.33" cy="270.28" r="2.4" fill="#9daab9"/>
+<circle cx="358.33" cy="271.14" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Is-this-a-good-customer | -0.04 → +0.05 pp</title>
+<path d="M172.37 269.45V268.51" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="172.37" cy="269.45" r="2.4" fill="#9daab9"/>
+<circle cx="172.37" cy="268.51" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Marketing_Campaign | -0.69 → -0.37 pp</title>
+<path d="M192.63 276.29V272.90" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="192.63" cy="276.29" r="2.4" fill="#9daab9"/>
+<circle cx="192.63" cy="272.90" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>NATICUSdroid | -0.52 → -0.38 pp</title>
+<path d="M285.84 274.45V272.99" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="285.84" cy="274.45" r="2.4" fill="#9daab9"/>
+<circle cx="285.84" cy="272.99" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>bank-marketing | -0.01 → +0.03 pp</title>
+<path d="M424.63 269.14V268.70" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="424.63" cy="269.14" r="2.4" fill="#9daab9"/>
+<circle cx="424.63" cy="268.70" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>coil2000_insurance_policies | -0.00 → +0.01 pp</title>
+<path d="M306.75 269.05V268.89" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="306.75" cy="269.05" r="2.4" fill="#9daab9"/>
+<circle cx="306.75" cy="268.89" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>churn | -1.09 → -0.88 pp</title>
+<path d="M254.62 280.47V278.31" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="254.62" cy="280.47" r="2.4" fill="#9daab9"/>
+<circle cx="254.62" cy="278.31" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>blood-transfusion-service-center | -1.03 → -1.06 pp</title>
+<path d="M107.94 279.87V280.16" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="107.94" cy="279.87" r="2.4" fill="#9daab9"/>
+<circle cx="107.94" cy="280.16" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>heloc | -0.45 → -0.28 pp</title>
+<path d="M311.60 273.71V271.92" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="311.60" cy="273.71" r="2.4" fill="#9daab9"/>
+<circle cx="311.60" cy="271.92" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>in_vehicle_coupon_recommendation | -2.31 → -1.63 pp</title>
+<path d="M326.50 293.35V286.20" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="326.50" cy="293.35" r="2.4" fill="#9daab9"/>
+<circle cx="326.50" cy="286.20" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>jm1 | -0.90 → -0.83 pp</title>
+<path d="M314.69 278.55V277.72" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="314.69" cy="278.55" r="2.4" fill="#9daab9"/>
+<circle cx="314.69" cy="277.72" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>credit-g | -1.36 → -0.61 pp</title>
+<path d="M130.36 283.36V275.44" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="130.36" cy="283.36" r="2.4" fill="#9daab9"/>
+<circle cx="130.36" cy="275.44" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>credit_card_clients_default | -0.06 → +0.00 pp</title>
+<path d="M392.96 269.59V268.99" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="392.96" cy="269.59" r="2.4" fill="#9daab9"/>
+<circle cx="392.96" cy="268.99" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>customer_satisfaction_in_airline | -0.38 → -0.30 pp</title>
+<path d="M506.10 273.06V272.18" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="506.10" cy="273.06" r="2.4" fill="#9daab9"/>
+<circle cx="506.10" cy="272.18" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>diabetes | -0.56 → +0.16 pp</title>
+<path d="M109.98 274.91V267.30" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="109.98" cy="274.91" r="2.4" fill="#9daab9"/>
+<circle cx="109.98" cy="267.30" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>hazelnut-spread-contaminant-detection | -3.43 → -2.85 pp</title>
+<path d="M197.95 305.28V299.07" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="197.95" cy="305.28" r="2.4" fill="#9daab9"/>
+<circle cx="197.95" cy="299.07" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>polish_companies_bankruptcy | -0.76 → -0.65 pp</title>
+<path d="M267.53 277.05V275.87" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="267.53" cy="277.05" r="2.4" fill="#9daab9"/>
+<circle cx="267.53" cy="275.87" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>online_shoppers_intention | -0.31 → -0.22 pp</title>
+<path d="M324.31 272.32V271.30" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="324.31" cy="272.32" r="2.4" fill="#9daab9"/>
+<circle cx="324.31" cy="271.30" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>kddcup09_appetency | +0.00 → +0.00 pp</title>
+<path d="M432.40 269.00V269.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="432.40" cy="269.00" r="2.4" fill="#9daab9"/>
+<circle cx="432.40" cy="269.00" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>qsar-biodeg | -1.86 → -0.64 pp</title>
+<path d="M134.42 288.61V275.75" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="134.42" cy="288.61" r="2.4" fill="#9daab9"/>
+<circle cx="134.42" cy="275.75" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>seismic-bumps | -0.07 → -0.05 pp</title>
+<path d="M203.66 269.79V269.56" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="203.66" cy="269.79" r="2.4" fill="#9daab9"/>
+<circle cx="203.66" cy="269.56" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>taiwanese_bankruptcy_prediction | -0.09 → -0.12 pp</title>
+<path d="M278.58 269.90V270.26" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="278.58" cy="269.90" r="2.4" fill="#9daab9"/>
+<circle cx="278.58" cy="270.26" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>hiva_agnostic | +0.04 → +0.04 pp</title>
+<path d="M234.34 268.59V268.58" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="234.34" cy="268.59" r="2.4" fill="#9daab9"/>
+<circle cx="234.34" cy="268.58" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>SDSS17 | +0.19 → +0.17 pp</title>
+<path d="M466.79 267.01V267.21" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="466.79" cy="267.01" r="2.4" fill="#9daab9"/>
+<circle cx="466.79" cy="267.21" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>students_dropout_and_academic_success | -1.03 → -0.60 pp</title>
+<path d="M245.17 279.86V275.36" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="245.17" cy="279.86" r="2.4" fill="#9daab9"/>
+<circle cx="245.17" cy="275.36" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>website_phishing | -1.94 → -1.49 pp</title>
+<path d="M153.70 289.53V284.77" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="153.70" cy="289.53" r="2.4" fill="#9daab9"/>
+<circle cx="153.70" cy="284.77" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>maternal_health_risk | -6.73 → -2.37 pp</title>
+<path d="M131.43 340.11V294.03" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="131.43" cy="340.11" r="2.4" fill="#9daab9"/>
+<circle cx="131.43" cy="294.03" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>splice | -0.21 → -0.31 pp</title>
+<path d="M219.92 271.24V272.29" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="219.92" cy="271.24" r="2.4" fill="#9daab9"/>
+<circle cx="219.92" cy="272.29" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>anneal | -1.36 → -0.73 pp</title>
+<path d="M122.06 283.35V276.72" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="122.06" cy="283.35" r="2.4" fill="#9daab9"/>
+<circle cx="122.06" cy="276.72" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>MIC | -0.23 → -0.10 pp</title>
+<path d="M171.28 271.38V270.08" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="171.28" cy="271.38" r="2.4" fill="#9daab9"/>
+<circle cx="171.28" cy="270.08" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<text class="suite" x="630" y="78">TALENT · 200</text>
+<path d="M630 427.4375h480" stroke="#e0e6ed"/>
+<text text-anchor="end" x="621" y="431.4375">-15</text>
+<path d="M630 374.625h480" stroke="#e0e6ed"/>
+<text text-anchor="end" x="621" y="378.625">-10</text>
+<path d="M630 321.8125h480" stroke="#e0e6ed"/>
+<text text-anchor="end" x="621" y="325.8125">-5</text>
+<path d="M630 269.0h480" stroke="#506075"/>
+<text text-anchor="end" x="621" y="273.0">0</text>
+<path d="M630 216.1875h480" stroke="#e0e6ed"/>
+<text text-anchor="end" x="621" y="220.1875">5</text>
+<path d="M630 163.375h480" stroke="#e0e6ed"/>
+<text text-anchor="end" x="621" y="167.375">10</text>
+<path d="M630 110.5625h480" stroke="#e0e6ed"/>
+<text text-anchor="end" x="621" y="114.5625">15</text>
+<text text-anchor="middle" x="683.15022299307" y="459">500</text>
+<text text-anchor="middle" x="790.1831103402633" y="459">2k</text>
+<text text-anchor="middle" x="897.2159976874566" y="459">8k</text>
+<text text-anchor="middle" x="1004.2488850346499" y="459">32k</text>
+<text text-anchor="middle" x="1092.2222222222222" y="459">100k</text>
+<path d="M952.5635447636865 100v338" stroke="#96a4b2" stroke-dasharray="4 5"/>
+<text x="957.5635447636865" y="114">N ≥ 16,384</text>
+<g><title>Amazon_employee_access | -0.22 → -0.22 pp</title>
+<path d="M971.62 271.36V271.31" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="971.62" cy="271.36" r="2.4" fill="#9daab9"/>
+<circle cx="971.62" cy="271.31" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>BNG(breast-w) | -0.11 → -0.10 pp</title>
+<path d="M985.78 270.16V270.07" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="985.78" cy="270.16" r="2.4" fill="#9daab9"/>
+<circle cx="985.78" cy="270.07" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Bank_Customer_Churn_Dataset | -0.02 → -0.32 pp</title>
+<path d="M879.99 269.18V272.34" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="879.99" cy="269.18" r="2.4" fill="#9daab9"/>
+<circle cx="879.99" cy="272.34" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>BNG(tic-tac-toe) | -0.58 → -0.32 pp</title>
+<path d="M985.78 275.17V272.40" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="985.78" cy="275.17" r="2.4" fill="#9daab9"/>
+<circle cx="985.78" cy="272.40" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Basketball_c | -2.11 → -1.49 pp</title>
+<path d="M724.75 291.33V284.76" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="724.75" cy="291.33" r="2.4" fill="#9daab9"/>
+<circle cx="724.75" cy="284.76" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Click_prediction_small | +0.03 → +0.01 pp</title>
+<path d="M986.92 268.65V268.87" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="986.92" cy="268.65" r="2.4" fill="#9daab9"/>
+<circle cx="986.92" cy="268.87" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Cardiovascular-Disease-dataset | +0.03 → -0.02 pp</title>
+<path d="M1030.23 268.65V269.25" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1030.23" cy="268.65" r="2.4" fill="#9daab9"/>
+<circle cx="1030.23" cy="269.25" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>California-Housing-Classification | -0.76 → -0.67 pp</title>
+<path d="M935.93 277.02V276.08" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="935.93" cy="277.02" r="2.4" fill="#9daab9"/>
+<circle cx="935.93" cy="276.08" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Contaminant-detection-in-packaged-cocoa-hazelnut-spread-jars-using-Microwaves-Sensing-and-Machine-Learning-10.5GHz(Urbinati) | -4.24 → -3.89 pp</title>
+<path d="M769.80 313.74V310.08" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="769.80" cy="313.74" r="2.4" fill="#9daab9"/>
+<circle cx="769.80" cy="310.08" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Contaminant-detection-in-packaged-cocoa-hazelnut-spread-jars-using-Microwaves-Sensing-and-Machine-Learning-11.0GHz(Urbinati) | -3.75 → -4.24 pp</title>
+<path d="M769.80 308.61V313.74" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="769.80" cy="308.61" r="2.4" fill="#9daab9"/>
+<circle cx="769.80" cy="313.74" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Contaminant-detection-in-packaged-cocoa-hazelnut-spread-jars-using-Microwaves-Sensing-and-Machine-Learning-9.0GHz(Urbinati) | -3.47 → -2.78 pp</title>
+<path d="M769.80 305.68V298.34" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="769.80" cy="305.68" r="2.4" fill="#9daab9"/>
+<circle cx="769.80" cy="298.34" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Contaminant-detection-in-packaged-cocoa-hazelnut-spread-jars-using-Microwaves-Sensing-and-Machine-Learning-10.0GHz(Urbinati) | -4.31 → -3.12 pp</title>
+<path d="M769.80 314.48V302.01" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="769.80" cy="314.48" r="2.4" fill="#9daab9"/>
+<circle cx="769.80" cy="302.01" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Contaminant-detection-in-packaged-cocoa-hazelnut-spread-jars-using-Microwaves-Sensing-and-Machine-Learning-9.5GHz(Urbinati) | -4.37 → -3.82 pp</title>
+<path d="M769.80 315.21V309.34" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="769.80" cy="315.21" r="2.4" fill="#9daab9"/>
+<circle cx="769.80" cy="309.34" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>E-CommereShippingData | +0.23 → +0.08 pp</title>
+<path d="M887.34 266.60V268.20" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="887.34" cy="266.60" r="2.4" fill="#9daab9"/>
+<circle cx="887.34" cy="268.20" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Diabetic_Retinopathy_Debrecen | -4.62 → -2.02 pp</title>
+<path d="M713.00 317.77V290.34" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="713.00" cy="317.77" r="2.4" fill="#9daab9"/>
+<circle cx="713.00" cy="290.34" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Customer_Personality_Analysis | -0.15 → -0.22 pp</title>
+<path d="M764.44 270.57V271.36" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="764.44" cy="270.57" r="2.4" fill="#9daab9"/>
+<circle cx="764.44" cy="271.36" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>FOREX_audusd-hour-High | +0.59 → +0.33 pp</title>
+<path d="M994.07 262.77V265.47" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="994.07" cy="262.77" r="2.4" fill="#9daab9"/>
+<circle cx="994.07" cy="265.47" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>FOREX_audjpy-day-High | -1.00 → -1.27 pp</title>
+<path d="M748.92 279.55V282.43" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="748.92" cy="279.55" r="2.4" fill="#9daab9"/>
+<circle cx="748.92" cy="282.43" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>FOREX_audjpy-hour-High | -0.03 → +0.34 pp</title>
+<path d="M994.07 269.36V265.42" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="994.07" cy="269.36" r="2.4" fill="#9daab9"/>
+<circle cx="994.07" cy="265.42" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Employee | -0.79 → +0.04 pp</title>
+<path d="M820.89 277.32V268.62" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="820.89" cy="277.32" r="2.4" fill="#9daab9"/>
+<circle cx="820.89" cy="268.62" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>FOREX_audcad-day-High | +0.45 → +0.36 pp</title>
+<path d="M748.99 264.20V265.16" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="748.99" cy="264.20" r="2.4" fill="#9daab9"/>
+<circle cx="748.99" cy="265.16" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>FICO-HELOC-cleaned | -0.29 → -0.49 pp</title>
+<path d="M878.97 272.03V274.17" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="878.97" cy="272.03" r="2.4" fill="#9daab9"/>
+<circle cx="878.97" cy="274.17" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>FOREX_audcad-hour-High | +0.38 → +0.10 pp</title>
+<path d="M994.07 265.02V267.92" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="994.07" cy="265.02" r="2.4" fill="#9daab9"/>
+<circle cx="994.07" cy="267.92" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>FOREX_audchf-day-High | +2.18 → +1.09 pp</title>
+<path d="M748.92 245.98V257.49" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="748.92" cy="245.98" r="2.4" fill="#9daab9"/>
+<circle cx="748.92" cy="257.49" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>FOREX_cadjpy-hour-High | +0.11 → +0.07 pp</title>
+<path d="M994.07 267.79V268.24" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="994.07" cy="267.79" r="2.4" fill="#9daab9"/>
+<circle cx="994.07" cy="268.24" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>FOREX_cadjpy-day-High | -0.27 → +0.00 pp</title>
+<path d="M748.99 271.88V269.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="748.99" cy="271.88" r="2.4" fill="#9daab9"/>
+<circle cx="748.99" cy="269.00" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>FOREX_audsgd-hour-High | +3.38 → +3.96 pp</title>
+<path d="M994.07 233.29V227.18" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="994.07" cy="233.29" r="2.4" fill="#9daab9"/>
+<circle cx="994.07" cy="227.18" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>INNHotelsGroup | -0.45 → -0.34 pp</title>
+<path d="M979.47 273.80V272.54" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="979.47" cy="273.80" r="2.4" fill="#9daab9"/>
+<circle cx="979.47" cy="272.54" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>HR_Analytics_Job_Change_of_Data_Scientists | +0.16 → +0.05 pp</title>
+<path d="M930.18 267.35V268.45" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="930.18" cy="267.35" r="2.4" fill="#9daab9"/>
+<circle cx="930.18" cy="268.45" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>GAMETES_Heterogeneity_20atts_1600_Het_0.4_0.2_50_EDM-2_001 | -2.19 → -0.31 pp</title>
+<path d="M738.50 292.11V272.30" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="738.50" cy="292.11" r="2.4" fill="#9daab9"/>
+<circle cx="738.50" cy="272.30" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>GAMETES_Epistasis_2-Way_20atts_0.1H_EDM-1_1 | -1.67 → -2.29 pp</title>
+<path d="M738.50 286.60V293.21" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="738.50" cy="286.60" r="2.4" fill="#9daab9"/>
+<circle cx="738.50" cy="293.21" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Fitness_Club_c | -1.22 → -0.89 pp</title>
+<path d="M733.51 281.91V278.39" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="733.51" cy="281.91" r="2.4" fill="#9daab9"/>
+<circle cx="733.51" cy="278.39" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Telecom_Churn_Dataset | -0.90 → +0.20 pp</title>
+<path d="M795.12 278.50V266.89" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="795.12" cy="278.50" r="2.4" fill="#9daab9"/>
+<circle cx="795.12" cy="266.89" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>PizzaCutter3 | +0.00 → +0.48 pp</title>
+<path d="M705.40 269.00V263.95" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="705.40" cy="269.00" r="2.4" fill="#9daab9"/>
+<circle cx="705.40" cy="263.95" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Pumpkin_Seeds | -1.40 → -0.73 pp</title>
+<path d="M772.95 283.79V276.75" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="772.95" cy="283.79" r="2.4" fill="#9daab9"/>
+<circle cx="772.95" cy="276.75" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>QSAR_biodegradation | -2.53 → -0.32 pp</title>
+<path d="M706.21 295.70V272.34" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="706.21" cy="295.70" r="2.4" fill="#9daab9"/>
+<circle cx="706.21" cy="272.34" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>PhishingWebsites | -0.74 → -0.42 pp</title>
+<path d="M887.73 276.80V273.46" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="887.73" cy="276.80" r="2.4" fill="#9daab9"/>
+<circle cx="887.73" cy="273.46" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Heart-Disease-Dataset-(Comprehensive) | -4.62 → -1.68 pp</title>
+<path d="M715.58 317.82V286.75" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="715.58" cy="317.82" r="2.4" fill="#9daab9"/>
+<circle cx="715.58" cy="286.75" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Intersectional-Bias-Assessment | -0.26 → -0.09 pp</title>
+<path d="M887.35 271.72V269.96" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="887.35" cy="271.72" r="2.4" fill="#9daab9"/>
+<circle cx="887.35" cy="269.96" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Insurance | +0.00 → +0.00 pp</title>
+<path d="M946.11 269.00V269.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="946.11" cy="269.00" r="2.4" fill="#9daab9"/>
+<circle cx="946.11" cy="269.00" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Long | -0.52 → +0.00 pp</title>
+<path d="M817.91 274.50V269.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="817.91" cy="274.50" r="2.4" fill="#9daab9"/>
+<circle cx="817.91" cy="269.00" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>KDDCup09_upselling | -0.65 → -0.19 pp</title>
+<path d="M828.40 275.86V271.06" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="828.40" cy="275.86" r="2.4" fill="#9daab9"/>
+<circle cx="828.40" cy="271.06" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Is-this-a-good-customer | +0.19 → +0.19 pp</title>
+<path d="M744.17 266.96V266.96" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="744.17" cy="266.96" r="2.4" fill="#9daab9"/>
+<circle cx="744.17" cy="266.96" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>KDD | -0.93 → -0.40 pp</title>
+<path d="M826.95 278.79V273.20" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="826.95" cy="278.79" r="2.4" fill="#9daab9"/>
+<circle cx="826.95" cy="273.20" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>National_Health_and_Nutrition_Health_Survey | +0.15 → +0.73 pp</title>
+<path d="M765.73 267.46V261.28" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="765.73" cy="267.46" r="2.4" fill="#9daab9"/>
+<circle cx="765.73" cy="261.28" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Marketing_Campaign | -1.26 → -1.12 pp</title>
+<path d="M764.44 282.36V280.79" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="764.44" cy="282.36" r="2.4" fill="#9daab9"/>
+<circle cx="764.44" cy="280.79" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>MagicTelescope | -0.40 → -0.20 pp</title>
+<path d="M929.62 273.26V271.13" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="929.62" cy="273.26" r="2.4" fill="#9daab9"/>
+<circle cx="929.62" cy="271.13" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>MIC | -0.51 → -0.81 pp</title>
+<path d="M740.80 274.33V277.54" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="740.80" cy="274.33" r="2.4" fill="#9daab9"/>
+<circle cx="740.80" cy="277.54" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Shipping | +0.02 → -1.45 pp</title>
+<path d="M887.34 268.84V284.36" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="887.34" cy="268.84" r="2.4" fill="#9daab9"/>
+<circle cx="887.34" cy="284.36" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Performance-Prediction | -3.36 → -1.49 pp</title>
+<path d="M724.75 304.47V284.76" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="724.75" cy="304.47" r="2.4" fill="#9daab9"/>
+<circle cx="724.75" cy="284.76" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>PieChart3 | -0.62 → +0.93 pp</title>
+<path d="M707.79 275.52V259.22" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="707.79" cy="275.52" r="2.4" fill="#9daab9"/>
+<circle cx="707.79" cy="259.22" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Pima_Indians_Diabetes_Database | +0.22 → +0.22 pp</title>
+<path d="M681.75 266.71V266.71" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="681.75" cy="266.71" r="2.4" fill="#9daab9"/>
+<circle cx="681.75" cy="266.71" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>credit | -0.36 → -0.41 pp</title>
+<path d="M919.64 272.79V273.32" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="919.64" cy="272.79" r="2.4" fill="#9daab9"/>
+<circle cx="919.64" cy="273.32" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>credit-g | -1.50 → +0.67 pp</title>
+<path d="M702.21 284.84V261.96" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="702.21" cy="284.84" r="2.4" fill="#9daab9"/>
+<circle cx="702.21" cy="261.96" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>compass | +1.04 → +0.55 pp</title>
+<path d="M919.32 258.00V263.18" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="919.32" cy="258.00" r="2.4" fill="#9daab9"/>
+<circle cx="919.32" cy="263.18" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>airlines_seed_0_nrows_2000_nclasses_10_ncols_100_stratify_True | -0.50 → +0.00 pp</title>
+<path d="M755.73 274.28V269.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="755.73" cy="274.28" r="2.4" fill="#9daab9"/>
+<circle cx="755.73" cy="269.00" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>ada_agnostic | -0.95 → -0.73 pp</title>
+<path d="M819.37 279.03V276.71" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="819.37" cy="279.03" r="2.4" fill="#9daab9"/>
+<circle cx="819.37" cy="276.71" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>ada_prior | -1.64 → -0.11 pp</title>
+<path d="M819.37 286.35V270.16" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="819.37" cy="286.35" r="2.4" fill="#9daab9"/>
+<circle cx="819.37" cy="270.16" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>adult | +0.34 → +0.11 pp</title>
+<path d="M988.36 265.45V267.79" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="988.36" cy="265.45" r="2.4" fill="#9daab9"/>
+<circle cx="988.36" cy="267.79" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>ada | -0.92 → -0.40 pp</title>
+<path d="M812.00 278.76V273.24" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="812.00" cy="278.76" r="2.4" fill="#9daab9"/>
+<circle cx="812.00" cy="273.24" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Wilt | -0.17 → -0.10 pp</title>
+<path d="M823.62 270.82V270.09" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="823.62" cy="270.82" r="2.4" fill="#9daab9"/>
+<circle cx="823.62" cy="270.09" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Waterstress | -7.70 → -6.16 pp</title>
+<path d="M715.48 350.36V334.09" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="715.48" cy="350.36" r="2.4" fill="#9daab9"/>
+<circle cx="715.48" cy="334.09" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Water_Quality_and_Potability | -2.03 → -1.07 pp</title>
+<path d="M793.80 290.47V280.27" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="793.80" cy="290.47" r="2.4" fill="#9daab9"/>
+<circle cx="793.80" cy="280.27" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>VulNoneVul | +0.00 → +0.00 pp</title>
+<path d="M836.46 269.00V269.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="836.46" cy="269.00" r="2.4" fill="#9daab9"/>
+<circle cx="836.46" cy="269.00" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>kc1 | -1.74 → -1.18 pp</title>
+<path d="M759.78 287.36V281.51" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="759.78" cy="287.36" r="2.4" fill="#9daab9"/>
+<circle cx="759.78" cy="281.51" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>kdd_ipums_la_97-small | +0.26 → +0.26 pp</title>
+<path d="M829.31 266.29V266.29" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="829.31" cy="266.29" r="2.4" fill="#9daab9"/>
+<circle cx="829.31" cy="266.29" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>hill-valley | -11.39 → -9.19 pp</title>
+<path d="M716.99 389.26V366.08" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="716.99" cy="389.26" r="2.4" fill="#9daab9"/>
+<circle cx="716.99" cy="366.08" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>heloc | -0.90 → -0.87 pp</title>
+<path d="M879.99 278.51V278.15" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="879.99" cy="278.51" r="2.4" fill="#9daab9"/>
+<circle cx="879.99" cy="278.15" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>ibm-employee-performance | +0.00 → +0.00 pp</title>
+<path d="M731.89 269.00V269.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="731.89" cy="269.00" r="2.4" fill="#9daab9"/>
+<circle cx="731.89" cy="269.00" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>in_vehicle_coupon_recommendation | -2.15 → -1.25 pp</title>
+<path d="M898.34 291.76V282.18" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="898.34" cy="291.76" r="2.4" fill="#9daab9"/>
+<circle cx="898.34" cy="282.18" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>jm1 | -0.87 → -0.77 pp</title>
+<path d="M886.53 278.22V277.09" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="886.53" cy="278.22" r="2.4" fill="#9daab9"/>
+<circle cx="886.53" cy="277.09" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>jasmine | -1.79 → -0.89 pp</title>
+<path d="M786.59 287.87V278.44" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="786.59" cy="287.87" r="2.4" fill="#9daab9"/>
+<circle cx="786.59" cy="278.44" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>kr-vs-kp | -0.47 → -0.16 pp</title>
+<path d="M791.86 273.95V270.65" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="791.86" cy="273.95" r="2.4" fill="#9daab9"/>
+<circle cx="791.86" cy="270.65" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>golf_play_dataset_extended | +0.46 → +1.83 pp</title>
+<path d="M709.13 264.18V249.71" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="709.13" cy="264.18" r="2.4" fill="#9daab9"/>
+<circle cx="709.13" cy="249.71" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>eye_movements_bin | +11.91 → +6.18 pp</title>
+<path d="M858.86 143.16V203.77" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="858.86" cy="143.16" r="2.4" fill="#9daab9"/>
+<circle cx="858.86" cy="203.77" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>eeg-eye-state | -1.65 → -1.54 pp</title>
+<path d="M911.19 286.39V285.22" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="911.19" cy="286.39" r="2.4" fill="#9daab9"/>
+<circle cx="911.19" cy="285.22" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>customer_satisfaction_in_airline | -0.34 → -0.18 pp</title>
+<path d="M1077.95 272.59V270.87" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1077.95" cy="272.59" r="2.4" fill="#9daab9"/>
+<circle cx="1077.95" cy="270.87" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>churn | -1.27 → -0.73 pp</title>
+<path d="M826.47 282.38V276.75" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="826.47" cy="282.38" r="2.4" fill="#9daab9"/>
+<circle cx="826.47" cy="276.75" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>bank | +0.03 → +0.14 pp</title>
+<path d="M996.47 268.69V267.48" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="996.47" cy="268.69" r="2.4" fill="#9daab9"/>
+<circle cx="996.47" cy="267.48" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>banknote_authentication | -1.82 → -0.36 pp</title>
+<path d="M726.53 288.20V272.84" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="726.53" cy="288.20" r="2.4" fill="#9daab9"/>
+<circle cx="726.53" cy="272.84" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>dabetes_130-us_hospitals | +0.04 → +0.05 pp</title>
+<path d="M1059.12 268.60V268.48" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1059.12" cy="268.60" r="2.4" fill="#9daab9"/>
+<circle cx="1059.12" cy="268.48" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>company_bankruptcy_prediction | +0.59 → +0.34 pp</title>
+<path d="M850.42 262.80V265.39" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="850.42" cy="262.80" r="2.4" fill="#9daab9"/>
+<circle cx="850.42" cy="265.39" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>house_16H | -0.40 → -0.22 pp</title>
+<path d="M903.09 273.18V271.35" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="903.09" cy="273.18" r="2.4" fill="#9daab9"/>
+<circle cx="903.09" cy="271.35" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>htru | -0.03 → +0.02 pp</title>
+<path d="M924.93 269.30V268.80" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="924.93" cy="269.30" r="2.4" fill="#9daab9"/>
+<circle cx="924.93" cy="268.80" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>electricity | +2.49 → +2.55 pp</title>
+<path d="M996.65 242.70V242.08" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="996.65" cy="242.70" r="2.4" fill="#9daab9"/>
+<circle cx="996.65" cy="242.08" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>dis | -0.49 → -0.40 pp</title>
+<path d="M804.68 274.13V273.20" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="804.68" cy="274.13" r="2.4" fill="#9daab9"/>
+<circle cx="804.68" cy="273.20" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>delta_ailerons | -0.63 → -0.23 pp</title>
+<path d="M853.85 275.67V271.47" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="853.85" cy="275.67" r="2.4" fill="#9daab9"/>
+<circle cx="853.85" cy="271.47" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>default_of_credit_card_clients | -0.11 → -0.03 pp</title>
+<path d="M964.81 270.17V269.35" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="964.81" cy="270.17" r="2.4" fill="#9daab9"/>
+<circle cx="964.81" cy="269.35" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>pc4 | -2.74 → -2.40 pp</title>
+<path d="M731.23 297.94V294.32" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="731.23" cy="297.94" r="2.4" fill="#9daab9"/>
+<circle cx="731.23" cy="294.32" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>naticusdroid+android+permissions+dataset | -0.40 → -0.28 pp</title>
+<path d="M963.07 273.20V272.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="963.07" cy="273.20" r="2.4" fill="#9daab9"/>
+<circle cx="963.07" cy="272.00" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>national-longitudinal-survey-binary | +0.00 → +0.00 pp</title>
+<path d="M825.01 269.00V269.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="825.01" cy="269.00" r="2.4" fill="#9daab9"/>
+<circle cx="825.01" cy="269.00" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>online_shoppers | +0.07 → +0.09 pp</title>
+<path d="M896.16 268.29V268.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="896.16" cy="268.29" r="2.4" fill="#9daab9"/>
+<circle cx="896.16" cy="268.00" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>mobile_c36_oversampling | -0.81 → -0.84 pp</title>
+<path d="M1006.92 277.54V277.88" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1006.92" cy="277.54" r="2.4" fill="#9daab9"/>
+<circle cx="1006.92" cy="277.88" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>mammography | -0.18 → -0.09 pp</title>
+<path d="M888.61 270.89V269.94" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="888.61" cy="270.89" r="2.4" fill="#9daab9"/>
+<circle cx="888.61" cy="269.94" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>madeline | -2.55 → -2.97 pp</title>
+<path d="M790.53 295.91V300.40" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="790.53" cy="295.91" r="2.4" fill="#9daab9"/>
+<circle cx="790.53" cy="300.40" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>law-school-admission-bianry | +0.00 → +0.00 pp</title>
+<path d="M936.53 269.00V269.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="936.53" cy="269.00" r="2.4" fill="#9daab9"/>
+<circle cx="936.53" cy="269.00" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>water_quality | -0.37 → -0.46 pp</title>
+<path d="M862.70 272.96V273.84" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="862.70" cy="272.96" r="2.4" fill="#9daab9"/>
+<circle cx="862.70" cy="273.84" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>wine | -3.00 → -1.11 pp</title>
+<path d="M774.58 300.69V280.71" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="774.58" cy="300.69" r="2.4" fill="#9daab9"/>
+<circle cx="774.58" cy="280.71" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>philippine | -6.20 → -6.11 pp</title>
+<path d="M838.35 334.47V333.56" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="838.35" cy="334.47" r="2.4" fill="#9daab9"/>
+<circle cx="838.35" cy="333.56" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>rice_cammeo_and_osmancik | +0.22 → +0.70 pp</title>
+<path d="M805.47 266.69V261.61" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="805.47" cy="266.69" r="2.4" fill="#9daab9"/>
+<circle cx="805.47" cy="261.61" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>rl | -6.84 → -5.57 pp</title>
+<path d="M825.99 341.26V327.80" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="825.99" cy="341.26" r="2.4" fill="#9daab9"/>
+<circle cx="825.99" cy="327.80" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>ringnorm | -0.11 → -0.02 pp</title>
+<path d="M856.74 270.19V269.24" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="856.74" cy="270.19" r="2.4" fill="#9daab9"/>
+<circle cx="856.74" cy="269.24" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>shill-bidding | -0.16 → -0.55 pp</title>
+<path d="M844.54 270.67V274.84" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="844.54" cy="270.67" r="2.4" fill="#9daab9"/>
+<circle cx="844.54" cy="274.84" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>seismic+bumps | +0.00 → -0.06 pp</title>
+<path d="M775.47 269.00V269.68" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="775.47" cy="269.00" r="2.4" fill="#9daab9"/>
+<circle cx="775.47" cy="269.68" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>spambase | -0.80 → -0.14 pp</title>
+<path d="M820.03 277.41V270.53" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="820.03" cy="277.41" r="2.4" fill="#9daab9"/>
+<circle cx="820.03" cy="270.53" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>shrutime | -0.40 → -0.13 pp</title>
+<path d="M879.99 273.23V270.41" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="879.99" cy="273.23" r="2.4" fill="#9daab9"/>
+<circle cx="879.99" cy="270.41" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>taiwanese_bankruptcy_prediction | -0.32 → -0.24 pp</title>
+<path d="M850.42 272.36V271.58" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="850.42" cy="272.36" r="2.4" fill="#9daab9"/>
+<circle cx="850.42" cy="271.58" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>telco-customer-churn | +0.02 → -0.28 pp</title>
+<path d="M852.91 268.75V272.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="852.91" cy="268.75" r="2.4" fill="#9daab9"/>
+<circle cx="852.91" cy="272.00" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>sylvine | -1.76 → -1.24 pp</title>
+<path d="M828.35 287.55V282.05" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="828.35" cy="287.55" r="2.4" fill="#9daab9"/>
+<circle cx="828.35" cy="282.05" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>svmguide3 | -1.47 → -2.01 pp</title>
+<path d="M718.95 284.55V290.21" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="718.95" cy="284.55" r="2.4" fill="#9daab9"/>
+<circle cx="718.95" cy="290.21" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>statlog | +0.33 → +2.17 pp</title>
+<path d="M702.21 265.48V246.11" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="702.21" cy="265.48" r="2.4" fill="#9daab9"/>
+<circle cx="702.21" cy="246.11" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>sports_articles_for_objectivity_analysis | +0.67 → +1.17 pp</title>
+<path d="M702.21 261.96V256.68" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="702.21" cy="261.96" r="2.4" fill="#9daab9"/>
+<circle cx="702.21" cy="256.68" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>twonorm | -0.20 → -0.27 pp</title>
+<path d="M856.74 271.14V271.85" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="856.74" cy="271.14" r="2.4" fill="#9daab9"/>
+<circle cx="856.74" cy="271.85" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>phoneme | -1.67 → -2.10 pp</title>
+<path d="M832.46 286.59V291.15" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="832.46" cy="286.59" r="2.4" fill="#9daab9"/>
+<circle cx="832.46" cy="291.15" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>pol | -0.76 → -0.36 pp</title>
+<path d="M880.61 277.03V272.84" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="880.61" cy="277.03" r="2.4" fill="#9daab9"/>
+<circle cx="880.61" cy="272.84" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>mozilla4 | +0.99 → +1.05 pp</title>
+<path d="M914.04 258.58V257.90" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="914.04" cy="258.58" r="2.4" fill="#9daab9"/>
+<circle cx="914.04" cy="257.90" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>pc1 | +0.00 → -0.45 pp</title>
+<path d="M710.11 269.00V273.76" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="710.11" cy="269.00" r="2.4" fill="#9daab9"/>
+<circle cx="710.11" cy="273.76" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>pc3 | -0.64 → -1.06 pp</title>
+<path d="M736.67 275.75V280.25" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="736.67" cy="275.75" r="2.4" fill="#9daab9"/>
+<circle cx="736.67" cy="280.25" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>ozone_level | -0.07 → -0.13 pp</title>
+<path d="M774.01 269.69V270.39" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="774.01" cy="269.69" r="2.4" fill="#9daab9"/>
+<circle cx="774.01" cy="270.39" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>ozone-level-8hr | -0.85 → -0.99 pp</title>
+<path d="M773.96 278.03V279.42" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="773.96" cy="278.03" r="2.4" fill="#9daab9"/>
+<circle cx="773.96" cy="279.42" r="3.8" fill="#176cbb" fill-opacity=".8"/></g>
+<g><title>Credit_c | +0.34 → +0.21 pp</title>
+<path d="M1057.77 265.43V266.76" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1057.77" cy="265.43" r="2.4" fill="#9daab9"/>
+<circle cx="1057.77" cy="266.76" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>BNG(cmc) | -0.30 → +0.07 pp</title>
+<path d="M1012.02 272.18V268.24" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1012.02" cy="272.18" r="2.4" fill="#9daab9"/>
+<circle cx="1012.02" cy="268.24" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>SDSS17 | +0.20 → +0.16 pp</title>
+<path d="M1057.77 266.92V267.29" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1057.77" cy="266.92" r="2.4" fill="#9daab9"/>
+<circle cx="1057.77" cy="267.29" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>BLE_RSSI_dataset_for_Indoor_localization | +2.19 → +3.07 pp</title>
+<path d="M879.85 245.90V236.56" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="879.85" cy="245.90" r="2.4" fill="#9daab9"/>
+<circle cx="879.85" cy="236.56" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>eye_movements | +1.66 → +0.96 pp</title>
+<path d="M886.88 251.46V258.86" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="886.88" cy="251.46" r="2.4" fill="#9daab9"/>
+<circle cx="886.88" cy="258.86" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>baseball | +0.25 → +1.12 pp</title>
+<path d="M724.75 266.37V257.18" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="724.75" cy="266.37" r="2.4" fill="#9daab9"/>
+<circle cx="724.75" cy="257.18" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>Gender_Gap_in_Spanish_WP | -0.42 → -0.74 pp</title>
+<path d="M822.41 273.45V276.78" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="822.41" cy="273.45" r="2.4" fill="#9daab9"/>
+<circle cx="822.41" cy="276.78" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>Rain_in_Australia | +0.17 → -0.31 pp</title>
+<path d="M1086.70 267.25V272.26" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1086.70" cy="267.25" r="2.4" fill="#9daab9"/>
+<circle cx="1086.70" cy="272.26" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>predict_students_dropout_and_academic_success | -2.07 → -1.32 pp</title>
+<path d="M817.01 290.88V282.92" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="817.01" cy="290.88" r="2.4" fill="#9daab9"/>
+<circle cx="817.01" cy="282.92" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>splice | -0.84 → -1.04 pp</title>
+<path d="M791.75 277.83V280.04" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="791.75" cy="277.83" r="2.4" fill="#9daab9"/>
+<circle cx="791.75" cy="280.04" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>thyroid-ann | +0.09 → +0.04 pp</title>
+<path d="M804.68 268.07V268.53" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="804.68" cy="268.07" r="2.4" fill="#9daab9"/>
+<circle cx="804.68" cy="268.53" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>thyroid | -0.00 → -0.05 pp</title>
+<path d="M854.62 269.00V269.49" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="854.62" cy="269.00" r="2.4" fill="#9daab9"/>
+<circle cx="854.62" cy="269.49" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>waveform-5000 | -0.87 → +0.33 pp</title>
+<path d="M826.47 278.15V265.48" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="826.47" cy="278.15" r="2.4" fill="#9daab9"/>
+<circle cx="826.47" cy="265.48" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>waveform_database_generator_version_1 | -0.63 → -0.53 pp</title>
+<path d="M826.47 275.69V274.63" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="826.47" cy="275.69" r="2.4" fill="#9daab9"/>
+<circle cx="826.47" cy="274.63" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>okcupid_stem | -0.07 → -0.07 pp</title>
+<path d="M955.74 269.79V269.73" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="955.74" cy="269.79" r="2.4" fill="#9daab9"/>
+<circle cx="955.74" cy="269.73" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>maternal_health_risk | -8.87 → -1.81 pp</title>
+<path d="M703.17 362.66V288.08" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="703.17" cy="362.66" r="2.4" fill="#9daab9"/>
+<circle cx="703.17" cy="288.08" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>website_phishing | -1.23 → +0.86 pp</title>
+<path d="M725.47 281.99V259.91" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="725.47" cy="281.99" r="2.4" fill="#9daab9"/>
+<circle cx="725.47" cy="259.91" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>dna | -0.21 → -0.42 pp</title>
+<path d="M791.64 271.21V273.41" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="791.64" cy="271.21" r="2.4" fill="#9daab9"/>
+<circle cx="791.64" cy="273.41" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>connect-4 | +0.49 → +0.67 pp</title>
+<path d="M1027.48 263.79V261.94" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1027.48" cy="263.79" r="2.4" fill="#9daab9"/>
+<circle cx="1027.48" cy="261.94" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>autoUniv-au4-2500 | -8.40 → -3.53 pp</title>
+<path d="M772.95 357.72V306.32" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="772.95" cy="357.72" r="2.4" fill="#9daab9"/>
+<circle cx="772.95" cy="306.32" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>contraceptive_method_choice | -2.82 → -2.60 pp</title>
+<path d="M732.05 298.84V296.45" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="732.05" cy="298.84" r="2.4" fill="#9daab9"/>
+<circle cx="732.05" cy="296.45" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>abalone | +0.36 → +0.32 pp</title>
+<path d="M812.55 265.21V265.63" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="812.55" cy="265.21" r="2.4" fill="#9daab9"/>
+<circle cx="812.55" cy="265.63" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>allbp | -0.88 → +0.00 pp</title>
+<path d="M804.68 278.33V269.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="804.68" cy="278.33" r="2.4" fill="#9daab9"/>
+<circle cx="804.68" cy="269.00" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>cmc | -1.24 → -0.34 pp</title>
+<path d="M732.05 282.13V272.58" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="732.05" cy="282.13" r="2.4" fill="#9daab9"/>
+<circle cx="732.05" cy="272.58" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>jungle_chess_2pcs_raw_endgame_complete | +7.15 → +6.89 pp</title>
+<path d="M995.80 193.43V196.26" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="995.80" cy="193.43" r="2.4" fill="#9daab9"/>
+<circle cx="995.80" cy="196.26" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>accelerometer | -0.60 → -0.42 pp</title>
+<path d="M1090.60 275.37V273.40" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1090.60" cy="275.37" r="2.4" fill="#9daab9"/>
+<circle cx="1090.60" cy="273.40" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>Mobile_Price_Classification | -0.83 → -0.50 pp</title>
+<path d="M755.73 277.80V274.28" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="755.73" cy="277.80" r="2.4" fill="#9daab9"/>
+<circle cx="755.73" cy="274.28" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>Firm-Teacher_Clave-Direction_Classification | -0.17 → +0.15 pp</title>
+<path d="M885.93 270.79V267.37" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="885.93" cy="270.79" r="2.4" fill="#9daab9"/>
+<circle cx="885.93" cy="267.37" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>allrep | -0.22 → -0.53 pp</title>
+<path d="M804.68 271.33V274.60" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="804.68" cy="271.33" r="2.4" fill="#9daab9"/>
+<circle cx="804.68" cy="274.60" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>car-evaluation | -1.06 → -0.48 pp</title>
+<path d="M744.38 280.19V274.09" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="744.38" cy="280.19" r="2.4" fill="#9daab9"/>
+<circle cx="744.38" cy="274.09" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>internet_firewall | +12.80 → +12.42 pp</title>
+<path d="M1025.13 133.80V137.78" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1025.13" cy="133.80" r="2.4" fill="#9daab9"/>
+<circle cx="1025.13" cy="137.78" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>analcatdata_authorship | -0.20 → -0.39 pp</title>
+<path d="M688.66 271.08V273.17" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="688.66" cy="271.08" r="2.4" fill="#9daab9"/>
+<circle cx="688.66" cy="273.17" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>vehicle | -5.49 → -0.39 pp</title>
+<path d="M689.09 326.99V273.14" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="689.09" cy="326.99" r="2.4" fill="#9daab9"/>
+<circle cx="689.09" cy="273.14" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>wall-robot-navigation | +0.40 → +0.52 pp</title>
+<path d="M833.19 264.81V263.52" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="833.19" cy="264.81" r="2.4" fill="#9daab9"/>
+<circle cx="833.19" cy="263.52" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>GesturePhaseSegmentationProcessed | -6.31 → -5.47 pp</title>
+<path d="M878.99 335.67V326.76" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="878.99" cy="335.67" r="2.4" fill="#9daab9"/>
+<circle cx="878.99" cy="326.76" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>microaggregation2 | -1.19 → -0.91 pp</title>
+<path d="M933.50 281.59V278.59" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="933.50" cy="281.59" r="2.4" fill="#9daab9"/>
+<circle cx="933.50" cy="278.59" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>turiye_student_evaluation | +0.26 → +0.46 pp</title>
+<path d="M838.18 266.28V264.16" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="838.18" cy="266.28" r="2.4" fill="#9daab9"/>
+<circle cx="838.18" cy="264.16" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>page-blocks | -0.49 → -0.49 pp</title>
+<path d="M833.43 274.14V274.14" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="833.43" cy="274.14" r="2.4" fill="#9daab9"/>
+<circle cx="833.43" cy="274.14" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>autoUniv-au7-1100 | -6.06 → -4.09 pp</title>
+<path d="M709.57 333.02V312.21" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="709.57" cy="333.02" r="2.4" fill="#9daab9"/>
+<circle cx="709.57" cy="312.21" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>eucalyptus | -6.76 → -5.18 pp</title>
+<path d="M678.37 340.37V323.72" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="678.37" cy="340.37" r="2.4" fill="#9daab9"/>
+<circle cx="678.37" cy="323.72" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>thyroid-dis | -0.54 → +1.07 pp</title>
+<path d="M781.70 274.66V257.68" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="781.70" cy="274.66" r="2.4" fill="#9daab9"/>
+<circle cx="781.70" cy="257.68" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>first-order-theorem-proving | -4.98 → -1.93 pp</title>
+<path d="M842.04 321.64V289.42" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="842.04" cy="321.64" r="2.4" fill="#9daab9"/>
+<circle cx="842.04" cy="289.42" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>wine-quality-red | -3.23 → +1.46 pp</title>
+<path d="M738.42 303.11V253.60" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="738.42" cy="303.11" r="2.4" fill="#9daab9"/>
+<circle cx="738.42" cy="253.60" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>satimage | -1.84 → -1.89 pp</title>
+<path d="M845.89 288.44V288.99" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="845.89" cy="288.44" r="2.4" fill="#9daab9"/>
+<circle cx="845.89" cy="288.99" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>gas-drift | -0.16 → -0.17 pp</title>
+<path d="M905.46 270.65V270.77" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="905.46" cy="270.65" r="2.4" fill="#9daab9"/>
+<circle cx="905.46" cy="270.77" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>wine-quality-white | -2.99 → -3.47 pp</title>
+<path d="M824.86 300.62V305.65" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="824.86" cy="300.62" r="2.4" fill="#9daab9"/>
+<circle cx="824.86" cy="305.65" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>steel_plates_faults | -3.34 → -5.06 pp</title>
+<path d="M753.34 304.30V322.40" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="753.34" cy="304.30" r="2.4" fill="#9daab9"/>
+<circle cx="753.34" cy="322.40" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>segment | -2.16 → -1.88 pp</title>
+<path d="M766.83 291.86V288.81" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="766.83" cy="291.86" r="2.4" fill="#9daab9"/>
+<circle cx="766.83" cy="288.81" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>shuttle | -0.01 → +0.01 pp</title>
+<path d="M1015.71 269.12V268.85" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1015.71" cy="269.12" r="2.4" fill="#9daab9"/>
+<circle cx="1015.71" cy="268.85" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>estimation_of_obesity_levels | -1.73 → -1.26 pp</title>
+<path d="M759.84 287.31V282.32" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="759.84" cy="287.31" r="2.4" fill="#9daab9"/>
+<circle cx="759.84" cy="282.32" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>drug_consumption | -0.18 → -0.27 pp</title>
+<path d="M751.06 270.87V271.80" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="751.06" cy="270.87" r="2.4" fill="#9daab9"/>
+<circle cx="751.06" cy="271.80" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>dry_bean_dataset | -0.59 → -0.55 pp</title>
+<path d="M903.78 275.21V274.82" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="903.78" cy="275.21" r="2.4" fill="#9daab9"/>
+<circle cx="903.78" cy="274.82" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>Indian_pines | -2.50 → -2.31 pp</title>
+<path d="M873.08 295.37V293.45" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="873.08" cy="295.37" r="2.4" fill="#9daab9"/>
+<circle cx="873.08" cy="293.45" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>mice_protein_expression | +0.00 → +0.00 pp</title>
+<path d="M708.13 269.00V269.00" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="708.13" cy="269.00" r="2.4" fill="#9daab9"/>
+<circle cx="708.13" cy="269.00" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>JapaneseVowels | -1.02 → -0.92 pp</title>
+<path d="M879.67 279.78V278.72" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="879.67" cy="279.78" r="2.4" fill="#9daab9"/>
+<circle cx="879.67" cy="278.72" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>artificial-characters | +7.44 → +7.65 pp</title>
+<path d="M881.65 190.45V188.21" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="881.65" cy="190.45" r="2.4" fill="#9daab9"/>
+<circle cx="881.65" cy="188.21" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>semeion | -2.30 → -1.67 pp</title>
+<path d="M738.12 293.28V286.66" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="738.12" cy="293.28" r="2.4" fill="#9daab9"/>
+<circle cx="738.12" cy="286.66" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>yeast | -1.91 → +0.67 pp</title>
+<path d="M732.63 289.15V261.89" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="732.63" cy="289.15" r="2.4" fill="#9daab9"/>
+<circle cx="732.63" cy="261.89" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>led7 | -0.62 → +0.10 pp</title>
+<path d="M792.01 275.60V267.90" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="792.01" cy="275.60" r="2.4" fill="#9daab9"/>
+<circle cx="792.01" cy="267.90" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>mfeat-fourier | -4.92 → -4.83 pp</title>
+<path d="M755.73 320.93V320.05" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="755.73" cy="320.93" r="2.4" fill="#9daab9"/>
+<circle cx="755.73" cy="320.05" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>optdigits | -0.62 → -0.77 pp</title>
+<path d="M835.48 275.58V277.14" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="835.48" cy="275.58" r="2.4" fill="#9daab9"/>
+<circle cx="835.48" cy="277.14" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>mfeat-morphological | +0.75 → +0.83 pp</title>
+<path d="M755.73 261.08V260.20" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="755.73" cy="261.08" r="2.4" fill="#9daab9"/>
+<circle cx="755.73" cy="260.20" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>mfeat-pixel | -0.25 → -0.17 pp</title>
+<path d="M755.73 271.64V270.76" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="755.73" cy="271.64" r="2.4" fill="#9daab9"/>
+<circle cx="755.73" cy="270.76" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>pendigits | -0.35 → -0.27 pp</title>
+<path d="M887.28 272.68V271.88" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="887.28" cy="272.68" r="2.4" fill="#9daab9"/>
+<circle cx="887.28" cy="271.88" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>mfeat-karhunen | -1.42 → -1.17 pp</title>
+<path d="M755.73 283.96V281.32" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="755.73" cy="283.96" r="2.4" fill="#9daab9"/>
+<circle cx="755.73" cy="281.32" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>mfeat-factors | -0.83 → -0.83 pp</title>
+<path d="M755.73 277.80V277.80" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="755.73" cy="277.80" r="2.4" fill="#9daab9"/>
+<circle cx="755.73" cy="277.80" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>mfeat-zernike | -4.67 → -8.08 pp</title>
+<path d="M755.73 318.29V354.38" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="755.73" cy="318.29" r="2.4" fill="#9daab9"/>
+<circle cx="755.73" cy="354.38" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>led24 | +1.25 → +0.68 pp</title>
+<path d="M792.01 255.80V261.85" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="792.01" cy="255.80" r="2.4" fill="#9daab9"/>
+<circle cx="792.01" cy="261.85" r="3.8" fill="#049783" fill-opacity=".8"/></g>
+<g><title>texture | -0.12 → -0.09 pp</title>
+<path d="M833.83 270.28V269.96" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="833.83" cy="270.28" r="2.4" fill="#9daab9"/>
+<circle cx="833.83" cy="269.96" r="3.8" fill="#d34c32" fill-opacity=".8"/></g>
+<g><title>ASP-POTASSCO-classification | -8.37 → -1.29 pp</title>
+<path d="M722.09 357.36V282.59" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="722.09" cy="357.36" r="2.4" fill="#9daab9"/>
+<circle cx="722.09" cy="282.59" r="3.8" fill="#d34c32" fill-opacity=".8"/></g>
+<g><title>kropt | -7.99 → -3.13 pp</title>
+<path d="M959.63 353.44V302.06" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="959.63" cy="353.44" r="2.4" fill="#9daab9"/>
+<circle cx="959.63" cy="302.06" r="3.8" fill="#d34c32" fill-opacity=".8"/></g>
+<g><title>kr-vs-k | -10.45 → -3.83 pp</title>
+<path d="M959.63 379.42V309.47" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="959.63" cy="379.42" r="2.4" fill="#9daab9"/>
+<circle cx="959.63" cy="309.47" r="3.8" fill="#d34c32" fill-opacity=".8"/></g>
+<g><title>walking-activity | -1.47 → +3.95 pp</title>
+<path d="M1088.73 284.51V227.29" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1088.73" cy="284.51" r="2.4" fill="#9daab9"/>
+<circle cx="1088.73" cy="227.29" r="3.8" fill="#d34c32" fill-opacity=".8"/></g>
+<g><title>letter | -2.59 → -1.44 pp</title>
+<path d="M933.50 296.37V284.23" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="933.50" cy="296.37" r="2.4" fill="#9daab9"/>
+<circle cx="933.50" cy="284.23" r="3.8" fill="#d34c32" fill-opacity=".8"/></g>
+<g><title>UJI_Pen_Characters | -14.77 → +4.03 pp</title>
+<path d="M726.09 425.05V226.44" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="726.09" cy="425.05" r="2.4" fill="#9daab9"/>
+<circle cx="726.09" cy="226.44" r="3.8" fill="#d34c32" fill-opacity=".8"/></g>
+<g><title>internet_usage | -3.61 → +2.82 pp</title>
+<path d="M880.80 307.13V239.22" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="880.80" cy="307.13" r="2.4" fill="#9daab9"/>
+<circle cx="880.80" cy="239.22" r="3.8" fill="#d34c32" fill-opacity=".8"/></g>
+<g><title>helena | -8.09 → +1.44 pp</title>
+<path d="M1024.74 354.43V253.77" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="1024.74" cy="354.43" r="2.4" fill="#9daab9"/>
+<circle cx="1024.74" cy="253.77" r="3.8" fill="#d34c32" fill-opacity=".8"/></g>
+<g><title>one-hundred-plants-margin | -9.06 → +2.08 pp</title>
+<path d="M738.50 364.72V246.99" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="738.50" cy="364.72" r="2.4" fill="#9daab9"/>
+<circle cx="738.50" cy="246.99" r="3.8" fill="#d34c32" fill-opacity=".8"/></g>
+<g><title>one-hundred-plants-shape | -15.73 → -2.92 pp</title>
+<path d="M738.50 435.14V299.81" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="738.50" cy="435.14" r="2.4" fill="#9daab9"/>
+<circle cx="738.50" cy="299.81" r="3.8" fill="#d34c32" fill-opacity=".8"/></g>
+<g><title>one-hundred-plants-texture | -8.13 → +1.35 pp</title>
+<path d="M738.42 354.82V254.70" stroke="#abb6c5" stroke-width="1.3"/>
+<circle cx="738.42" cy="354.82" r="2.4" fill="#9daab9"/>
+<circle cx="738.42" cy="254.70" r="3.8" fill="#d34c32" fill-opacity=".8"/></g>
+<text text-anchor="middle" x="580" y="497">Training rows per split (log scale)</text></svg>

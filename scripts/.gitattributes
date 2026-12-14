@@ -1,0 +1,2 @@
+run_rars_*.sh text eol=lf
+*rars*.py text eol=lf
