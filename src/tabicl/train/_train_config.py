@@ -377,3 +377,61 @@ def build_parser():
     PriorConfig.add_args_to_parser(parser)
 
     return parser
+
+
+def build_selective_parser() -> argparse.ArgumentParser:
+    """Extend the training recipe for scripts/train_selective.py only."""
+    parser = build_parser()
+    data = parser.add_argument_group("Frozen row memory")
+    data.add_argument("--row_cache", required=True, help="Directory containing immutable train/val row shards")
+    data.add_argument("--first_shard", type=int, default=0, help="Zero-based first train cache shard")
+    data.add_argument("--val_steps", type=int, default=8, help="Number of fixed distributed validation batches")
+    model = parser.add_argument_group("Selective reasoning")
+    model.add_argument("--selective_mode", required=True, help="Student forward method used by eval_selective.py")
+    model.add_argument("--active_rows", type=int, default=128, help="Maximum number of deep support states")
+    model.add_argument(
+        "--active_schedule", type=str, default="",
+        help="Optional comma-separated training budgets. Validation always uses active_rows.",
+    )
+    model.add_argument("--reader_depths", type=str, default="3,6,8,10", help="Zero-based memory read blocks")
+    model.add_argument("--reader_width", type=int, default=32, help="Read-only memory channels per head")
+    model.add_argument(
+        "--reader_alignment", type=str2bool, default=False,
+        help="Condition the retrieved evidence on a differentiable ridge fit to the K hidden support states.",
+    )
+    model.add_argument(
+        "--feature_limit", type=int, default=64,
+        help="Maximum number of support-selected axes in the cheap feature reader only.",
+    )
+    model.add_argument(
+        "--reader_guidance", type=str2bool, default=False,
+        help="Guide memory addresses with key-label covariance from the full and active supports.",
+    )
+    model.add_argument(
+        "--reader_dynamic", type=str2bool, default=True,
+        help="Use the evolving deep hidden state to change the retrieval direction at each depth.",
+    )
+    model.add_argument(
+        "--reader_scope", default="both", choices=("both", "query", "support"),
+        help="Inject retrieved evidence into all, query-only or active support states.",
+    )
+    model.add_argument("--reader_lr", type=float, default=1e-3, help="Peak learning rate for the residual reader")
+    anchor = parser.add_argument_group("Sparse transfer to real support rows")
+    anchor.add_argument("--anchor_divisors", type=str, default="4,2,8",
+                        help="Cycle through support budgets ceil(N/divisor), capped by active_rows.")
+    anchor.add_argument("--anchor_geometry", choices=("keys", "raw"), default="keys",
+                        help="Hash frozen support embeddings or raw support features for assignment.")
+    anchor.add_argument("--anchor_feature_only", type=str2bool, default=False,
+                        help="Omit explicit local class histograms and label corrections.")
+    anchor.add_argument("--anchor_relative_limit", type=float, default=0.,
+                        help="Bound the input residual relative to each anchor's norm. Zero disables clipping.")
+    anchor.add_argument("--anchor_adapt_blocks", type=int, default=0,
+                        help="Number of initial ICL blocks to adapt jointly with the sparse adapter.")
+    anchor.add_argument("--anchor_observe", type=int, default=2,
+                        help="Early block at which to match corresponding full-teacher support states.")
+    loss = parser.add_argument_group("Full-memory teacher distillation")
+    loss.add_argument("--teacher_weight", type=float, default=0.9, help="KL weight, with the remainder on task CE")
+    loss.add_argument("--teacher_temp", type=float, default=1.0, help="Common teacher and student KL temperature")
+    loss.add_argument("--anchor_state_weight", type=float, default=0.,
+                      help="Additional weight on layer-normalized active-state MSE in sparse transfer.")
+    return parser

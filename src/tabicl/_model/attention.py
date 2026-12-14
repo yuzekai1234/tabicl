@@ -6,6 +6,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
+from .._sdpa_batch import bounded_sdpa
 from .rope import RotaryEmbedding
 from .kv_cache import KVCacheEntry
 
@@ -125,7 +126,7 @@ def sdpa_with_flattened_batch(
         out = flash_attn3(q_fa, k_fa, v_fa, cu_seqlens_q, cu_seqlens_k, seqlen_q, seqlen_k)
         out = out.view(flat_bs, seqlen_q, nheads, headdim).transpose(1, 2).to(orig_dtype)
     else:
-        out = F.scaled_dot_product_attention(q, k, v, attn_mask, dropout_p)
+        out = bounded_sdpa(q, k, v, attn_mask, dropout_p)
 
     return out.view(q_shape)
 
